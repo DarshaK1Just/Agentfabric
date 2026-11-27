@@ -1,0 +1,187 @@
+"""Sequential deterministic runtime commands for the S01 MVP."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable
+
+from agentfabric.fakes import ProviderOutcome, ProviderStatus
+from agentfabric.models import (
+    Event,
+    EventType,
+    TaskDefinition,
+    TaskState,
+    WorkflowDefinition,
+    WorkflowState,
+)
+from agentfabric.ports import Journal, Provider
+from agentfabric.replay import WorkflowSnapshot, apply_event, replay
+
+
+class Runtime:
+    """Execute one ordered workflow without exposing a persistence implementation."""
+
+    def __init__(self, journal: Journal, provider: Provider) -> None:
+        self._journal = journal
+        self._provider = provider
+
+    @staticmethod
+    def workflow_id_for(idempotency_key: str) -> str:
+        digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:24]
+        return f"wf-{digest}"
+
+    def start(self, definition: WorkflowDefinition, idempotency_key: str) -> str:
+        workflow_id = self.workflow_id_for(idempotency_key)
+        snapshot = WorkflowSnapshot.new(
+            workflow_id, tuple(task.task_id for task in definition.tasks)
+        )
+        event = Event(
+            1,
+            EventType.WORKFLOW_STARTED,
+            None,
+            {
+                "task_ids": [task.task_id for task in definition.tasks],
+                "workflow_type": definition.workflow_type,
+                "workflow_version": definition.version,
+            },
+        )
+        started = apply_event(snapshot, event)
+        return self._journal.create(idempotency_key, workflow_id, event, started)
+
+    def run(self, workflow_id: str, definition: WorkflowDefinition) -> WorkflowSnapshot:
+        snapshot = self._load(workflow_id)
+        if snapshot.workflow_state is not WorkflowState.RUNNING:
+            return snapshot
+        for task in definition.tasks:
+            if snapshot.workflow_state is not WorkflowState.RUNNING:
+                break
+            if snapshot.task_states[task.task_id] is not TaskState.PENDING:
+                continue
+            snapshot = self._run_task(workflow_id, snapshot, task)
+        if snapshot.workflow_state is WorkflowState.RUNNING and all(
+            state is TaskState.SUCCEEDED for state in snapshot.task_states.values()
+        ):
+            snapshot = self._emit(workflow_id, snapshot, EventType.WORKFLOW_SUCCEEDED, None, {})
+        return snapshot
+
+    def cancel(self, workflow_id: str) -> WorkflowSnapshot:
+        snapshot = self._load(workflow_id)
+        if snapshot.workflow_state is WorkflowState.RUNNING:
+            return self._emit(workflow_id, snapshot, EventType.WORKFLOW_CANCELED, None, {})
+        return snapshot
+
+    def replay(self, workflow_id: str) -> WorkflowSnapshot:
+        return replay(workflow_id, self._journal.events(workflow_id))
+
+    def recover(self, workflow_id: str) -> WorkflowSnapshot:
+        """Fail closed when a durable external intent has no durable completion."""
+
+        snapshot = self._load(workflow_id)
+        events = self._journal.events(workflow_id)
+        incomplete_effects = _incomplete_effects(events)
+        if snapshot.workflow_state is WorkflowState.RUNNING and incomplete_effects:
+            task_id = next(iter(incomplete_effects))
+            snapshot = self._emit(
+                workflow_id,
+                snapshot,
+                EventType.TASK_UNCERTAIN,
+                task_id,
+                {"reason": "recovered incomplete external effect"},
+            )
+            snapshot = self._emit(
+                workflow_id, snapshot, EventType.WORKFLOW_NEEDS_RECONCILIATION, None, {}
+            )
+        return snapshot
+
+    def _run_task(
+        self, workflow_id: str, snapshot: WorkflowSnapshot, task: TaskDefinition
+    ) -> WorkflowSnapshot:
+        while snapshot.workflow_state is WorkflowState.RUNNING:
+            attempt = snapshot.attempts[task.task_id] + 1
+            snapshot = self._emit(
+                workflow_id, snapshot, EventType.TASK_STARTED, task.task_id, {"attempt": attempt}
+            )
+            if task.external:
+                snapshot = self._emit(
+                    workflow_id, snapshot, EventType.EFFECT_INTENDED, task.task_id, {}
+                )
+            outcome = self._call_provider(task)
+            if outcome.status is ProviderStatus.SUCCEEDED:
+                if task.external:
+                    snapshot = self._emit(
+                        workflow_id, snapshot, EventType.EFFECT_COMPLETED, task.task_id, {}
+                    )
+                return self._emit(
+                    workflow_id,
+                    snapshot,
+                    EventType.TASK_SUCCEEDED,
+                    task.task_id,
+                    {"output": dict(outcome.output or {})},
+                )
+            if outcome.status is ProviderStatus.RETRYABLE_FAILURE and not task.external:
+                if attempt < task.max_attempts:
+                    snapshot = self._emit(
+                        workflow_id,
+                        snapshot,
+                        EventType.TASK_RETRY_SCHEDULED,
+                        task.task_id,
+                        {"reason": outcome.detail},
+                    )
+                    continue
+                return self._fail_task(workflow_id, snapshot, task.task_id, outcome.detail)
+            if outcome.status is ProviderStatus.UNCERTAIN or task.external:
+                snapshot = self._emit(
+                    workflow_id,
+                    snapshot,
+                    EventType.TASK_UNCERTAIN,
+                    task.task_id,
+                    {"reason": outcome.detail},
+                )
+                return self._emit(
+                    workflow_id, snapshot, EventType.WORKFLOW_NEEDS_RECONCILIATION, None, {}
+                )
+            if outcome.status is ProviderStatus.TIMED_OUT:
+                snapshot = self._emit(
+                    workflow_id,
+                    snapshot,
+                    EventType.TASK_TIMED_OUT,
+                    task.task_id,
+                    {"reason": outcome.detail},
+                )
+                return self._emit(workflow_id, snapshot, EventType.WORKFLOW_FAILED, None, {})
+            return self._fail_task(workflow_id, snapshot, task.task_id, outcome.detail)
+        return snapshot
+
+    def _fail_task(
+        self, workflow_id: str, snapshot: WorkflowSnapshot, task_id: str, reason: str
+    ) -> WorkflowSnapshot:
+        snapshot = self._emit(
+            workflow_id, snapshot, EventType.TASK_FAILED, task_id, {"reason": reason}
+        )
+        return self._emit(workflow_id, snapshot, EventType.WORKFLOW_FAILED, None, {})
+
+    def _call_provider(self, task: TaskDefinition) -> ProviderOutcome:
+        return self._provider.run(task)
+
+    def _load(self, workflow_id: str) -> WorkflowSnapshot:
+        return self._journal.checkpoint(workflow_id) or self.replay(workflow_id)
+
+    def _emit(
+        self,
+        workflow_id: str,
+        snapshot: WorkflowSnapshot,
+        event_type: EventType,
+        task_id: str | None,
+        payload: dict[str, object],
+    ) -> WorkflowSnapshot:
+        logical_time = len(self._journal.events(workflow_id)) + 1
+        event = Event(logical_time, event_type, task_id, payload)
+        updated = apply_event(snapshot, event)
+        self._journal.append(workflow_id, event, updated)
+        return updated
+
+
+def _incomplete_effects(events: Iterable[Event]) -> set[str]:
+    intended = {event.task_id for event in events if event.type is EventType.EFFECT_INTENDED}
+    completed = {event.task_id for event in events if event.type is EventType.EFFECT_COMPLETED}
+    return {task_id for task_id in intended - completed if task_id is not None}
