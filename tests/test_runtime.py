@@ -56,6 +56,17 @@ def test_duplicate_request_returns_same_workflow_without_duplicate_event(tmp_pat
         assert len(journal.events(first)) == 1
 
 
+def test_definition_is_recoverable_from_durable_start_event(tmp_path: Path) -> None:
+    definition = _definition(external=True, attempts=3)
+    with SQLiteJournal(tmp_path / "runtime.db") as journal:
+        runtime = Runtime(journal, FakeProvider({}))
+        workflow_id = runtime.start(definition, "request-1")
+
+        recovered = runtime.definition(workflow_id)
+
+        assert recovered == definition
+
+
 def test_timeout_is_terminal_and_not_retried(tmp_path: Path) -> None:
     provider = FakeProvider({"work": (ProviderOutcome.timed_out("deadline"),)})
     with SQLiteJournal(tmp_path / "runtime.db") as journal:

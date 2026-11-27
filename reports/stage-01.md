@@ -12,11 +12,15 @@
   separate event-persistence benchmark measurement.
 - `1b35147` — regression fix: an external effect completion without a durable
   task result is still reconciled rather than resumed.
+- Durable start events serialize the full typed definition, so a restarted
+  process can recover its definition from the journal rather than reconstruct
+  it externally.
 
 ## Implemented S01 capabilities
 
-- Versioned `WorkflowDefinition` and `TaskDefinition` contracts with task-count
-  and retry bounds.
+- Versioned `WorkflowDefinition` and `TaskDefinition` contracts, including a
+  full definition payload in the durable start event, with task-count and retry
+  bounds.
 - Explicit workflow and task state machines; a pure reducer rejects illegal
   transition order and nonmonotonic logical time.
 - Append-only SQLite event journal and materialized checkpoint committed in one

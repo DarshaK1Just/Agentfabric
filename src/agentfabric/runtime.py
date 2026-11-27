@@ -41,12 +41,20 @@ class Runtime:
             None,
             {
                 "task_ids": [task.task_id for task in definition.tasks],
-                "workflow_type": definition.workflow_type,
-                "workflow_version": definition.version,
+                "definition": definition.to_payload(),
             },
         )
         started = apply_event(snapshot, event)
         return self._journal.create(idempotency_key, workflow_id, event, started)
+
+    def definition(self, workflow_id: str) -> WorkflowDefinition:
+        events = self._journal.events(workflow_id)
+        if not events or events[0].type is not EventType.WORKFLOW_STARTED:
+            raise ValueError("workflow has no durable start event")
+        payload = events[0].payload.get("definition")
+        if not isinstance(payload, dict):
+            raise ValueError("workflow start event has no valid definition")
+        return WorkflowDefinition.from_payload(payload)
 
     def run(self, workflow_id: str, definition: WorkflowDefinition) -> WorkflowSnapshot:
         snapshot = self._load(workflow_id)

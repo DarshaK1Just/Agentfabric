@@ -45,11 +45,11 @@ def _crash_after_prepare(database: Path) -> None:
 
 
 def _recover_and_validate(database: Path) -> None:
-    definition = _definition()
     workflow_id = Runtime.workflow_id_for("demo-request")
     provider = FakeProvider({"finalize": (ProviderOutcome.succeeded({"result": "complete"}),)})
     with SQLiteJournal(database) as journal:
         runtime = Runtime(journal, provider)
+        definition = runtime.definition(workflow_id)
         recovered = runtime.recover(workflow_id)
         finished = runtime.run(workflow_id, definition)
         replayed = runtime.replay(workflow_id)

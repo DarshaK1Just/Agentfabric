@@ -43,4 +43,5 @@ replay reducer, journal/provider ports, and a SQLite adapter. Runtime commands
 write event-plus-checkpoint transactions through the journal port; no runtime
 public interface exposes a database connection. Logical time comes from journal
 sequence, and replay uses no provider. The single-process sequential executor
-is intentionally not a scheduler.
+is intentionally not a scheduler. The start event carries the complete typed
+workflow definition so recovery does not depend on an unrecorded caller copy.

@@ -70,6 +70,25 @@ class TaskDefinition:
         if self.external and self.kind is not TaskKind.TOOL:
             raise ValueError("only tool tasks can be external")
 
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "external": self.external,
+            "input": dict(self.input),
+            "kind": self.kind.value,
+            "max_attempts": self.max_attempts,
+            "task_id": self.task_id,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> TaskDefinition:
+        return cls(
+            task_id=str(payload["task_id"]),
+            kind=TaskKind(str(payload["kind"])),
+            input=payload["input"],
+            max_attempts=int(payload["max_attempts"]),
+            external=bool(payload["external"]),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class WorkflowDefinition:
@@ -85,6 +104,24 @@ class WorkflowDefinition:
             raise ValueError("workflow supports at most 128 tasks")
         if len(task_ids) != len(set(task_ids)):
             raise ValueError("task ids must be unique")
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "tasks": [task.to_payload() for task in self.tasks],
+            "version": self.version,
+            "workflow_type": self.workflow_type,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> WorkflowDefinition:
+        tasks = payload["tasks"]
+        if not isinstance(tasks, list):
+            raise ValueError("workflow tasks must be a list")
+        return cls(
+            workflow_type=str(payload["workflow_type"]),
+            version=str(payload["version"]),
+            tasks=tuple(TaskDefinition.from_payload(task) for task in tasks),
+        )
 
 
 @dataclass(frozen=True, slots=True)
