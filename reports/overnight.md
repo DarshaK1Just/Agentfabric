@@ -6,8 +6,11 @@
   `0f41c9d`.
 - Implemented and checkpointed S01 runtime commits `da130d6`, `e2b2ea7`, and
   `1b35147`.
-- Confirmed no `AgentFabric-QA` directory exists at the verified sibling path
-  `/home/ai/Documents/ChatGPT/AgentFabric-QA`; no DK report was therefore
-  available to reconcile. Independent acceptance remains pending.
+- The `AgentFabric-QA` directory appeared after S01 verification. Its available
+  report covers S00 commit `0f41c9d`, reports S00 PASS with no P0, and requests
+  an explicit S01/S02 split for local durability. S01 implements local journal,
+  checkpoint, replay and restart; S02 remains responsible for PostgreSQL,
+  leases/fencing, contention and distributed recovery. No S01-specific DK
+  review report is available yet, so independent S01 acceptance remains pending.
 - Final next action: begin S02 only after a review of the journal/event contract
   and an approved lease/fencing specification.

@@ -1,7 +1,6 @@
 # Stage S01 — Deterministic Runtime MVP Report
 
-**Status:** PASS — self-verified; independent DK acceptance pending because
-`/home/ai/Documents/ChatGPT/AgentFabric-QA` was absent during this run.
+**Status:** PASS — self-verified; S01-specific independent DK acceptance pending.
 
 ## Commits
 
@@ -88,7 +87,10 @@ bottleneck profile is made.
 
 - **P0:** none found in self-verification.
 - **P1:** none found in self-verification.
-- **P2:** independent DK review is pending; no QA directory was accessible.
+- **P2:** an S01-specific independent DK review is pending. The only available
+  QA report reviewed S00 (`0f41c9d`) and found no P0; its P1 request to make
+  local journal/checkpoint/replay S01 scope explicit is addressed by this stage
+  and by the S02 boundary below.
 - S01 is single-process and sequential. It has no worker leases, fencing,
   distributed scheduler, PostgreSQL adapter, outbox, sandbox, model integration,
   auth, encryption, metrics endpoint, or production load evidence.
