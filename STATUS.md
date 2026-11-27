@@ -2,8 +2,10 @@
 
 ## Current stage
 
-S00 — Engineering Foundation: PASS. Verified evidence, limitations, and the
-S01 boundary are in `reports/stage-00.md`.
+S01 — Deterministic Runtime MVP: PASS (self-verified). Evidence, measured
+results, limitations, and S02 acceptance requirements are in
+`reports/stage-01.md`. Independent DK acceptance is pending because no sibling
+QA directory was present.
 
 ## Verified baseline
 
@@ -13,8 +15,11 @@ S01 boundary are in `reports/stage-00.md`.
   environment.
 - Docker daemon was reachable during S00 discovery, but no container was
   started and Docker is not a test dependency.
+- S01 uses only Python standard-library runtime dependencies; its default suite
+  is offline and uses deterministic fakes.
 
 ## Boundary
 
-Do not begin S01 until S00's report records final lint, type, test, lock, and
-source-audit evidence.
+Do not begin S02 until the S01 event contract receives independent review and a
+lease/fencing specification, PostgreSQL/outbox boundary, and fault-injection
+acceptance plan are approved.
