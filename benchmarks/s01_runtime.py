@@ -14,7 +14,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 from agentfabric.fakes import FakeProvider, ProviderOutcome
-from agentfabric.models import TaskDefinition, TaskKind, WorkflowDefinition
+from agentfabric.models import Event, EventType, TaskDefinition, TaskKind, WorkflowDefinition
+from agentfabric.replay import WorkflowSnapshot, apply_event
 from agentfabric.runtime import Runtime
 from agentfabric.sqlite_journal import SQLiteJournal
 
@@ -62,6 +63,8 @@ def main() -> None:
     if args.samples < 1 or args.warmup < 0:
         raise SystemExit("samples must be positive and warmup must be non-negative")
     args.db.unlink(missing_ok=True)
+    event_database = args.db.with_name(f"{args.db.stem}-events{args.db.suffix}")
+    event_database.unlink(missing_ok=True)
     definition = _definition()
     execution: list[float] = []
     replay: list[float] = []
@@ -82,10 +85,21 @@ def main() -> None:
             len(journal.events(Runtime.workflow_id_for(f"sample-{index}")))
             for index in range(args.samples)
         )
+    event_started = time.perf_counter_ns()
+    with SQLiteJournal(event_database) as journal:
+        for index in range(args.samples):
+            workflow_id = f"event-{index}"
+            snapshot = WorkflowSnapshot.new(workflow_id, ())
+            event = Event(1, EventType.WORKFLOW_STARTED, None, {"task_ids": []})
+            journal.append(workflow_id, event, apply_event(snapshot, event))
+    event_seconds = (time.perf_counter_ns() - event_started) / 1_000_000_000
     measurement = {
         "benchmark": "agentfabric-s01-synthetic-sequential",
         "commit_sha": _commit_sha(),
-        "database_bytes": args.db.stat().st_size,
+        "database_bytes": {
+            "runtime": args.db.stat().st_size,
+            "events": event_database.stat().st_size,
+        },
         "dependency_versions": {
             "agentfabric": version("agentfabric"),
             "python": platform.python_version(),
@@ -98,7 +112,8 @@ def main() -> None:
         },
         "max_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "throughput": {
-            "event_persist_per_second": round(event_count / total_seconds, 3),
+            "event_persistence_per_second": round(args.samples / event_seconds, 3),
+            "journal_events_in_workload_per_second": round(event_count / total_seconds, 3),
             "workflow_per_second": round(args.samples / total_seconds, 3),
         },
         "workload": {

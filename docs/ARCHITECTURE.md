@@ -35,3 +35,12 @@ of durable facts, policy decisions, effects, and evidence references.
 S00 contains no execution kernel. `agentfabric.runtime_contract` is only an
 immutable installation and determinism smoke contract; it must not be treated
 as the S01 event model.
+
+## S01 implementation
+
+The S01 core has four clean boundaries: immutable workflow/event models, a pure
+replay reducer, journal/provider ports, and a SQLite adapter. Runtime commands
+write event-plus-checkpoint transactions through the journal port; no runtime
+public interface exposes a database connection. Logical time comes from journal
+sequence, and replay uses no provider. The single-process sequential executor
+is intentionally not a scheduler.

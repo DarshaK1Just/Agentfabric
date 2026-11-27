@@ -17,3 +17,9 @@ implementing runtime behavior reserved for later stages.
 S00 does not implement a scheduler, persistence backend, model integration,
 MCP connection, tool sandbox, deployment, benchmark, or production security
 claim.
+
+## S01 goal
+
+Deliver a provider-independent deterministic execution MVP with durable event
+facts, atomic checkpoints, recovery, idempotent submission, and replay. An
+unresolved external effect must remain visible and require reconciliation.

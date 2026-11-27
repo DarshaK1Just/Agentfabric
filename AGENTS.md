@@ -22,7 +22,8 @@
 ## Architecture boundaries
 
 - S00 establishes only the engineering foundation.
-- S01 owns deterministic execution/replay contracts.
+- S01 owns deterministic execution/replay contracts. Preserve its provider-free
+  replay and fail-closed incomplete-effect semantics.
 - S02 owns distributed scheduling, durable state, leases, and recovery.
 - S03 owns model/MCP integrations and isolated tool execution.
 - Later stages must not bypass governance, provenance, or reproducibility.

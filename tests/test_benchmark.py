@@ -27,5 +27,7 @@ def test_benchmark_emits_reproducible_measurement_schema(tmp_path: Path) -> None
     measurement = json.loads(result.stdout)
     assert measurement["workload"]["samples"] == 3
     assert measurement["latency_ms"]["execution"]["p99"] >= 0
-    assert measurement["database_bytes"] > 0
+    assert measurement["database_bytes"]["runtime"] > 0
+    assert measurement["database_bytes"]["events"] > 0
+    assert measurement["throughput"]["event_persistence_per_second"] > 0
     assert measurement["commit_sha"]

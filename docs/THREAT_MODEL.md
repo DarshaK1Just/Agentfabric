@@ -30,3 +30,12 @@
 
 This document defines intent, not implemented security controls. S00 has no
 networked runtime, secrets, sandbox, persistence, or deployment surface.
+
+## S01 implemented boundaries
+
+- Event/checkpoint writes use parameterized SQLite statements inside an
+  immediate transaction and are covered by rollback-injection tests.
+- The reducer rejects malformed order and illegal transitions.
+- Replay is provider-free; duplicate workflow requests are journal-backed.
+- Incomplete external intents fail closed into reconciliation. This is evidence
+  of ambiguity handling, not a defense against a malicious provider or host.
