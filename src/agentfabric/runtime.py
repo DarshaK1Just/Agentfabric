@@ -183,5 +183,5 @@ class Runtime:
 
 def _incomplete_effects(events: Iterable[Event]) -> set[str]:
     intended = {event.task_id for event in events if event.type is EventType.EFFECT_INTENDED}
-    completed = {event.task_id for event in events if event.type is EventType.EFFECT_COMPLETED}
-    return {task_id for task_id in intended - completed if task_id is not None}
+    recorded_results = {event.task_id for event in events if event.type is EventType.TASK_SUCCEEDED}
+    return {task_id for task_id in intended - recorded_results if task_id is not None}

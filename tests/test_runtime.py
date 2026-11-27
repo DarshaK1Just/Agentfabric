@@ -4,12 +4,15 @@ from pathlib import Path
 
 from agentfabric.fakes import FakeProvider, ProviderOutcome
 from agentfabric.models import (
+    Event,
+    EventType,
     TaskDefinition,
     TaskKind,
     TaskState,
     WorkflowDefinition,
     WorkflowState,
 )
+from agentfabric.replay import apply_event
 from agentfabric.runtime import Runtime
 from agentfabric.sqlite_journal import SQLiteJournal
 
@@ -103,3 +106,24 @@ def test_uncertain_external_effect_fails_closed_without_retry(tmp_path: Path) ->
         assert snapshot.workflow_state is WorkflowState.NEEDS_RECONCILIATION
         assert snapshot.task_states == {"work": TaskState.UNCERTAIN}
         assert provider.calls == ["work"]
+
+
+def test_recovery_reconciles_effect_completed_without_durable_task_result(tmp_path: Path) -> None:
+    definition = _definition(external=True)
+    with SQLiteJournal(tmp_path / "runtime.db") as journal:
+        runtime = Runtime(journal, FakeProvider({}))
+        workflow_id = runtime.start(definition, "request-1")
+        snapshot = journal.checkpoint(workflow_id)
+        assert snapshot is not None
+        for event in (
+            Event(2, EventType.TASK_STARTED, "work", {"attempt": 1}),
+            Event(3, EventType.EFFECT_INTENDED, "work", {}),
+            Event(4, EventType.EFFECT_COMPLETED, "work", {}),
+        ):
+            snapshot = apply_event(snapshot, event)
+            journal.append(workflow_id, event, snapshot)
+
+        recovered = runtime.recover(workflow_id)
+
+        assert recovered.workflow_state is WorkflowState.NEEDS_RECONCILIATION
+        assert recovered.task_states == {"work": TaskState.UNCERTAIN}
