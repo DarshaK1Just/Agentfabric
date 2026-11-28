@@ -36,5 +36,9 @@
   transactional event/checkpoint persistence, `SKIP LOCKED` dequeue, bounded
   capacity/retry, durable idempotent outbox/result facts, independent worker
   processes, and a subprocess death after effect intent.
+- A manual restart of the owned disposable PostgreSQL fixture preserved a
+  committed event, checkpoint, and pending intent through a fresh connection.
+  The fixture's host port changed after restart, so all QA commands must accept
+  an explicit DSN rather than assuming a fixed port.
 - S02 remains in progress: no stage PASS is claimed before runtime-port
   integration, database-restart evidence, and a fresh independent QA verdict.

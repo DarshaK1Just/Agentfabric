@@ -20,10 +20,17 @@ export AGENTFABRIC_S02_DSN='postgresql://USER:PASSWORD@HOST:PORT/DATABASE'
 make test-s02
 ```
 
-On the isolated local fixture, `make verify` passed with 50 tests and 13
-intentional PostgreSQL skips. `make test-s02` passed 13 tests, including two
+On the isolated local fixture, `make verify` passed with 50 tests and 14
+intentional PostgreSQL skips. `make test-s02` passed 14 tests, including two
 independent worker processes, stale fencing, retry-bound/idempotence, and
-subprocess death immediately after a durable effect intent.
+subprocess death immediately after a durable effect intent or durable result.
+
+A manual restart probe of the owned disposable PostgreSQL container committed
+an event, checkpoint, and effect intent; restarted the database; then opened a
+fresh client connection and verified all three facts. PostgreSQL inside the
+container was ready before the host-published port was reachable, and Docker
+rebinding changed that fixture's host port. Therefore the supported QA path is
+an explicitly supplied `AGENTFABRIC_S02_DSN`, never a hard-coded port.
 
 ## Known limitations and remaining gate
 

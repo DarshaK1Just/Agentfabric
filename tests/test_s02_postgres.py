@@ -160,6 +160,37 @@ def test_process_death_after_intent_leaves_effect_pending_for_reconciliation() -
 
 
 @requires_postgres
+def test_process_death_after_result_preserves_completed_effect_fact() -> None:
+    dsn = os.environ["AGENTFABRIC_S02_DSN"]
+    journal = PostgresJournal(dsn)
+    journal.reset_for_test()
+    fence = journal.claim("workflow", "worker-a", 10)
+    script = "\n".join(
+        (
+            "import os",
+            "from agentfabric.postgres_journal import PostgresJournal",
+            "journal = PostgresJournal(os.environ['AGENTFABRIC_S02_DSN'])",
+            "journal.authorize_effect('workflow', int(os.environ['FENCE']), 'effect-key', "
+            "'{\\\"action\\\":\\\"fake\\\"}')",
+            "journal.record_effect_result('workflow', int(os.environ['FENCE']), 'effect-key', "
+            "'{\\\"status\\\":\\\"succeeded\\\"}')",
+            "os._exit(18)",
+        )
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        env={**os.environ, "AGENTFABRIC_S02_DSN": dsn, "FENCE": str(fence)},
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 18
+    restarted = PostgresJournal(dsn)
+    assert restarted.pending_effects("workflow") == ()
+
+
+@requires_postgres
 def test_queue_capacity_is_bounded_without_rejecting_identical_submission() -> None:
     journal = PostgresJournal(os.environ["AGENTFABRIC_S02_DSN"], queue_capacity=1)
     journal.reset_for_test()
