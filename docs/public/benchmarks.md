@@ -1,6 +1,6 @@
 # Benchmark and evaluation protocol
 
-**Status:** Experimental design. No achieved metric is certified by this documentation package.
+**Status:** Experimental design for the full platform. This branch also provides a reproducible local synthetic benchmark; see the [backend audit](../reports/s01-audit.md) for its bounded evidence. The distributed scale and cost objectives below remain targets.
 
 [Back to README](../../README.md)
 

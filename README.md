@@ -9,11 +9,11 @@
 <img alt="Design: event sourced" src="https://img.shields.io/badge/design-event%20sourced-0f766e?style=flat-square">
 <img alt="Target language: Python" src="https://img.shields.io/badge/target-Python%203.11%2B-3776ab?style=flat-square">
 
-[Architecture](#architecture) · [Execution semantics](#execution-semantics) · [Evaluation](#evaluation-and-adaptive-execution) · [Benchmarks](#benchmark-objectives) · [Roadmap](docs/public/roadmap.md)
+[Run locally](#development-status) · [Architecture](#architecture) · [Execution semantics](#execution-semantics) · [S01 contract](docs/public/s01-runtime.md) · [Audit](docs/reports/s01-audit.md) · [Roadmap](docs/public/roadmap.md)
 
 </div>
 
-> **Development preview.** AgentFabric is an independent systems-engineering and applied AI research project. A local deterministic execution prototype is under development and adversarial validation. This public documentation describes the intended architecture and release criteria; distributed execution, adaptive policies and benchmark targets are not claims of released functionality. Runtime source and reproducible result artifacts are pending publication review.
+> **Development preview.** AgentFabric is an independent systems-engineering and applied AI research project. This branch includes a Python/SQLite **S01 local reference runtime**, executable tests and a real process-crash recovery demo. The architecture below also describes later stages: distributed execution, governed provider integration, adaptive policies and benchmark targets remain planned. See the [S01 operating contract](docs/public/s01-runtime.md) and [audit](docs/reports/s01-audit.md) for implemented behavior, evidence and limits.
 
 ## Why AgentFabric?
 
@@ -150,19 +150,24 @@ These workloads exercise the same runtime contracts without requiring private cu
 
 ## Development status
 
-The initial local implementation explores typed workflows, SQLite persistence, deterministic replay and restart recovery. Public source, exact module layout, independent acceptance and reproducible benchmark artifacts are not included in this documentation package.
+The S01 backend supports immutable versioned sequential definitions, idempotent admission, a transactional journal/state projection, deterministic replay, historical checkpoint validation, explicit uncertain-effect resolution and cancellation between dispatches. One local runtime owns a database at a time; trusted adapters execute outside database transactions. There are no runtime third-party dependencies or paid API requirements.
 
-The intended developer workflow after runtime publication is:
+Run from a Linux/POSIX checkout with Python 3.11+:
 
 ```bash
-# Planned interface; the documentation-only branch does not yet ship these targets.
-uv sync --locked
+python -m unittest discover -s tests -v
+python -m examples.durable_demo
+python -m agentfabric --help
+
+# Equivalent convenience targets, plus a local synthetic benchmark:
 make verify
 make demo
 make benchmark
 ```
 
-The demo must show workflow admission, a real process interruption, durable recovery, replay and a verified final outcome. No paid model API should be required for the deterministic baseline.
+The demo kills a subprocess after a separate fake-provider ledger commits an effect, recovers the run as uncertain, reconciles the durable receipt, and finishes without a second physical effect. Replay invokes no adapters. The provider ledger deliberately does not deduplicate calls, so it cannot hide an unsafe redispatch.
+
+**Scope:** local disk, synchronous sequential execution and trusted Python adapters. No distributed workers, tenant security, sandbox, HTTP service or live model integration. Checkpoint replay validates the full historical prefix and makes no acceleration claim. The local benchmark measures sequential synthetic execution; it does not establish the 1,000-in-flight or cost-reduction objectives above.
 
 ### Milestones
 
@@ -184,6 +189,9 @@ A milestone advances only on evidence tied to the tested revision. A passing tes
 
 | Document | Contents |
 | :--- | :--- |
+| [S01 runtime](docs/public/s01-runtime.md) | Working Python API, data contracts, recovery, cancellation, ownership and limitations |
+| [Backend audit](docs/reports/s01-audit.md) | Baseline evidence, failure modes, research decisions and next backend gate |
+| [S01 acceptance](docs/reports/s01-acceptance.md) | Independent review, tested source SHA, original logs, crash-demo result and raw local benchmark samples |
 | [Architecture](docs/public/architecture.md) | Execution contracts, failure model, scheduling, trust boundaries and diagrams |
 | [Benchmarks](docs/public/benchmarks.md) | Reliability, scalability, cost and held-out evaluation protocols |
 | [Research](docs/public/research.md) | Public engineering requirements, published research and resulting design decisions |

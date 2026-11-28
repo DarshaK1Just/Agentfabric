@@ -1,6 +1,6 @@
 # Roadmap and acceptance gates
 
-**Status:** Target implementation sequence. No public runtime acceptance is certified by this documentation package.
+**Status:** Target implementation sequence. This branch includes the local S01 reference runtime and its acceptance suite. See [S01 runtime](s01-runtime.md) and the [backend audit](../reports/s01-audit.md) for revision-specific evidence. S02–S08 are not completed by this delivery.
 
 [Back to README](../../README.md)
 
