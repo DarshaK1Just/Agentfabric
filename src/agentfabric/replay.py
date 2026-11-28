@@ -9,6 +9,8 @@ from typing import Any
 
 from agentfabric.models import Event, EventType, TaskState, TransitionError, WorkflowState
 
+CHECKPOINT_VERSION = 1
+
 
 @dataclass(frozen=True, slots=True)
 class WorkflowSnapshot:
@@ -37,6 +39,7 @@ class WorkflowSnapshot:
                 "outputs": self.outputs,
                 "logical_time": self.logical_time,
                 "task_states": {key: value.value for key, value in self.task_states.items()},
+                "version": CHECKPOINT_VERSION,
                 "workflow_id": self.workflow_id,
                 "workflow_state": self.workflow_state.value,
             },
@@ -47,6 +50,9 @@ class WorkflowSnapshot:
     @classmethod
     def from_json(cls, raw: str) -> WorkflowSnapshot:
         value = json.loads(raw)
+        version = value.get("version", CHECKPOINT_VERSION)
+        if type(version) is not int or version != CHECKPOINT_VERSION:
+            raise ValueError(f"unsupported checkpoint version: {version!r}")
         return cls(
             workflow_id=value["workflow_id"],
             logical_time=int(value.get("logical_time", 0)),

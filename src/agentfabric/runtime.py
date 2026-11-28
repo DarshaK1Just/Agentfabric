@@ -80,6 +80,9 @@ class Runtime:
     def cancel(self, workflow_id: str) -> WorkflowSnapshot:
         snapshot = self._load(workflow_id)
         if snapshot.workflow_state is WorkflowState.RUNNING:
+            snapshot = self.recover(workflow_id)
+            if snapshot.workflow_state is not WorkflowState.RUNNING:
+                return snapshot
             return self._emit(workflow_id, snapshot, EventType.WORKFLOW_CANCELED, None, {})
         return snapshot
 
@@ -96,8 +99,26 @@ class Runtime:
         if snapshot.workflow_state is WorkflowState.RUNNING:
             for task in definition.tasks:
                 state = snapshot.task_states[task.task_id]
-                if not task.external or state not in {TaskState.RUNNING, TaskState.UNCERTAIN}:
+                if state is not TaskState.RUNNING and not (
+                    task.external and state is TaskState.UNCERTAIN
+                ):
                     continue
+                if not task.external:
+                    if snapshot.attempts[task.task_id] < task.max_attempts:
+                        snapshot = self._emit(
+                            workflow_id,
+                            snapshot,
+                            EventType.TASK_RETRY_SCHEDULED,
+                            task.task_id,
+                            {"reason": "recovered interrupted nonexternal task"},
+                        )
+                        continue
+                    return self._fail_task(
+                        workflow_id,
+                        snapshot,
+                        task.task_id,
+                        "recovered nonexternal task exceeded attempt budget",
+                    )
                 if state is TaskState.UNCERTAIN or task.task_id in intended:
                     if state is TaskState.RUNNING:
                         snapshot = self._emit(

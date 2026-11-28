@@ -77,6 +77,40 @@ def test_recovery_before_external_intent_safely_resumes_from_pending(tmp_path: P
         assert provider.calls == ["work"]
 
 
+def test_recovery_retries_interrupted_nonexternal_task_within_attempt_budget(
+    tmp_path: Path,
+) -> None:
+    definition = _definition(external=False, attempts=2)
+    provider = FakeProvider({"work": (ProviderOutcome.succeeded({"ok": True}),)})
+    with SQLiteJournal(tmp_path / "runtime.db") as journal:
+        runtime = Runtime(journal, provider)
+        workflow_id = runtime.start(definition, "request")
+        snapshot = journal.checkpoint(workflow_id)
+        assert snapshot is not None
+        started = Event(2, EventType.TASK_STARTED, "work", {"attempt": 1})
+        journal.append(workflow_id, started, apply_event(snapshot, started))
+
+        assert runtime.recover(workflow_id).task_states == {"work": TaskState.PENDING}
+        assert runtime.run(workflow_id).workflow_state is WorkflowState.SUCCEEDED
+        assert provider.calls == ["work"]
+
+
+def test_recovery_fails_interrupted_nonexternal_task_at_attempt_budget(tmp_path: Path) -> None:
+    definition = _definition(external=False, attempts=1)
+    with SQLiteJournal(tmp_path / "runtime.db") as journal:
+        runtime = Runtime(journal, FakeProvider({}))
+        workflow_id = runtime.start(definition, "request")
+        snapshot = journal.checkpoint(workflow_id)
+        assert snapshot is not None
+        started = Event(2, EventType.TASK_STARTED, "work", {"attempt": 1})
+        journal.append(workflow_id, started, apply_event(snapshot, started))
+
+        recovered = runtime.recover(workflow_id)
+
+        assert recovered.workflow_state is WorkflowState.FAILED
+        assert recovered.task_states == {"work": TaskState.FAILED}
+
+
 def test_recovery_after_uncertain_persistence_promotes_once_without_provider(
     tmp_path: Path,
 ) -> None:
@@ -96,6 +130,28 @@ def test_recovery_after_uncertain_persistence_promotes_once_without_provider(
         recovered = runtime.recover(workflow_id)
         assert recovered.workflow_state is WorkflowState.NEEDS_RECONCILIATION
         assert recovered.task_states == {"work": TaskState.UNCERTAIN}
+        assert provider.calls == []
+
+
+def test_cancel_after_external_intent_preserves_reconciliation(tmp_path: Path) -> None:
+    provider = FakeProvider({})
+    with SQLiteJournal(tmp_path / "runtime.db") as journal:
+        runtime = Runtime(journal, provider)
+        workflow_id = runtime.start(_definition(), "request")
+        snapshot = journal.checkpoint(workflow_id)
+        assert snapshot is not None
+        for event in (
+            Event(2, EventType.TASK_STARTED, "work", {"attempt": 1}),
+            Event(3, EventType.EFFECT_INTENDED, "work", {}),
+        ):
+            snapshot = apply_event(snapshot, event)
+            journal.append(workflow_id, event, snapshot)
+
+        canceled = runtime.cancel(workflow_id)
+
+        assert canceled.workflow_state is WorkflowState.NEEDS_RECONCILIATION
+        assert canceled.task_states == {"work": TaskState.UNCERTAIN}
+        assert runtime.cancel(workflow_id).workflow_state is WorkflowState.NEEDS_RECONCILIATION
         assert provider.calls == []
 
 
@@ -167,6 +223,32 @@ def test_checkpoint_cursor_mismatch_is_rejected(tmp_path: Path) -> None:
         ValueError, match="checkpoint cursor"
     ):
         journal.checkpoint(workflow_id)
+
+
+@pytest.mark.parametrize("table", ("checkpoints", "checkpoint_history"))
+def test_unknown_checkpoint_schema_version_is_rejected(tmp_path: Path, table: str) -> None:
+    database = tmp_path / "runtime.db"
+    with SQLiteJournal(database) as journal:
+        workflow_id = Runtime(journal, FakeProvider({})).start(_definition(), "request")
+    with sqlite3.connect(database) as connection:
+        if table == "checkpoints":
+            connection.execute(
+                "UPDATE checkpoints SET snapshot_json = json_set(snapshot_json, '$.version', 999) "
+                "WHERE workflow_id = ?",
+                (workflow_id,),
+            )
+        else:
+            connection.execute(
+                "UPDATE checkpoint_history SET snapshot_json = "
+                "json_set(snapshot_json, '$.version', 999) "
+                "WHERE workflow_id = ? AND logical_time = 1",
+                (workflow_id,),
+            )
+    with SQLiteJournal(database) as journal, pytest.raises(ValueError, match="checkpoint version"):
+        if table == "checkpoints":
+            Runtime(journal, FakeProvider({})).recover(workflow_id)
+        else:
+            journal.checkpoint_at(workflow_id, 1)
 
 
 def test_runtime_rejects_checkpoint_that_disagrees_with_event_replay(tmp_path: Path) -> None:
