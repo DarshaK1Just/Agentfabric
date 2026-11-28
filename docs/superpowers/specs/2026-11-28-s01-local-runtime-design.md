@@ -42,7 +42,7 @@ with Runtime(path, registry=None) as runtime:
     checkpoint = runtime.checkpoint(namespace, run_id, at_seq=None)
     state = runtime.cancel(namespace, run_id)
     state = runtime.resolve_effect(namespace, run_id, step_id, effect_key,
-        outcome="succeeded", result={...}, evidence={"source": "ledger", "reference": "..."})
+        attempt=1, outcome="succeeded", result={...}, evidence={"source": "ledger", "reference": "..."})
     history = runtime.events(namespace, run_id)
 
 registry.register(name, version, kind, handler)
@@ -107,8 +107,9 @@ remains held. There is no blanket exactly-once claim.
 
 ## Reconciliation and cancellation
 
-Resolution requires the exact pending key and nonempty evidence `source` and
-`reference`, from a trusted local operator/provider adapter. Allowed outcomes:
+Resolution requires the exact pending key, pending attempt number, and nonempty
+evidence `source` and `reference`, from a trusted local operator/provider adapter.
+Allowed outcomes:
 `succeeded` (record result), `failed` (record confirmed failure), `not_applied`
 (permit a new attempt with the same key). Preserve evidence in history. Invalid or
 duplicate resolution is rejected. The runtime cannot verify a human's claim about

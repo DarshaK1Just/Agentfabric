@@ -64,7 +64,7 @@ def main(argv=None):
     args = _parser().parse_args(argv)
     try:
         path = _existing_database(args.db)
-        with Runtime(path) as runtime:
+        with Runtime(path, existing_only=True) as runtime:
             if args.command == "events":
                 result = runtime.events(args.namespace, args.run_id)
             elif args.command == "checkpoint":

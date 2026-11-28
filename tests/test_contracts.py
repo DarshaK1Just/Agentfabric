@@ -141,7 +141,7 @@ class CodecTests(unittest.TestCase):
             item = definition()
             item["steps"][0][field] = value
             cases.append(item)
-        for steps in [[], {}, "steps", [definition()["steps"][0]] * 257]:
+        for steps in [[], {}, "steps"]:
             item = definition()
             item["steps"] = steps
             cases.append(item)
@@ -152,6 +152,17 @@ class CodecTests(unittest.TestCase):
             with self.subTest(item=item):
                 with self.assertRaises(ValidationError):
                     validate_definition(item)
+        maximum = definition()
+        maximum["steps"] = [
+            {"id": f"s{index}", "tool": "sample.tool", "version": "v1", "kind": "pure"}
+            for index in range(256)
+        ]
+        self.assertEqual(len(validate_definition(maximum)["steps"]), 256)
+        maximum["steps"].append(
+            {"id": "s256", "tool": "sample.tool", "version": "v1", "kind": "pure"}
+        )
+        with self.assertRaises(ValidationError):
+            validate_definition(maximum)
 
 
 class StateTests(unittest.TestCase):
@@ -282,6 +293,7 @@ class StateTests(unittest.TestCase):
 
     def resolve(self, state, resolution, result=None, **changes):
         payload = {"step_id": "s0", "effect_key": state["steps"]["s0"]["effect_key"],
+                   "attempt": state["steps"]["s0"]["attempt"],
                    "outcome": resolution, "result": result,
                    "evidence": {"source": "ledger", "reference": "receipt-1"}}
         payload.update(changes)
@@ -291,6 +303,7 @@ class StateTests(unittest.TestCase):
         state = self.uncertain()
         for changes in [
             {"effect_key": "0" * 64}, {"outcome": "unknown"},
+            {"attempt": 0}, {"attempt": 1.0},
             {"evidence": {}}, {"evidence": {"source": "", "reference": "r"}},
             {"evidence": {"source": "ledger", "reference": "  "}},
             {"evidence": {"source": "ledger", "reference": 1}},

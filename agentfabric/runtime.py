@@ -25,6 +25,7 @@ class ToolContext:
     args: Any
     outputs: dict[str, Any]
     effect_key: str | None
+    attempt: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,13 +64,13 @@ class ToolRegistry:
 class Runtime:
     """A synchronous local runner. Use a context manager to release ownership."""
 
-    def __init__(self, path, registry=None):
+    def __init__(self, path, registry=None, *, existing_only=False):
         if registry is not None and not isinstance(registry, ToolRegistry):
             raise ValidationError("registry must be a ToolRegistry")
         self.registry = registry if registry is not None else ToolRegistry()
         self._busy = threading.Lock()
         self._pid = os.getpid()
-        self._store = Store(path)
+        self._store = Store(path, existing_only=existing_only)
 
     @contextmanager
     def _command(self):
@@ -167,6 +168,7 @@ class Runtime:
                     inputs=deepcopy(state["inputs"]), args=deepcopy(step["args"]),
                     outputs={name: deepcopy(value["result"]) for name, value in state["steps"].items()
                              if value["status"] == "succeeded"}, effect_key=key,
+                    attempt=state["steps"][step["id"]]["attempt"],
                 )
                 # Never catch persistence failures as if they were provider errors.
                 # A crash/commit failure after this call leaves its intent recoverable.
@@ -190,17 +192,18 @@ class Runtime:
                 return state
             return self._append(state, "CancelRequested", {})
 
-    def resolve_effect(self, namespace, run_id, step_id, effect_key, *, outcome,
+    def resolve_effect(self, namespace, run_id, step_id, effect_key, *, attempt, outcome,
                        result=None, evidence):
         """Record trusted external evidence, never infer remote absence from timeout.
 
-        outcome: succeeded, failed, or not_applied. Failed/not_applied require a
-        null result. This is a local operator boundary, not an authenticated API.
+        ``attempt`` must be the pending attempt number the evidence describes.
+        Outcome is succeeded, failed, or not_applied. Failed/not_applied require
+        a null result. This is a local operator boundary, not an authenticated API.
         """
         with self._command():
             result, evidence = clone(result), clone(evidence)
             state = self._store.replay(namespace, run_id)
-            payload = {"step_id": step_id, "effect_key": effect_key, "outcome": outcome,
+            payload = {"step_id": step_id, "effect_key": effect_key, "attempt": attempt, "outcome": outcome,
                        "result": result, "evidence": evidence}
             recovery = self._recovery_event(state) if state["status"] not in TERMINAL else None
             candidate = reduce_event(state, *recovery, state["seq"] + 1) if recovery else state

@@ -2,6 +2,10 @@
 
 import tempfile
 import os
+import select
+import signal
+import subprocess
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -13,6 +17,12 @@ import agentfabric.storage as storage
 
 
 class IndependentReviewRegressions(unittest.TestCase):
+    def _read_with_deadline(self, fd, timeout=3):
+        ready, _, _ = select.select([fd], [], [], timeout)
+        if not ready:
+            raise TimeoutError("child readiness deadline expired")
+        return os.read(fd, 16)
+
     @unittest.skipUnless(hasattr(os, "fork"), "POSIX fork required")
     def test_idle_fork_child_cannot_keep_owner_lock_after_parent_close(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -32,7 +42,7 @@ class IndependentReviewRegressions(unittest.TestCase):
             os.close(ready_write)
             os.close(exit_read)
             try:
-                self.assertEqual(os.read(ready_read, 5), b"ready")
+                self.assertEqual(self._read_with_deadline(ready_read), b"ready")
                 runtime.close()
                 # The child is still alive, but ownership belongs only to parent.
                 os.kill(child, 0)
@@ -42,7 +52,28 @@ class IndependentReviewRegressions(unittest.TestCase):
                 runtime.close()
                 os.close(ready_read)
                 os.close(exit_write)
-                os.waitpid(child, 0)
+                waited, status = os.waitpid(child, os.WNOHANG)
+                if not waited:
+                    os.kill(child, signal.SIGKILL)
+                    waited, status = os.waitpid(child, 0)
+                self.assertEqual(waited, child)
+
+    def test_readiness_deadline_detects_stalled_child_and_reaps(self):
+        read_fd, write_fd = os.pipe()
+        child = os.fork()
+        if child == 0:
+            os.close(read_fd)
+            signal.pause()
+            os._exit(0)
+        os.close(write_fd)
+        try:
+            with self.assertRaises(TimeoutError):
+                self._read_with_deadline(read_fd, timeout=0.1)
+        finally:
+            os.kill(child, signal.SIGKILL)
+            waited, _ = os.waitpid(child, 0)
+            os.close(read_fd)
+            self.assertEqual(waited, child)
 
     def test_surrogate_codepoints_cannot_silently_alias_scalar_json_keys(self):
         scalar = "\U0001f600"
@@ -81,22 +112,21 @@ class IndependentReviewRegressions(unittest.TestCase):
                         evidence["reference"] = "caller-mutation"
                         mutated.set()
 
-                original = storage.reduce_event
+                original_append = runtime._store.append
 
-                def after_reduction(previous, kind, payload, sequence):
-                    next_state = original(previous, kind, payload, sequence)
+                def append_before_store_snapshot(namespace, run_id, expected_seq, kind, payload):
                     if kind == "EffectResolved":
                         reduced.set()
                         if not mutated.wait(timeout=5):
                             raise AssertionError("Mutation handshake did not complete")
-                    return next_state
+                    return original_append(namespace, run_id, expected_seq, kind, payload)
 
                 thread = threading.Thread(target=mutate_caller_values)
                 thread.start()
                 try:
-                    with patch.object(storage, "reduce_event", side_effect=after_reduction):
+                    with patch.object(runtime._store, "append", side_effect=append_before_store_snapshot):
                         resolved = runtime.resolve_effect(
-                            "test", "run", "step", key, outcome="succeeded", result=result, evidence=evidence,
+                            "test", "run", "step", key, attempt=state["steps"]["step"]["attempt"], outcome="succeeded", result=result, evidence=evidence,
                         )
                 finally:
                     reduced.set()

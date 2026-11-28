@@ -1,14 +1,18 @@
 """Behavioral checks for the checkout CLI and developer entry points."""
 
 import json
+import contextlib
+import io
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 from agentfabric import Runtime, ToolRegistry
+import agentfabric.__main__ as cli_module
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,11 +71,20 @@ class CliTests(unittest.TestCase):
         checkpoint = self.cli("checkpoint", "--at-seq", "3")
         self.assertEqual(checkpoint.returncode, 0, checkpoint.stderr)
         self.assertEqual(json.loads(checkpoint.stdout)["seq"], 3)
+        with sqlite3.connect(self.path) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM checkpoints WHERE namespace='test' AND run_id='run' AND seq=3"
+            ).fetchone()[0], 1)
         replay = self.cli("replay")
         self.assertEqual(replay.returncode, 0, replay.stderr)
         payload = json.loads(replay.stdout)
         self.assertEqual(payload["mode"], "checkpoint_validated")
         self.assertEqual(payload["state"]["steps"]["two"]["result"], {"value": 7})
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("UPDATE checkpoints SET prefix_hash='forged'")
+        corrupted = self.cli("replay")
+        self.assertNotEqual(corrupted.returncode, 0)
+        self.assertIn("IntegrityError", corrupted.stderr)
 
     def test_all_commands_refuse_missing_database_without_creating_it(self):
         missing = Path(self.tmp.name) / "missing.db"
@@ -89,6 +102,42 @@ class CliTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("IntegrityError", result.stderr)
         self.assertEqual(empty.read_bytes(), b"")
+
+    def test_inspection_rename_race_never_recreates_database(self):
+        moved = self.path.with_suffix(".moved")
+        validated = threading.Event()
+        continue_open = threading.Event()
+        original = cli_module._existing_database
+
+        def pause_after_header(value):
+            result = original(value)
+            validated.set()
+            if not continue_open.wait(3):
+                raise TimeoutError("test synchronization deadline")
+            return result
+
+        def rename_after_validation():
+            if validated.wait(3):
+                self.path.rename(moved)
+                continue_open.set()
+
+        worker = threading.Thread(target=rename_after_validation)
+        worker.start()
+        try:
+            with unittest.mock.patch.object(cli_module, "_existing_database", side_effect=pause_after_header):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    returncode = cli_module.main([
+                        "inspect", "--db", str(self.path),
+                        "--namespace", "test", "--run-id", "run",
+                    ])
+        finally:
+            continue_open.set()
+            worker.join(timeout=3)
+        self.assertFalse(worker.is_alive())
+        self.assertNotEqual(returncode, 0)
+        self.assertFalse(self.path.exists())
+        self.assertTrue(moved.exists())
 
     def test_foreign_empty_sqlite_database_is_not_initialized(self):
         foreign = Path(self.tmp.name) / "foreign.db"

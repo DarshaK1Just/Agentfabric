@@ -1,5 +1,7 @@
 import tempfile
 import sqlite3
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -152,6 +154,37 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.replay("test", "r1")["seq"], 1)
             self.assertEqual(runtime.run("test", "r1")["status"], "succeeded")
         self.assertEqual(self.calls, ["s0"])
+
+    def test_contention_worker_has_parent_enforced_deadline_and_stall_control(self):
+        self.registry.register("echo", "1", "effect", self.handler)
+        with Runtime(self.path, self.registry) as runtime:
+            runtime.submit("test", "r1", workflow("effect"), {})
+        blocker = sqlite3.connect(self.path, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")
+        worker = (
+            "import json, sys\n"
+            "from agentfabric import Runtime, ToolRegistry\n"
+            "r=ToolRegistry(); r.register('echo','1','effect',lambda _: {'ok': True})\n"
+            "try:\n"
+            "    Runtime(sys.argv[1], r).run('test','r1')\n"
+            "except BaseException as e:\n"
+            "    print(json.dumps({'type': type(e).__name__}))\n"
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", worker, str(self.path)],
+            cwd=Path(__file__).resolve().parents[1],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=3)
+            self.assertEqual(process.returncode, 0, stderr)
+            self.assertIn('"type": "OperationalError"', stdout)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=3)
+            blocker.rollback()
+            blocker.close()
 
 
 if __name__ == "__main__":

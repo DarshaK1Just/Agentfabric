@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from agentfabric import Runtime, ToolRegistry
+from agentfabric.errors import ValidationError
 from agentfabric.errors import RunNotFound, RuntimeBusy
 
 try:
@@ -133,7 +134,7 @@ class CrashTests(unittest.TestCase):
             self.assertEqual(recovered["status"], "uncertain")
             self.assertEqual(runtime.run("team", "run"), recovered)
             self.assertEqual(ledger_rows(self.ledger), [])
-            runtime.resolve_effect("team", "run", "first", key, outcome="not_applied",
+            runtime.resolve_effect("team", "run", "first", key, attempt=recovered["steps"]["first"]["attempt"], outcome="not_applied",
                                    evidence={"source": "controlled-crash-fixture", "reference": "before-provider"})
             self.assertEqual(runtime.run("team", "run")["status"], "succeeded")
         rows = ledger_rows(self.ledger)
@@ -154,7 +155,7 @@ class CrashTests(unittest.TestCase):
         with Runtime(self.database, self.registry()) as runtime:
             key = state["steps"]["first"]["effect_key"]
             self.assertEqual(key, original[0]["effect_key"])
-            runtime.resolve_effect("team", "run", "first", key, outcome="succeeded",
+            runtime.resolve_effect("team", "run", "first", key, attempt=state["steps"]["first"]["attempt"], outcome="succeeded",
                                    result={"receipt": original[0]["ordinal"], "value": "first"},
                                    evidence={"source": "provider-ledger", "reference": str(original[0]["ordinal"])})
             self.assertEqual(runtime.run("team", "run")["status"], "succeeded")
@@ -169,12 +170,12 @@ class CrashTests(unittest.TestCase):
             for candidate, evidence in (("wrong-key", {"source": "fixture", "reference": "1"}),
                                         (key, {})):
                 with self.subTest(key=candidate, evidence=evidence):
-                    with self.assertRaises(Exception):
-                        runtime.resolve_effect("team", "run", "first", candidate,
+                    with self.assertRaises(ValidationError):
+                        runtime.resolve_effect("team", "run", "first", candidate, attempt=1,
                                                outcome="not_applied", evidence=evidence)
                     self.assertEqual(runtime.events("team", "run"), original)
             resolved = runtime.resolve_effect(
-                "team", "run", "first", key, outcome="not_applied",
+                "team", "run", "first", key, attempt=1, outcome="not_applied",
                 evidence={"source": "controlled-crash-fixture", "reference": "before-provider"})
             self.assertEqual(resolved["steps"]["first"]["status"], "pending")
             self.assertEqual([event["kind"] for event in runtime.events("team", "run")],
@@ -284,7 +285,7 @@ class CrashTests(unittest.TestCase):
                     "checkpoint": lambda: runtime.checkpoint("team", "run"),
                     "cancel": lambda: runtime.cancel("team", "run"),
                     "resolve": lambda: runtime.resolve_effect(
-                        "team", "run", "first", "wrong", outcome="not_applied",
+                        "team", "run", "first", "wrong", attempt=1, outcome="not_applied",
                         evidence={"source": "fixture", "reference": "1"}),
                     "close": runtime.close,
                     "new_owner": lambda: Runtime(self.database, self.registry()),
