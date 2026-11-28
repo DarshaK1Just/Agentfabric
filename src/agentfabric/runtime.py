@@ -97,6 +97,8 @@ class Runtime:
         events = self._journal.events(workflow_id)
         intended = {event.task_id for event in events if event.type is EventType.EFFECT_INTENDED}
         if snapshot.workflow_state is WorkflowState.RUNNING:
+            if any(state is TaskState.FAILED for state in snapshot.task_states.values()):
+                return self._emit(workflow_id, snapshot, EventType.WORKFLOW_FAILED, None, {})
             for task in definition.tasks:
                 state = snapshot.task_states[task.task_id]
                 if state is not TaskState.RUNNING and not (

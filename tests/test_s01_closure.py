@@ -111,6 +111,30 @@ def test_recovery_fails_interrupted_nonexternal_task_at_attempt_budget(tmp_path:
         assert recovered.task_states == {"work": TaskState.FAILED}
 
 
+@pytest.mark.parametrize("terminal", (EventType.TASK_FAILED, EventType.TASK_TIMED_OUT))
+def test_recovery_completes_workflow_after_durable_nonexternal_terminal_task(
+    tmp_path: Path, terminal: EventType
+) -> None:
+    definition = _definition(external=False, attempts=2)
+    with SQLiteJournal(tmp_path / "runtime.db") as journal:
+        runtime = Runtime(journal, FakeProvider({}))
+        workflow_id = runtime.start(definition, "request")
+        snapshot = journal.checkpoint(workflow_id)
+        assert snapshot is not None
+        for event in (
+            Event(2, EventType.TASK_STARTED, "work", {"attempt": 1}),
+            Event(3, EventType.TASK_RETRY_SCHEDULED, "work", {"reason": "retry"}),
+            Event(4, EventType.TASK_STARTED, "work", {"attempt": 2}),
+            Event(5, terminal, "work", {"reason": "terminal"}),
+        ):
+            snapshot = apply_event(snapshot, event)
+            journal.append(workflow_id, event, snapshot)
+
+        assert runtime.recover(workflow_id).workflow_state is WorkflowState.FAILED
+        assert runtime.recover(workflow_id).workflow_state is WorkflowState.FAILED
+        assert runtime.run(workflow_id).workflow_state is WorkflowState.FAILED
+
+
 def test_recovery_after_uncertain_persistence_promotes_once_without_provider(
     tmp_path: Path,
 ) -> None:
