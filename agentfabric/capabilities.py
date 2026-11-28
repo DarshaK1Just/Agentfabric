@@ -5,6 +5,7 @@ from functools import partial
 
 from .codec import canonical, identifier
 from .errors import ValidationError
+from .mcp_stdio import trusted_stdio
 
 
 class LocalCapabilities:
@@ -38,6 +39,10 @@ class LocalCapabilities:
             if type(field_type) is not str or field_type not in self._types:
                 raise ValidationError("Invalid argument field type")
         self._tools[key] = kind, dict(schema), handler
+
+    def register_stdio(self, name, version, kind, schema, *, argv, peer_tool, timeout=5):
+        """Bind an operator-selected local executable and MCP tool to one capability."""
+        self.register(name, version, kind, schema, trusted_stdio(argv, peer_tool, timeout))
 
     def _prepare(self, namespace, step):
         key = (step["tool"], step["version"])
