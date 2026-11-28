@@ -1,0 +1,25 @@
+[build-system]
+# Optional packaging tools only. Checkout execution and CI need no installation.
+requires = ["setuptools==84.2.1", "wheel==0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentfabric"
+version = "0.1.0.dev0"
+description = "A single-owner local durable workflow reference runtime"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+
+[project.scripts]
+agentfabric = "agentfabric.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["agentfabric*"]

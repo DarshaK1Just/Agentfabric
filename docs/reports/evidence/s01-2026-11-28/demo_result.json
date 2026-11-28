@@ -1,0 +1,1 @@
+{"crash": {"effect_count": 1, "final_status": "succeeded", "provider_calls": 1, "recovered_status": "uncertain", "resumed_steps": ["finish"], "worker_returncode": -9}, "deterministic": {"result": {"answer": 17}, "status": "succeeded", "steps": 2}, "replay_adapter_calls": 0}

@@ -1,0 +1,91 @@
+{
+  "artifact_sha256": {
+    "benchmark_summary.json": "ca1a76d5ba13c2f1170b88573168dc060979b1c8dde79f15ac5486c232396636",
+    "demo_result.json": "0e0e3758a3eede037b43719da1ab785ad73a42b135422509dcb6bab94bcc0955",
+    "implementation_verify.log": "91e8b53d55e44aa72777827c59576f103fbf558ba9660f5acb82c5ee31214c95",
+    "independent_verify.log": "5a6bc4aedca6e67edc66c0dde8fcbf475061dffd0b33e7bb17096e4c3af13fa3",
+    "raw_timings.json": "8168c5ab38f906422cd7a168a671f200e517b63851e32e0ba4567da2f980ae0b",
+    "source_manifest.txt": "470ab4dd31171ada7dbaad75feab7738f6a0e3e93d3797929c818e7a04c00281"
+  },
+  "base_commit": "0bc708199657ab91d065edc7ff058562e8e66ea3",
+  "benchmark": {
+    "command": "python -m benchmarks.local_runtime --output <new-local-directory> --repetitions 3 --runs 100 --warmup 10 --seed 1729",
+    "filesystem": "ext4",
+    "max_in_flight": 1,
+    "measurement_errors": 0,
+    "physical_storage": "not established",
+    "raw": "raw_timings.json",
+    "runner_count": 1,
+    "samples": 300,
+    "source_clean": true,
+    "succeeded": 300,
+    "summary": "benchmark_summary.json"
+  },
+  "fixed_review_findings": [
+    "caller mutation during reconciliation could split event and projection",
+    "surrogate Unicode normalization could silently lose input keys",
+    "idle fork descendants could retain owner lock after parent close"
+  ],
+  "independent_review_type": "separate agent, fresh clean checkout, not the implementation or acceptance-test authors",
+  "not_verified": [
+    "Python 3.11 execution pending hosted CI",
+    "hosted GitHub Actions at evidence creation",
+    "physical power loss",
+    "real external provider guarantees",
+    "distributed worker leases/fencing",
+    "1,000 overlapping workflows",
+    "25 percent cost reduction",
+    "tenant security or sandbox isolation"
+  ],
+  "review_date": "2026-11-28",
+  "schema_version": 1,
+  "source_manifest_sha256": "470ab4dd31171ada7dbaad75feab7738f6a0e3e93d3797929c818e7a04c00281",
+  "tested_source_commit": "730b9fe82e8cc0fa483f8c9f81620481549b02b9",
+  "unresolved_critical_or_important_findings": [],
+  "validation": [
+    {
+      "actor": "implementation",
+      "command": "make verify",
+      "exit_code": 0,
+      "log": "implementation_verify.log",
+      "python": "3.12.14",
+      "sqlite": "3.53.1",
+      "tests": 104
+    },
+    {
+      "actor": "independent reviewer",
+      "command": "make verify PYTHON=/tmp/afrv-venv/bin/python",
+      "environment": "venv --without-pip",
+      "exit_code": 0,
+      "log": "independent_verify.log",
+      "python": "3.12.14",
+      "sqlite": "3.53.1",
+      "tests": 104
+    },
+    {
+      "actor": "independent reviewer",
+      "command": "/usr/bin/python3.13 -m unittest discover -q",
+      "evidence_note": "Output inspected in reviewer execution transcript; no standalone stdout log retained.",
+      "exit_code": 0,
+      "log": null,
+      "python": "3.13.5",
+      "sqlite": "3.46.1",
+      "tests": 104
+    },
+    {
+      "actor": "implementation and independent reviewer",
+      "command": "python -m examples.durable_demo",
+      "exit_code": 0,
+      "result": "demo_result.json"
+    },
+    {
+      "actor": "independent reviewer",
+      "command": "python -m pip wheel --no-build-isolation --no-deps --no-index --wheel-dir <output> .; install into separate venv; run installed CLI outside checkout",
+      "evidence_note": "Build/install/CLI output inspected in reviewer transcript; no standalone build log retained.",
+      "exit_code": 0,
+      "log": null,
+      "version": "0.1.0.dev0"
+    }
+  ],
+  "verdict": "PASS for the documented S01 local development reference; not full platform or production certification"
+}
