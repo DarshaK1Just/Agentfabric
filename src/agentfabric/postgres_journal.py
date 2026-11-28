@@ -35,11 +35,22 @@ class PostgresJournal:
                 VALUES (%s, %s, 1, clock_timestamp() + (%s * interval '1 second'))
                 ON CONFLICT(workflow_id) DO UPDATE SET owner = excluded.owner,
                 fence = agentfabric_s02_leases.fence + 1, expires_at = excluded.expires_at
+                WHERE agentfabric_s02_leases.expires_at <= clock_timestamp()
                 RETURNING fence""",
                 (workflow_id, owner, lease_seconds),
             ).fetchone()
-        assert row is not None
+        if row is None:
+            raise ValueError("workflow is already leased")
         return int(row[0])
+
+    def force_claim_for_test(self, workflow_id: str, owner: str, lease_seconds: int) -> int:
+        """Test-only stand-in for expiry; never expose to runtime execution."""
+
+        self._connection.execute(
+            "UPDATE agentfabric_s02_leases SET expires_at = clock_timestamp() WHERE workflow_id = %s",
+            (workflow_id,),
+        )
+        return self.claim(workflow_id, owner, lease_seconds)
 
     def fenced_append(
         self, workflow_id: str, fence: int, logical_time: int, event: str, checkpoint: str
