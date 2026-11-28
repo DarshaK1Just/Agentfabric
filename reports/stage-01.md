@@ -19,6 +19,8 @@ is blocked.
 - `59b0517` — correction: durable definition authority, intent fingerprinted
   idempotency, crash-boundary recovery, checkpoint cursor/history validation,
   and scalar append sequencing.
+- `24f2783` — independent-review correction: validate every historical
+  checkpoint against its exact deterministic event prefix before suffix replay.
 - Durable start events serialize the full typed definition, so a restarted
   process can recover its definition from the journal rather than reconstruct
   it externally.
@@ -66,7 +68,7 @@ Observed verification result:
 - `uv lock --check` and locked sync: PASS.
 - Ruff: PASS.
 - Strict mypy across `src`, `tests`, and `benchmarks`: PASS.
-- Pytest: **42 passed** (including P0/P1 definition and idempotency regressions,
+- Pytest: **43 passed** (including P0/P1 definition and idempotency regressions,
   checkpoint/suffix equivalence, malformed checkpoint detection, and five real
   subprocess crash boundaries).
 - Demo: child interruption exit `17`; recovery state `running`; only `finalize`
@@ -76,22 +78,22 @@ Observed verification result:
 
 ## Synthetic benchmark
 
-Run on correction commit `59b05173b3ceb40875c26de90465f6e0b5a754f6`, CPython 3.11.18,
+Run on correction commit `24f27836c0f065214d212a4f4304dccf7d8ecb3f`, CPython 3.11.18,
 Linux 6.8.0-149-generic x86_64, 16 logical CPUs, with deterministic fake
 providers. Workload: 10 warm-up workflows and 100 one-task workflows, four
 journal events per workflow. Values are milliseconds unless noted.
 
 | Metric | Result |
 | --- | ---: |
-| Execution latency p50 / p95 / p99 | 7.277 / 10.223 / 12.272 |
-| Replay latency p50 / p95 / p99 | 0.114 / 0.216 / 2.748 |
-| Recovery latency p50 / p95 / p99 | 0.128 / 0.299 / 0.454 |
-| Scalar next-logical-time p50 / p95 / p99 | 0.005 / 0.010 / 0.017 |
-| Workflow throughput | 99.519 / second |
-| Journal events in workload | 398.078 / second |
-| Isolated event+checkpoint persistence | 358.202 / second |
+| Execution latency p50 / p95 / p99 | 6.729 / 11.966 / 16.136 |
+| Replay latency p50 / p95 / p99 | 0.104 / 0.200 / 0.246 |
+| Recovery latency p50 / p95 / p99 | 0.113 / 0.204 / 0.427 |
+| Scalar next-logical-time p50 / p95 / p99 | 0.004 / 0.010 / 0.017 |
+| Workflow throughput | 101.162 / second |
+| Journal events in workload | 404.648 / second |
+| Isolated event+checkpoint persistence | 366.076 / second |
 | Runtime / isolated-event database size | 270,336 / 69,632 bytes |
-| Process peak RSS | 28,288 KiB |
+| Process peak RSS | 28,160 KiB |
 
 The append path formerly deserialized all workflow events only to derive the
 next logical time. It now uses a scalar indexed SQLite `MAX(logical_time)` query
@@ -105,7 +107,7 @@ relax full replay validation. These synthetic figures are not production SLOs.
   override reproduction is covered by a regression test and correction.
 - **P1:** no unresolved issue in local verification. Prior idempotency,
   crash-recovery, replay-cursor, and append-read findings have regressions.
-- **P2:** independent DK re-acceptance of `59b0517` is pending; local evidence
+- **P2:** independent DK re-acceptance of `24f2783` is pending; local evidence
   is not a substitute for that review.
 - S01 is single-process and sequential. It has no worker leases, fencing,
   distributed scheduler, PostgreSQL adapter, outbox, sandbox, model integration,

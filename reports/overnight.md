@@ -22,6 +22,6 @@
   findings.
 - Reproduced the supplied probe unchanged, then added regression and real
   subprocess crash tests before changing the runtime.
-- Correction commit `59b0517` passed locked sync, Ruff, strict mypy, 42 tests,
+- Correction commits `59b0517` and `24f2783` passed locked sync, Ruff, strict mypy, 43 tests,
   the interruption/restart demo, and the 100-sample offline benchmark.
-- S02 remains blocked pending a fresh independent DK review of `59b0517`.
+- S02 remains blocked pending a fresh independent DK review of `24f2783`.
