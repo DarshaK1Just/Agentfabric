@@ -14,6 +14,15 @@ class PostgresJournal:
             PRIMARY KEY(workflow_id, logical_time))"""
         )
         self._connection.execute(
+            """CREATE TABLE IF NOT EXISTS agentfabric_s02_queue (
+            workflow_id TEXT PRIMARY KEY, available_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp())"""
+        )
+        self._connection.execute(
+            """CREATE TABLE IF NOT EXISTS agentfabric_s02_outbox (
+            workflow_id TEXT NOT NULL, effect_key TEXT NOT NULL, payload JSONB NOT NULL,
+            PRIMARY KEY(workflow_id, effect_key))"""
+        )
+        self._connection.execute(
             """CREATE TABLE IF NOT EXISTS agentfabric_s02_leases (
             workflow_id TEXT PRIMARY KEY, owner TEXT NOT NULL, fence BIGINT NOT NULL,
             expires_at TIMESTAMPTZ NOT NULL)"""
@@ -25,7 +34,8 @@ class PostgresJournal:
 
     def reset_for_test(self) -> None:
         self._connection.execute(
-            "TRUNCATE agentfabric_s02_events, agentfabric_s02_checkpoints, agentfabric_s02_leases"
+            """TRUNCATE agentfabric_s02_events, agentfabric_s02_checkpoints,
+            agentfabric_s02_leases, agentfabric_s02_queue, agentfabric_s02_outbox"""
         )
 
     def claim(self, workflow_id: str, owner: str, lease_seconds: int) -> int:
@@ -51,6 +61,49 @@ class PostgresJournal:
             (workflow_id,),
         )
         return self.claim(workflow_id, owner, lease_seconds)
+
+    def enqueue(self, workflow_id: str) -> None:
+        self._connection.execute(
+            "INSERT INTO agentfabric_s02_queue(workflow_id) VALUES (%s) ON CONFLICT DO NOTHING",
+            (workflow_id,),
+        )
+
+    def claim_next(self, owner: str, lease_seconds: int) -> tuple[str, int] | None:
+        with self._connection.transaction():
+            row = self._connection.execute(
+                """SELECT workflow_id FROM agentfabric_s02_queue
+                WHERE available_at <= clock_timestamp() ORDER BY workflow_id
+                FOR UPDATE SKIP LOCKED LIMIT 1"""
+            ).fetchone()
+            if row is None:
+                return None
+            workflow_id = str(row[0])
+            self._connection.execute(
+                "DELETE FROM agentfabric_s02_queue WHERE workflow_id = %s", (workflow_id,)
+            )
+            fence = self.claim(workflow_id, owner, lease_seconds)
+            return workflow_id, fence
+
+    def authorize_effect(self, workflow_id: str, fence: int, effect_key: str, payload: str) -> None:
+        with self._connection.transaction():
+            row = self._connection.execute(
+                "SELECT fence, expires_at > clock_timestamp() FROM agentfabric_s02_leases WHERE workflow_id = %s FOR UPDATE",
+                (workflow_id,),
+            ).fetchone()
+            if row is None or int(row[0]) != fence or not bool(row[1]):
+                raise ValueError("stale fence")
+            self._connection.execute(
+                """INSERT INTO agentfabric_s02_outbox VALUES (%s, %s, %s::jsonb)
+                ON CONFLICT(workflow_id, effect_key) DO NOTHING""",
+                (workflow_id, effect_key, payload),
+            )
+
+    def outbox(self, workflow_id: str) -> tuple[str, ...]:
+        rows = self._connection.execute(
+            "SELECT payload::text FROM agentfabric_s02_outbox WHERE workflow_id = %s ORDER BY effect_key",
+            (workflow_id,),
+        ).fetchall()
+        return tuple(str(row[0]) for row in rows)
 
     def fenced_append(
         self, workflow_id: str, fence: int, logical_time: int, event: str, checkpoint: str
