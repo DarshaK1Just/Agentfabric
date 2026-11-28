@@ -184,7 +184,13 @@ class Runtime:
                 # Never catch persistence failures as if they were provider errors.
                 # A crash/commit failure after this call leaves its intent recoverable.
                 try:
-                    result = clone(dispatch() if governed else tool.handler(context))
+                    if not governed:
+                        result = tool.handler(context)
+                    elif key is None:
+                        result = dispatch()
+                    else:
+                        result = dispatch(effect_key=state["steps"][step["id"]]["effect_key"])
+                    result = clone(result)
                 except Exception as exc:
                     event = "EffectUncertain" if key is not None else "StepFailed"
                     state = self._append(state, event, {"step_id": step["id"], "error": {"type": "AdapterError"} if governed else self._error(exc)})

@@ -215,7 +215,17 @@ arguments fail the run before a dispatch intent. Duplicate policy keys
 invalidate the configuration. Schema-v1 workflows use the legacy registry.
 Use a capabilities-only Runtime for a governed workload.
 
-Adapters receive only the declared argument object. All fields are required,
+Pure adapters receive the declared argument object. Governed effect adapters use
+`handler(args, *, effect_key)`. The runtime supplies the immutable key from
+the committed effect intent, and reserves that argument name in effect schemas.
+An adapter should use the key to deduplicate its business operation. If it
+raises after dispatch, the journal records only `AdapterError` and the effect
+becomes uncertain. Replay and restart leave dispatch suspended until an operator
+reconciles the outcome. An explicit `not_applied` resolution permits a retry
+with the same key. Pure adapter exceptions also record `AdapterError` and fail
+the run. Public arguments and successful results remain visible in the journal.
+
+For the adapter argument schema, all fields are required,
 additional fields are rejected, and supported types are string, integer and
 boolean. The argument object is limited to 4,096 canonical JSON bytes.
 Durable start and rejection events refer to the committed step ID. A
@@ -226,3 +236,11 @@ Handlers execute as trusted Python in the runtime process. The per-call
 max_steps limit and cancellation operate between dispatches. Host principal
 authentication, OS-level isolation and hard resource limits, MCP transport,
 and integration with S02 remain future work.
+
+A next isolation slice could run one fixed, packaged pure adapter under a
+separate Linux identity with a read-only filesystem, no inherited secrets or
+host descriptors, denied network access, syscall restrictions, and enforced
+CPU, memory, wall-time and output limits. Acceptance should exercise those
+controls with benign fixtures and verify cleanup and fail-closed startup on
+hosts missing a required control. Current capability checks rely on trusted
+in-process adapters and the host's choice of principal.

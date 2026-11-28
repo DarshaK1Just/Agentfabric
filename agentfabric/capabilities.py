@@ -1,6 +1,7 @@
 """Declarative, local capabilities for schema-v2 workflow dispatch."""
 
 from copy import deepcopy
+from functools import partial
 
 from .codec import canonical, identifier
 from .errors import ValidationError
@@ -32,6 +33,8 @@ class LocalCapabilities:
             raise ValidationError("Expected at most 32 required argument fields")
         for field, field_type in schema.items():
             identifier(field)
+            if kind == "effect" and field == "effect_key":
+                raise ValidationError("Effect identity is reserved host metadata")
             if type(field_type) is not str or field_type not in self._types:
                 raise ValidationError("Invalid argument field type")
         self._tools[key] = kind, dict(schema), handler
@@ -51,4 +54,4 @@ class LocalCapabilities:
             canonical(args, max_bytes=4096)
         except ValidationError:
             return None
-        return lambda: handler(deepcopy(args))
+        return partial(handler, deepcopy(args))

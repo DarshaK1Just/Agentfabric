@@ -76,7 +76,7 @@ class GovernedTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_interrupted_effect_recovery_precedes_policy(self):
-        def stop(args):
+        def stop(args, *, effect_key):
             self.calls.append(args)
             raise SystemExit()
         with af.Runtime(self.db, capabilities=self.bindings([self.rule], "effect", stop)) as rt:
@@ -109,3 +109,56 @@ class GovernedTests(unittest.TestCase):
                 )
                 self.assertEqual(json.loads(result.stdout)["state"], state)
         self.assertEqual(calls, [4088])
+
+    def test_effect_key_matches_intents_across_restart_and_reconciliation(self):
+        observations = []
+
+        def local_provider(args, *, effect_key=None):
+            observations.append((args, effect_key))
+            if len(observations) == 1:
+                raise RuntimeError("private provider diagnostic")
+            return "ok"
+
+        def open_runtime():
+            caps = self.bindings([self.rule], "effect", local_provider)
+            return af.Runtime(self.db, capabilities=caps)
+
+        definition = workflow("effect")
+        definition["schema_version"] = 2
+        with open_runtime() as rt:
+            for name in ("one", "two"):
+                rt.submit("team", name, definition, {})
+            first = rt.run("team", "one")
+            self.assertEqual(first["status"], "uncertain")
+            self.assertEqual(first["steps"]["s0"]["error"], {"type": "AdapterError"})
+            events = rt.events("team", "one")
+            self.assertNotIn("private provider diagnostic", str(events))
+            key = next(e["payload"]["effect_key"] for e in events if e["kind"] == "EffectIntent")
+            self.assertEqual(observations, [({"index": 0}, key)])
+
+        with open_runtime() as rt:
+            self.assertEqual(rt.replay("team", "one", use_checkpoint=False), first)
+            self.assertEqual(rt.run("team", "one"), first)
+            self.assertEqual(len(observations), 1)
+            rt.resolve_effect("team", "one", "s0", key, attempt=1, outcome="not_applied",
+                              evidence={"source": "local", "reference": "receipt-1"})
+
+        with open_runtime() as rt:
+            for name in ("one", "two"):
+                self.assertEqual(rt.run("team", name)["status"], "succeeded")
+            intents = [e["payload"]["effect_key"] for name in ("one", "two")
+                       for e in rt.events("team", name) if e["kind"] == "EffectIntent"]
+            self.assertEqual(intents[:2], [key, key])
+            self.assertNotEqual(intents[2], key)
+            self.assertEqual(observations, [({"index": 0}, k) for k in intents])
+
+    def test_effect_key_is_reserved_host_metadata(self):
+        caps = af.LocalCapabilities([self.rule])
+        with self.assertRaises(af.ValidationError):
+            caps.register("echo", "1", "effect", {"effect_key": "string"}, self.calls.append)
+        with af.Runtime(self.db, capabilities=self.bindings([self.rule], "effect")) as rt:
+            self.submit(rt, kind="effect", args={"index": 0, "effect_key": "user-key"})
+            self.assertEqual(rt.run("team", "r")["steps"]["s0"]["attempt"], 0)
+            self.assertEqual([e["kind"] for e in rt.events("team", "r")],
+                             ["RunAdmitted", "CapabilityRejected"])
+        self.assertEqual(self.calls, [])
