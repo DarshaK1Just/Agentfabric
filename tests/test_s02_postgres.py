@@ -17,3 +17,14 @@ def test_postgres_journal_appends_event_and_checkpoint_atomically() -> None:
         {"type": "workflow_started"},
     )
     assert json.loads(journal.checkpoint("workflow") or "null") == {"logical_time": 1}
+
+
+@pytest.mark.skipif("AGENTFABRIC_S02_DSN" not in os.environ, reason="requires disposable S02 PostgreSQL")
+def test_newer_fence_rejects_stale_owner_write() -> None:
+    journal = PostgresJournal(os.environ["AGENTFABRIC_S02_DSN"])
+    journal.reset_for_test()
+    first = journal.claim("workflow", "worker-a", 1)
+    second = journal.claim("workflow", "worker-b", 1)
+    assert second > first
+    with pytest.raises(ValueError, match="stale fence"):
+        journal.fenced_append("workflow", first, 1, '{"type":"stale"}', '{"logical_time":1}')
