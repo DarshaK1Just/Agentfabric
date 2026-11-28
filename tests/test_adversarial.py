@@ -13,7 +13,10 @@ import threading
 import unittest
 
 from agentfabric import Runtime, ToolRegistry
-from agentfabric.errors import IdentityConflict, IntegrityError, RuntimeBusy
+from agentfabric.errors import (
+    IdentityConflict, IntegrityError, InvalidTransition, RuntimeBusy, ToolUnavailable,
+    ValidationError,
+)
 
 try:
     from .crash_worker import ledger_rows, record_effect
@@ -87,7 +90,7 @@ class AdversarialTests(unittest.TestCase):
         with Runtime(self.database, self.registry()) as runtime:
             runtime.submit("team", "run", workflow(step(version="2")), {})
             before = runtime.events("team", "run")
-            with self.assertRaises(Exception):
+            with self.assertRaises(ToolUnavailable):
                 runtime.run("team", "run")
             self.assertEqual(runtime.events("team", "run"), before)
             self.assertEqual(runtime.replay("team", "run")["status"], "pending")
@@ -100,7 +103,7 @@ class AdversarialTests(unittest.TestCase):
         with Runtime(self.database, self.registry()) as runtime:
             runtime.submit("team", "run", workflow(changed), {})
             before = runtime.events("team", "run")
-            with self.assertRaises(Exception):
+            with self.assertRaises(ToolUnavailable):
                 runtime.run("team", "run")
             self.assertEqual(runtime.events("team", "run"), before)
         self.assertEqual(ledger_rows(self.ledger), [])
@@ -220,7 +223,7 @@ class AdversarialTests(unittest.TestCase):
             uncertain = runtime.run("team", "run")
             key = uncertain["steps"]["first"]["effect_key"]
             self.assertEqual(ledger_rows(self.ledger), [])
-            runtime.resolve_effect("team", "run", "first", key,
+            runtime.resolve_effect("team", "run", "first", key, attempt=uncertain["steps"]["first"]["attempt"],
                                    outcome="not_applied", evidence={"source": "fixture", "reference": "1"})
             done = runtime.run("team", "run")
         self.assertEqual(done["status"], "succeeded")
@@ -248,23 +251,24 @@ class AdversarialTests(unittest.TestCase):
             ]
             for identifier, candidate, evidence in bad_calls:
                 with self.subTest(identifier=identifier, key=candidate, evidence=evidence):
-                    with self.assertRaises(Exception):
-                        runtime.resolve_effect("team", "run", identifier, candidate,
+                    expected = InvalidTransition if identifier == "missing" else ValidationError
+                    with self.assertRaises(expected):
+                        runtime.resolve_effect("team", "run", identifier, candidate, attempt=state["steps"]["first"]["attempt"],
                                                outcome="succeeded", result={"receipt": 1}, evidence=evidence)
                     self.assertEqual(runtime.events("team", "run"), before)
             for outcome in ("failed", "not_applied"):
-                with self.subTest(outcome=outcome), self.assertRaises(Exception):
-                    runtime.resolve_effect("team", "run", "first", key,
+                with self.subTest(outcome=outcome), self.assertRaises(ValidationError):
+                    runtime.resolve_effect("team", "run", "first", key, attempt=state["steps"]["first"]["attempt"],
                                            outcome=outcome, result={"must_not_be_discarded": True},
                                            evidence={"source": "ledger", "reference": "1"})
                 self.assertEqual(runtime.events("team", "run"), before)
-            state = runtime.resolve_effect("team", "run", "first", key,
+            state = runtime.resolve_effect("team", "run", "first", key, attempt=state["steps"]["first"]["attempt"],
                                            outcome="succeeded", result={"receipt": 1},
                                            evidence={"source": "ledger", "reference": "1"})
             self.assertEqual(state["status"], "succeeded")
             after = runtime.events("team", "run")
-            with self.assertRaises(Exception):
-                runtime.resolve_effect("team", "run", "first", key,
+            with self.assertRaises(InvalidTransition):
+                runtime.resolve_effect("team", "run", "first", key, attempt=state["steps"]["first"]["attempt"],
                                        outcome="succeeded", result={"receipt": 999},
                                        evidence={"source": "ledger", "reference": "999"})
             self.assertEqual(runtime.events("team", "run"), after)
@@ -289,7 +293,7 @@ class AdversarialTests(unittest.TestCase):
                     self.assertTrue(cancelled["cancel_requested"])
                 with Runtime(database, self.registry()) as runtime:
                     self.assertEqual(runtime.run("team", outcome)["status"], "uncertain")
-                    resolved = runtime.resolve_effect("team", outcome, "first", key,
+                    resolved = runtime.resolve_effect("team", outcome, "first", key, attempt=pending["steps"]["first"]["attempt"],
                                                       outcome=outcome,
                                                       result={"receipt": 1} if outcome == "succeeded" else None,
                                                       evidence={"source": "fixture", "reference": outcome})
@@ -408,13 +412,18 @@ class AdversarialTests(unittest.TestCase):
         """A snapshot's own checksum is not evidence of prefix equivalence."""
         with Runtime(self.database, self.registry()) as runtime:
             runtime.submit("team", "run", workflow(step(), step("suffix")), {"x": 1})
-            runtime.run("team", "run", max_steps=1)
-            runtime.checkpoint("team", "run")
+            running = runtime.run("team", "run", max_steps=1)
+            runtime.checkpoint("team", "run", at_seq=running["seq"])
+            state_before_suffix = running
+            runtime.run("team", "run")
         connection = sqlite3.connect(self.database)
         try:
             row = connection.execute("SELECT state_json FROM checkpoints").fetchone()
             forged = json.loads(row[0])
-            forged["steps"]["first"]["result"] = {"receipt": 999, "value": "forged"}
+            # The suffix will overwrite this field. A replay implementation
+            # that skips historical-prefix validation would therefore accept
+            # the forged snapshot and still match the final projection.
+            forged["steps"]["suffix"]["result"] = {"receipt": 999, "value": "forged"}
             # Deliberately independent of production canonical()/digest().
             serialized = json.dumps(forged, sort_keys=True, separators=(",", ":"),
                                     ensure_ascii=True, allow_nan=False)
@@ -430,8 +439,9 @@ class AdversarialTests(unittest.TestCase):
                 runtime.run("team", "run")
             verified_history = runtime.replay("team", "run", use_checkpoint=False)
             self.assertEqual(verified_history["steps"]["first"]["result"], {"receipt": 1, "value": 1})
-            self.assertEqual(verified_history["steps"]["suffix"]["status"], "pending")
-        self.assertEqual(len(ledger_rows(self.ledger)), 1)
+            self.assertEqual(verified_history["steps"]["suffix"]["status"], "succeeded")
+            self.assertEqual(verified_history["steps"]["first"]["result"], {"receipt": 1, "value": 1})
+        self.assertEqual(len(ledger_rows(self.ledger)), 2)
 
 
 if __name__ == "__main__":

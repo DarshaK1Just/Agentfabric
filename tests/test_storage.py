@@ -99,10 +99,13 @@ class StorageTests(unittest.TestCase):
     def test_forged_checkpoint_with_recomputed_own_digest_is_rejected(self):
         self.admit()
         self.append("PureStarted", {"step_id": "one"})
+        self.append("StepSucceeded", {"step_id": "one", "result": "done"})
         self.store.checkpoint("test", "r1")
+        self.append("PureStarted", {"step_id": "two"})
+        self.append("StepSucceeded", {"step_id": "two", "result": "done-two"})
         row = self.store.connection.execute("SELECT state_json FROM checkpoints").fetchone()
         forged = json.loads(row[0])
-        forged["inputs"] = {"x": 999}
+        forged["steps"]["two"]["result"] = "forged"
         self.store.connection.execute("UPDATE checkpoints SET state_json=?,state_hash=?", (canonical(forged), digest(forged)))
         with self.assertRaises(IntegrityError):
             self.store.replay("test", "r1")

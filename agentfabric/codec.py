@@ -18,34 +18,57 @@ _DEFINITION_FIELDS = {"schema_version", "name", "version", "steps"}
 _STEP_REQUIRED = {"id", "tool", "version", "kind"}
 
 
-def _validate_json(value, depth, max_depth):
-    if depth > max_depth:
-        raise ValidationError("JSON nesting exceeds the supported depth")
+def _chunks(value, depth, max_depth):
+    """Yield exact canonical JSON while validating one occurrence at a time.
+
+    This intentionally visits repeated references repeatedly: JSON serializes a
+    tree, not a Python object graph.  The caller applies the byte limit to each
+    emitted token, so a shared child cannot first expand into a huge string.
+    """
     value_type = type(value)
     if value_type is str:
         if _SURROGATE.search(value):
             raise ValidationError("JSON strings must contain Unicode scalar values")
+        yield json.encoder.encode_basestring_ascii(value)
         return
-    if value is None or value_type in (bool, int):
+    if value is None:
+        yield "null"
+        return
+    if value_type is bool:
+        yield "true" if value else "false"
+        return
+    if value_type is int:
+        yield str(value)
         return
     if value_type is float:
         if not math.isfinite(value):
             raise ValidationError("JSON numbers must be finite")
+        yield repr(value)
         return
     if value_type not in (dict, list):
         raise ValidationError("Unsupported JSON value type")
     if depth >= max_depth:
         raise ValidationError("JSON nesting exceeds the supported depth")
-    if value_type is dict:
-        if any(type(key) is not str for key in value):
-            raise ValidationError("JSON object keys must be strings")
-        if any(_SURROGATE.search(key) for key in value):
-            raise ValidationError("JSON keys must contain Unicode scalar values")
-        values = value.values()
-    else:
-        values = value
-    for item in values:
-        _validate_json(item, depth + 1, max_depth)
+    if value_type is list:
+        yield "["
+        for index, item in enumerate(value):
+            if index:
+                yield ","
+            yield from _chunks(item, depth + 1, max_depth)
+        yield "]"
+        return
+    if any(type(key) is not str for key in value):
+        raise ValidationError("JSON object keys must be strings")
+    if any(_SURROGATE.search(key) for key in value):
+        raise ValidationError("JSON keys must contain Unicode scalar values")
+    yield "{"
+    for index, key in enumerate(sorted(value)):
+        if index:
+            yield ","
+        yield json.encoder.encode_basestring_ascii(key)
+        yield ":"
+        yield from _chunks(value[key], depth + 1, max_depth)
+    yield "}"
 
 
 def canonical(value, *, max_bytes=1048576, max_depth=64):
@@ -60,13 +83,15 @@ def canonical(value, *, max_bytes=1048576, max_depth=64):
     if type(max_depth) is not int or max_depth < 0:
         raise ValidationError("Invalid JSON depth limit")
     try:
-        _validate_json(value, 0, max_depth)
-        encoded = json.dumps(value, ensure_ascii=True, allow_nan=False,
-                             sort_keys=True, separators=(",", ":"))
+        parts, size = [], 0
+        for chunk in _chunks(value, 0, max_depth):
+            size += len(chunk)
+            if max_bytes is not None and size > max_bytes:
+                raise ValidationError("Serialized JSON exceeds the supported size")
+            parts.append(chunk)
+        encoded = "".join(parts)
     except (ValueError, TypeError, RecursionError, OverflowError):
         raise ValidationError("Value cannot be serialized as strict JSON") from None
-    if max_bytes is not None and len(encoded) > max_bytes:
-        raise ValidationError("Serialized JSON exceeds the supported size")
     return encoded
 
 

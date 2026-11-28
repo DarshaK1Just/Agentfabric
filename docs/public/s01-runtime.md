@@ -117,16 +117,19 @@ with Runtime("example.db", registry) as runtime:
     pending = state["steps"]["external-step"]
     resolved = runtime.resolve_effect(
         "local", "effect-run", "external-step", pending["effect_key"],
+        attempt=pending["attempt"],
         outcome="succeeded",
         result={"receipt": "the-provider-confirmed-receipt"},
         evidence={"source": "provider-ledger", "reference": "the-receipt-record"},
     )
 ```
 
-The example above describes the API; do not manufacture a receipt. The caller must
-reliably establish the remote outcome. Evidence is retained in the journal. The
-local trusted-operator API validates identity and evidence shape, not the truth of
-an arbitrary external claim. `succeeded` records a confirmed result; `failed`
+The example above describes the version-2 reconciliation request; do not
+manufacture a receipt. The caller must reliably establish the remote outcome and
+bind it to the pending attempt number as well as the stable logical effect key.
+Evidence is retained in the journal. The local trusted-operator API validates
+identity, attempt and evidence shape, not the truth of an arbitrary external
+claim. `succeeded` records a confirmed result; `failed`
 records confirmed failure; `not_applied` permits a future attempt with the same
 key. The latter two require `result=None`. A timeout or eventually consistent
 "not found" is insufficient evidence of nonapplication.
@@ -167,7 +170,8 @@ Process-crash tests establish the tested SIGKILL behavior. They do not prove pow
 loss on every storage stack, backup/restore correctness, high availability,
 malicious file protection, deployment-grade sandboxing, or a hardware durability
 guarantee. Do not rename, replace, hard-link or copy a live database. There is no
-retention/pruning or schema-upgrade path yet; unknown schemas fail closed.
+retention/pruning or schema-upgrade path yet; the reconciliation format is schema
+version 2 and prior database versions fail closed rather than being reinterpreted.
 
 ## Replay and checkpoints
 

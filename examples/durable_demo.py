@@ -41,8 +41,11 @@ def _initialize_ledger(path):
         connection.execute("PRAGMA journal_mode=DELETE")
         connection.execute("PRAGMA synchronous=EXTRA")
         with connection:
-            connection.execute("CREATE TABLE calls (effect_key TEXT NOT NULL)")
-            connection.execute("CREATE TABLE effects (effect_key TEXT PRIMARY KEY, receipt_json TEXT NOT NULL)")
+            connection.execute("CREATE TABLE calls (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, effect_key TEXT NOT NULL)")
+            connection.execute(
+                "CREATE TABLE effects (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "effect_key TEXT NOT NULL, receipt_json TEXT NOT NULL)"
+            )
 
 
 def _apply_provider_effect(path, context):
@@ -52,19 +55,19 @@ def _apply_provider_effect(path, context):
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("PRAGMA synchronous=EXTRA")
         with connection:
-            connection.execute("INSERT INTO calls VALUES (?)", (context.effect_key,))
-            connection.execute("INSERT INTO effects VALUES (?, ?)",
+            connection.execute("INSERT INTO calls (effect_key) VALUES (?)", (context.effect_key,))
+            connection.execute("INSERT INTO effects (effect_key, receipt_json) VALUES (?, ?)",
                                (context.effect_key, json.dumps(receipt, sort_keys=True)))
     return receipt
 
 
 def _ledger_receipt(path, key):
     with closing(sqlite3.connect(path)) as connection:
-        row = connection.execute("SELECT receipt_json FROM effects WHERE effect_key=?", (key,)).fetchone()
+        rows = connection.execute("SELECT receipt_json FROM effects WHERE effect_key=?", (key,)).fetchall()
         effect_count = connection.execute("SELECT COUNT(*) FROM effects").fetchone()[0]
         calls = connection.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
-    _require(row is not None, "Independent provider receipt is missing")
-    return json.loads(row[0]), effect_count, calls
+    _require(len(rows) == 1, "Independent provider ledger has missing or duplicate receipts")
+    return json.loads(rows[0][0]), effect_count, calls
 
 
 def _worker(work_dir):
@@ -164,7 +167,8 @@ def demonstrate(work_dir):
         _require(key == marker_key, "Recovered effect identity changed")
         receipt, effect_count, provider_calls = _ledger_receipt(work_dir / "provider.db", key)
         _require(receipt["amount"] == recovered["inputs"]["amount"], "Receipt does not match committed input")
-        runtime.resolve_effect("demo", "crashed", "charge", key, outcome="succeeded", result=receipt,
+        runtime.resolve_effect("demo", "crashed", "charge", key,
+                               attempt=recovered["steps"]["charge"]["attempt"], outcome="succeeded", result=receipt,
                                evidence={"source": "independent_sqlite_ledger", "reference": receipt["receipt_id"]})
         final = runtime.run("demo", "crashed")
         _require(final["status"] == "succeeded", "Reconciled suffix did not finish")

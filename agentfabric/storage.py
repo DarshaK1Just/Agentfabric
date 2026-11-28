@@ -22,7 +22,7 @@ from .errors import (
 from .state import reduce_event
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 APPLICATION_ID = 0x41464231
 ZERO_HASH = "0" * 64
 _OWNER_GUARD = threading.Lock()
@@ -77,33 +77,39 @@ def event_hash(namespace, run_id, seq, kind, payload, previous_hash):
 class Store:
     """Internal journal API; callers must not share a connection across fork/thread."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, existing_only=False):
         if str(path) == ":memory:":
             raise ValidationError("A persistent local database path is required")
         self.path = Path(path).expanduser().resolve()
         self._pid = os.getpid()
         self._thread = threading.get_ident()
         self._closed = False
+        self._existing_only = existing_only
         self._fd = None
         self.connection = None
         try:
             with _OWNER_GUARD:
-                self._fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+                flags = os.O_RDWR | os.O_CLOEXEC
+                if not existing_only:
+                    flags |= os.O_CREAT
+                self._fd = os.open(self.path, flags, 0o600)
                 _OWNERS.add(self)
                 try:
                     fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as exc:
                     raise RuntimeBusy("Another runtime owns this database") from exc
-            self.connection = sqlite3.connect(self.path, timeout=1.0, isolation_level=None)
+            connection_path = self.path.as_uri() + "?mode=rw" if existing_only else self.path
+            self.connection = sqlite3.connect(connection_path, uri=existing_only,
+                                              timeout=1.0, isolation_level=None)
             self.connection.row_factory = sqlite3.Row
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
             app_id = self.connection.execute("PRAGMA application_id").fetchone()[0]
-            tables = self.connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            objects = self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'"
             ).fetchall()
             if version not in (0, SCHEMA_VERSION) or (version and app_id != APPLICATION_ID):
                 raise IntegrityError("Unsupported or foreign database schema")
-            if version == 0 and (tables or app_id not in (0, APPLICATION_ID)):
+            if version == 0 and (objects or app_id not in (0, APPLICATION_ID)):
                 raise IntegrityError("Refusing to initialize a nonempty foreign database")
             self.connection.execute("PRAGMA journal_mode=DELETE")
             self.connection.execute("PRAGMA synchronous=EXTRA")
@@ -288,14 +294,20 @@ class Store:
                 "SELECT * FROM checkpoints WHERE namespace=? AND run_id=? ORDER BY seq DESC LIMIT 1",
                 (namespace, run_id),
             ).fetchone()
-            if checkpoint and not 1 <= checkpoint["seq"] <= row["seq"]:
+            if checkpoint and (type(checkpoint["seq"]) is not int
+                               or not 1 <= checkpoint["seq"] <= row["seq"]):
                 raise IntegrityError("Checkpoint sequence is invalid")
         state, captured, previous_hash = None, None, ZERO_HASH
         for event in history:
             seq = event["seq"]
             if seq != (1 if state is None else state["seq"] + 1):
                 raise IntegrityError("Journal sequence gap")
-            expected_hash = event_hash(namespace, run_id, seq, event["kind"], event["payload"], previous_hash)
+            try:
+                expected_hash = event_hash(
+                    namespace, run_id, seq, event["kind"], event["payload"], previous_hash
+                )
+            except (ValidationError, TypeError, ValueError, RecursionError, OverflowError) as exc:
+                raise IntegrityError("Journal contains an invalid hash envelope") from exc
             if event["previous_hash"] != previous_hash or event["hash"] != expected_hash:
                 raise IntegrityError("Journal hash chain mismatch")
             try:

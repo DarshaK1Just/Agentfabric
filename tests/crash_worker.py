@@ -47,7 +47,7 @@ def ledger_rows(path):
     path = Path(path)
     if not path.exists():
         return []
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         connection.row_factory = sqlite3.Row
         tables = connection.execute(

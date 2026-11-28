@@ -15,7 +15,7 @@ _PAYLOAD_FIELDS = {
     "StepSucceeded": {"step_id", "result"},
     "StepFailed": {"step_id", "error"},
     "EffectUncertain": {"step_id", "error"},
-    "EffectResolved": {"step_id", "effect_key", "outcome", "result", "evidence"},
+    "EffectResolved": {"step_id", "effect_key", "attempt", "outcome", "result", "evidence"},
     "CancelRequested": set(),
 }
 
@@ -158,6 +158,8 @@ def reduce_event(state, kind, payload, seq):
         _require(record, "uncertain", step_kind, "effect")
         if payload["effect_key"] != record["effect_key"] or payload["effect_key"] != effect_key(state, step_id):
             raise ValidationError("Resolution key does not match the pending operation")
+        if type(payload["attempt"]) is not int or payload["attempt"] != record["attempt"]:
+            raise ValidationError("Resolution does not match the pending effect attempt")
         outcome = payload["outcome"]
         if type(outcome) is not str or outcome not in ("succeeded", "failed", "not_applied"):
             raise ValidationError("Unsupported effect resolution outcome")
