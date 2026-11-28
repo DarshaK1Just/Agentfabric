@@ -121,7 +121,7 @@ class CodecTests(unittest.TestCase):
 
     def test_definition_rejects_schema_and_step_ambiguities(self):
         cases = []
-        for value in [0, 2, True, "1", None]:
+        for value in [0, 3, True, "1", None]:
             item = definition()
             item["schema_version"] = value
             cases.append(item)

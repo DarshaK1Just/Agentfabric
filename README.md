@@ -203,3 +203,26 @@ A milestone advances only on evidence tied to the tested revision. A passing tes
 AgentFabric draws on [Temporal](https://github.com/temporalio/temporal), [Beldi (OSDI 2020)](https://www.usenix.org/conference/osdi20/presentation/zhang-haoran), [OpenAI's harness engineering research](https://openai.com/index/harness-engineering/), [Anthropic's agent evaluation methodology](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), [PostgreSQL](https://www.postgresql.org/docs/) and [MCP](https://modelcontextprotocol.io/). See the [research notes](docs/public/research.md) for the relationship between each source and our design.
 
 Independent engineering project. References do not imply affiliation, inherited performance guarantees or a claim to replace mature workflow engines. Source-release and licensing terms remain subject to review.
+
+### S03 local capability example
+
+Run `python3 -m examples.governed_demo` from the checkout. Schema-v2
+workflows use the trusted host's `LocalCapabilities` registry. The host
+chooses the run namespace as principal. A grant must match that namespace,
+tool name and version exactly. Each adapter also binds the declared step
+kind. Missing grants, explicit denies, unavailable bindings and invalid
+arguments fail the run before a dispatch intent. Duplicate policy keys
+invalidate the configuration. Schema-v1 workflows use the legacy registry.
+Use a capabilities-only Runtime for a governed workload.
+
+Adapters receive only the declared argument object. All fields are required,
+additional fields are rejected, and supported types are string, integer and
+boolean. The argument object is limited to 4,096 canonical JSON bytes.
+Durable start and rejection events refer to the committed step ID. A
+rejection records zero new attempts and excludes argument values. The S01
+journal still stores workflow data and results, so supply public values only.
+
+Handlers execute as trusted Python in the runtime process. The per-call
+max_steps limit and cancellation operate between dispatches. Host principal
+authentication, OS-level isolation and hard resource limits, MCP transport,
+and integration with S02 remain future work.
