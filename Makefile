@@ -22,6 +22,7 @@ compile:
 
 demo:
 	$(PYTHON) -m examples.durable_demo
+	$(PYTHON) -m examples.reference_workloads
 
 benchmark:
 	$(PYTHON) -m benchmarks.local_runtime --output "$(BENCHMARK_OUTPUT)" --repetitions $(BENCHMARK_REPETITIONS) --runs $(BENCHMARK_RUNS) --warmup $(BENCHMARK_WARMUP)
