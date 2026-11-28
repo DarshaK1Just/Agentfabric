@@ -1,0 +1,167 @@
+{
+  "checkpoint_note": "Prefix validation deliberately remains O(history); no speedup is promised.",
+  "measurement_errors": 0,
+  "metadata": {
+    "agentfabric_version": "0.1.0.dev0",
+    "cache_policy": "OS and filesystem caches are not flushed or controlled",
+    "cgroup_memory_max": null,
+    "cgroup_memory_status": "unavailable",
+    "clock": {
+      "monotonic": true,
+      "name": "perf_counter_ns",
+      "resolution_seconds": 1e-09
+    },
+    "cpu": {
+      "affinity_logical_count": 9,
+      "architecture": "x86_64",
+      "cgroup_cpu_max": null,
+      "logical_count": 9,
+      "logical_count_note": "visible logical CPUs, not a CPU allocation guarantee",
+      "model": "AMD EPYC 9V74 80-Core Processor",
+      "quota_cores": null,
+      "quota_status": "unavailable"
+    },
+    "database_policy": "fresh database per repetition; warmup uses that database; temporary databases removed",
+    "durability": {
+      "foreign_keys": true,
+      "journal_mode": "delete",
+      "storage_assumption": "local filesystem honoring SQLite synchronization; power loss is not tested",
+      "synchronous": "EXTRA",
+      "synchronous_value": 3
+    },
+    "execution": "one local runner, sequential runs, three trusted pure adapters",
+    "finished_utc": "2026-11-28T13:03:17.967590+00:00",
+    "git": {
+      "dirty": false,
+      "sha": "730b9fe82e8cc0fa483f8c9f81620481549b02b9"
+    },
+    "os": {
+      "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+      "release": "6.18.57",
+      "system": "Linux"
+    },
+    "parameters": {
+      "repetitions": 3,
+      "runs_per_repetition": 100,
+      "seed": 1729,
+      "steps_per_run": 3,
+      "warmup_per_repetition": 10
+    },
+    "python": {
+      "implementation": "CPython",
+      "version": "3.12.14"
+    },
+    "ram_bytes": 10451427328,
+    "ram_note": "memory visible through sysconf; container allocation may differ",
+    "runtime_dependencies": [],
+    "sqlite": "3.53.1",
+    "started_utc": "2026-11-28T13:03:10.297700+00:00",
+    "storage": {
+      "mount": {
+        "filesystem": "ext4",
+        "mount_options": "rw,nosuid,nodev,relatime",
+        "mount_point": "/workspace",
+        "source": "/dev/vdb"
+      },
+      "mount_status": "observed",
+      "output_path": "/workspace/scratch/d9282387c080/agentfabric-s01-evidence",
+      "physical_storage": "unavailable; mount metadata does not establish device type or synchronization behavior"
+    }
+  },
+  "outcomes": {
+    "failed": 0,
+    "succeeded": 300,
+    "uncertain": 0,
+    "unfinished": 0
+  },
+  "percentile_limits": "Percentiles use nearest-rank samples. p99_ci_95_ns is a distribution-free order-statistic interval under an iid continuous model; independence and stationarity are not established for local sequential runs. A null upper limit means this sample size cannot give a finite 95% equal-tail upper bound for p99. These are descriptive local measurements, not an SLA or evidence of distributed scale.",
+  "sample_count": 300,
+  "schema_version": 1,
+  "timing_boundaries": {
+    "admission_execution_ns": "submit plus run; excludes opening the database, warmup, checkpoint creation, replay",
+    "checkpoint_creation_ns": "historical checkpoint at sequence 3; excluded from replay timings",
+    "checkpoint_validated_replay_ns": "validate and reduce checkpoint prefix, compare snapshot, reduce suffix; O(history)",
+    "full_replay_ns": "full history validation and reduction; checkpoints ignored"
+  },
+  "timing_population": "successful runs with every validation completed; all outcomes retained in raw samples",
+  "timings": {
+    "admission_execution_ns": {
+      "max_ns": 43320829,
+      "mean_ns": 18041608.33,
+      "median_ns": 18417575.5,
+      "min_ns": 11769017,
+      "p95_ns": 21713801,
+      "p99_ci_95_ns": [
+        23515480,
+        null
+      ],
+      "p99_ns": 24296485,
+      "sample_count": 300
+    },
+    "admission_ns": {
+      "max_ns": 6600015,
+      "mean_ns": 2565884.5433333335,
+      "median_ns": 2574235.0,
+      "min_ns": 1540188,
+      "p95_ns": 3250273,
+      "p99_ci_95_ns": [
+        3437906,
+        null
+      ],
+      "p99_ns": 3717356,
+      "sample_count": 300
+    },
+    "checkpoint_creation_ns": {
+      "max_ns": 7130284,
+      "mean_ns": 3525815.506666667,
+      "median_ns": 3513839.5,
+      "min_ns": 2401645,
+      "p95_ns": 4247039,
+      "p99_ci_95_ns": [
+        4888670,
+        null
+      ],
+      "p99_ns": 5234665,
+      "sample_count": 300
+    },
+    "checkpoint_validated_replay_ns": {
+      "max_ns": 2574085,
+      "mean_ns": 784867.3133333334,
+      "median_ns": 723163.5,
+      "min_ns": 644040,
+      "p95_ns": 1108609,
+      "p99_ci_95_ns": [
+        1141599,
+        null
+      ],
+      "p99_ns": 1220597,
+      "sample_count": 300
+    },
+    "execution_ns": {
+      "max_ns": 40276256,
+      "mean_ns": 15474564.136666667,
+      "median_ns": 15784692.0,
+      "min_ns": 9982057,
+      "p95_ns": 18642524,
+      "p99_ci_95_ns": [
+        19704022,
+        null
+      ],
+      "p99_ns": 21168856,
+      "sample_count": 300
+    },
+    "full_replay_ns": {
+      "max_ns": 1504666,
+      "mean_ns": 650909.7633333333,
+      "median_ns": 601575.5,
+      "min_ns": 535326,
+      "p95_ns": 901648,
+      "p99_ci_95_ns": [
+        931482,
+        null
+      ],
+      "p99_ns": 995168,
+      "sample_count": 300
+    }
+  }
+}

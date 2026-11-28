@@ -1,6 +1,6 @@
 # Architecture and execution contracts
 
-**Status:** Target design. Contracts below are implementation requirements, not certified guarantees of the current public branch. The precise API, schema and module layout will be documented against the released source.
+**Status:** Target platform design. This branch implements the bounded local S01 subset documented in [S01 runtime](s01-runtime.md); distributed scheduling and governance below remain requirements for later stages. See the [audit](../reports/s01-audit.md) for the implementation/evidence boundary.
 
 [Back to README](../../README.md)
 
