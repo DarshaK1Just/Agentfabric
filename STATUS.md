@@ -4,9 +4,10 @@
 
 S01 — Critical Correctness Closure: **PENDING INDEPENDENT DK ACCEPTANCE**.
 DK rejected `69950a1` after reproducing P0/P1 correctness defects. Correction
-commit `a77a7b2ffc0b8dd7cf07801c1385cd15144eb95e` has passed the complete local
-gate (48 tests, Ruff, strict mypy, locked sync, demo, benchmark, and DK's
-current SHA-specific probe). The correction
+DK rejected `bcd9495` on a new terminal-recovery crash boundary. Correction
+commit `c51593f61362eec564f1bb31512f06372a25ef17` has passed the complete local
+gate (50 tests, Ruff, strict mypy, locked sync, demo, and DK's new
+SHA-specific probe). The correction
 is awaiting a fresh independent review; S02 remains blocked.
 
 ## Verified baseline
@@ -22,7 +23,8 @@ is awaiting a fresh independent review; S02 remains blocked.
 
 ## Boundary
 
-Do not begin S02 until DK independently validates `a77a7b2` and a lease/fencing
+Do not begin S02 until DK independently validates the current post-`c51593f`
+HEAD and a lease/fencing
 specification, PostgreSQL/outbox boundary, and distributed fault-injection
 acceptance plan are approved. S01 establishes local SQLite durability only; it
 does not establish multi-worker ownership, leases, fencing, or exactly-once

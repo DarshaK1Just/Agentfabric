@@ -24,6 +24,8 @@ is blocked.
 - `a77a7b2` — P1 correction: bounded restart recovery for interrupted
   nonexternal tasks, cancellation-to-reconciliation for ambiguous external
   outcomes, and explicit checkpoint schema-version validation.
+- `c51593f` — P1 correction: recovery emits a durable workflow failure when a
+  task failure or timeout committed before its workflow terminal marker.
 - Durable start events serialize the full typed definition, so a restarted
   process can recover its definition from the journal rather than reconstruct
   it externally.
@@ -73,7 +75,7 @@ Observed verification result:
 - `uv lock --check` and locked sync: PASS.
 - Ruff: PASS.
 - Strict mypy across `src`, `tests`, and `benchmarks`: PASS.
-- Pytest: **48 passed** (including P0/P1 definition and idempotency regressions,
+- Pytest: **50 passed** (including P0/P1 definition and idempotency regressions,
   checkpoint/suffix equivalence, malformed checkpoint detection, and five real
   subprocess crash boundaries).
 - Demo: child interruption exit `17`; recovery state `running`; only `finalize`
@@ -84,6 +86,9 @@ Observed verification result:
   lifecycle, nonexternal interruption, cancellation, checkpoint-integrity, and
   replay-cursor checks after the `a77a7b2` correction. Independent acceptance
   is still pending a new SHA-keyed QA verdict.
+- DK subsequently found and reproduced a crash after `task_failed` but before
+  `workflow_failed`; `c51593f` adds repeated-recovery regressions for failed
+  and timed-out tasks and passes the exact new probe. Acceptance remains pending.
 
 ## Synthetic benchmark
 
@@ -115,9 +120,11 @@ relax full replay validation. These synthetic figures are not production SLOs.
 - **P0:** no unresolved issue in local verification. DK's prior P0 definition
   override reproduction is covered by a regression test and correction.
 - **P1:** no unresolved issue in local verification. Prior idempotency,
-  crash-recovery, cancellation, checkpoint-schema/cursor, and append-read
+  crash-recovery (including terminal-marker interruption), cancellation,
+  checkpoint-schema/cursor, and append-read
   findings have regressions.
-- **P2:** independent DK re-acceptance of `a77a7b2` is pending; local evidence
+- **P2:** independent DK re-acceptance of the current post-`c51593f` HEAD is
+  pending; local evidence
   is not a substitute for that review.
 - S01 is single-process and sequential. It has no worker leases, fencing,
   distributed scheduler, PostgreSQL adapter, outbox, sandbox, model integration,
