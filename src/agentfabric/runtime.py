@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
 
 from agentfabric.fakes import ProviderOutcome, ProviderStatus
 from agentfabric.models import (
@@ -45,7 +44,8 @@ class Runtime:
             },
         )
         started = apply_event(snapshot, event)
-        return self._journal.create(idempotency_key, workflow_id, event, started)
+        fingerprint = hashlib.sha256(event.to_json().encode("utf-8")).hexdigest()
+        return self._journal.create(idempotency_key, workflow_id, event, started, fingerprint)
 
     def definition(self, workflow_id: str) -> WorkflowDefinition:
         events = self._journal.events(workflow_id)
@@ -56,11 +56,16 @@ class Runtime:
             raise ValueError("workflow start event has no valid definition")
         return WorkflowDefinition.from_payload(payload)
 
-    def run(self, workflow_id: str, definition: WorkflowDefinition) -> WorkflowSnapshot:
+    def run(
+        self, workflow_id: str, definition: WorkflowDefinition | None = None
+    ) -> WorkflowSnapshot:
+        canonical = self.definition(workflow_id)
+        if definition is not None and definition != canonical:
+            raise DefinitionConflict("caller definition conflicts with durable definition")
         snapshot = self._load(workflow_id)
         if snapshot.workflow_state is not WorkflowState.RUNNING:
             return snapshot
-        for task in definition.tasks:
+        for task in canonical.tasks:
             if snapshot.workflow_state is not WorkflowState.RUNNING:
                 break
             if snapshot.task_states[task.task_id] is not TaskState.PENDING:
@@ -85,20 +90,33 @@ class Runtime:
         """Fail closed when a durable external intent has no durable completion."""
 
         snapshot = self._load(workflow_id)
+        definition = self.definition(workflow_id)
         events = self._journal.events(workflow_id)
-        incomplete_effects = _incomplete_effects(events)
-        if snapshot.workflow_state is WorkflowState.RUNNING and incomplete_effects:
-            task_id = next(iter(incomplete_effects))
-            snapshot = self._emit(
-                workflow_id,
-                snapshot,
-                EventType.TASK_UNCERTAIN,
-                task_id,
-                {"reason": "recovered incomplete external effect"},
-            )
-            snapshot = self._emit(
-                workflow_id, snapshot, EventType.WORKFLOW_NEEDS_RECONCILIATION, None, {}
-            )
+        intended = {event.task_id for event in events if event.type is EventType.EFFECT_INTENDED}
+        if snapshot.workflow_state is WorkflowState.RUNNING:
+            for task in definition.tasks:
+                state = snapshot.task_states[task.task_id]
+                if not task.external or state not in {TaskState.RUNNING, TaskState.UNCERTAIN}:
+                    continue
+                if state is TaskState.UNCERTAIN or task.task_id in intended:
+                    if state is TaskState.RUNNING:
+                        snapshot = self._emit(
+                            workflow_id,
+                            snapshot,
+                            EventType.TASK_UNCERTAIN,
+                            task.task_id,
+                            {"reason": "recovered ambiguous external effect"},
+                        )
+                    return self._emit(
+                        workflow_id, snapshot, EventType.WORKFLOW_NEEDS_RECONCILIATION, None, {}
+                    )
+                snapshot = self._emit(
+                    workflow_id,
+                    snapshot,
+                    EventType.TASK_RETRY_SCHEDULED,
+                    task.task_id,
+                    {"reason": "recovered before external intent"},
+                )
         return snapshot
 
     def _run_task(
@@ -172,7 +190,11 @@ class Runtime:
         return self._provider.run(task)
 
     def _load(self, workflow_id: str) -> WorkflowSnapshot:
-        return self._journal.checkpoint(workflow_id) or self.replay(workflow_id)
+        checkpoint = self._journal.checkpoint(workflow_id)
+        rebuilt = self.replay(workflow_id)
+        if checkpoint is not None and checkpoint != rebuilt:
+            raise ValueError("checkpoint does not match deterministic replay")
+        return checkpoint or rebuilt
 
     def _emit(
         self,
@@ -182,14 +204,12 @@ class Runtime:
         task_id: str | None,
         payload: dict[str, object],
     ) -> WorkflowSnapshot:
-        logical_time = len(self._journal.events(workflow_id)) + 1
+        logical_time = self._journal.next_logical_time(workflow_id)
         event = Event(logical_time, event_type, task_id, payload)
         updated = apply_event(snapshot, event)
         self._journal.append(workflow_id, event, updated)
         return updated
 
 
-def _incomplete_effects(events: Iterable[Event]) -> set[str]:
-    intended = {event.task_id for event in events if event.type is EventType.EFFECT_INTENDED}
-    recorded_results = {event.task_id for event in events if event.type is EventType.TASK_SUCCEEDED}
-    return {task_id for task_id in intended - recorded_results if task_id is not None}
+class DefinitionConflict(ValueError):
+    """The live caller attempted to override a durable workflow definition."""

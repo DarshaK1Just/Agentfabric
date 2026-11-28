@@ -69,6 +69,7 @@ def main() -> None:
     execution: list[float] = []
     replay: list[float] = []
     recovery: list[float] = []
+    sequence_query: list[float] = []
     with SQLiteJournal(args.db) as journal:
         for index in range(args.warmup):
             runtime = _runtime(journal, index)
@@ -80,6 +81,7 @@ def main() -> None:
             execution.append(_elapsed_ms(_execute(runtime, workflow_id, definition)))
             replay.append(_elapsed_ms(_replay(runtime, workflow_id)))
             recovery.append(_elapsed_ms(_recover(runtime, workflow_id)))
+            sequence_query.append(_elapsed_ms(_next_sequence(journal, workflow_id)))
         total_seconds = (time.perf_counter_ns() - started) / 1_000_000_000
         event_count = sum(
             len(journal.events(Runtime.workflow_id_for(f"sample-{index}")))
@@ -109,6 +111,7 @@ def main() -> None:
             "execution": _percentiles(execution),
             "recovery": _percentiles(recovery),
             "replay": _percentiles(replay),
+            "next_logical_time_query": _percentiles(sequence_query),
         },
         "max_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "throughput": {
@@ -145,6 +148,13 @@ def _replay(runtime: Runtime, workflow_id: str) -> Callable[[], object]:
 def _recover(runtime: Runtime, workflow_id: str) -> Callable[[], object]:
     def operation() -> object:
         return runtime.recover(workflow_id)
+
+    return operation
+
+
+def _next_sequence(journal: SQLiteJournal, workflow_id: str) -> Callable[[], object]:
+    def operation() -> object:
+        return journal.next_logical_time(workflow_id)
 
     return operation
 

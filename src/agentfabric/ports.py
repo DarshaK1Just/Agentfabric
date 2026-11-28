@@ -13,7 +13,12 @@ class Journal(Protocol):
     """Durable event and checkpoint storage used by the runtime."""
 
     def create(
-        self, idempotency_key: str, workflow_id: str, event: Event, checkpoint: WorkflowSnapshot
+        self,
+        idempotency_key: str,
+        workflow_id: str,
+        event: Event,
+        checkpoint: WorkflowSnapshot,
+        fingerprint: str | None = None,
     ) -> str: ...
 
     def append(self, workflow_id: str, event: Event, checkpoint: WorkflowSnapshot) -> None: ...
@@ -21,6 +26,8 @@ class Journal(Protocol):
     def events(self, workflow_id: str) -> tuple[Event, ...]: ...
 
     def checkpoint(self, workflow_id: str) -> WorkflowSnapshot | None: ...
+
+    def next_logical_time(self, workflow_id: str) -> int: ...
 
 
 class Provider(Protocol):

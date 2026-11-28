@@ -27,8 +27,9 @@ dispatches only the remaining task, replays the journal, and prints
 - Journal events and resulting checkpoints are persisted atomically in SQLite
   using an immediate transaction.
 - Replays consume recorded events and never invoke a provider.
-- Duplicate idempotency keys return the original workflow id without a second
-  creation event.
+- An identical duplicate idempotency key returns the original workflow id
+  without a second creation event; a key reused with a different canonical
+  definition or inputs is rejected.
 - On an incomplete external effect, recovery records uncertainty and transitions
   to `needs_reconciliation`; it never repeats the external action.
 - S01 does **not** claim exactly-once effects, distributed scheduling, leases,

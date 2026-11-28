@@ -8,10 +8,13 @@ of durable facts, policy decisions, effects, and evidence references.
 
 ## Target layers
 
-1. **Execution kernel (S01):** canonical event envelope, logical clock,
-   deterministic command handling, and replay verifier.
-2. **Durability and distribution (S02):** append-only history, checkpoints,
-   fenced leases, idempotency, and recovery.
+1. **Local execution kernel (S01):** canonical event envelope, logical clock,
+   deterministic command handling, append-only SQLite history, atomic local
+   checkpoints, idempotent creation, replay verification, and local restart
+   recovery.
+2. **Distributed ownership (S02):** PostgreSQL/outbox durability, fenced
+   leases, multi-worker scheduling, contention handling, and distributed
+   recovery. S01's SQLite mechanism is deliberately not an S02 protocol.
 3. **Boundary adapters (S03):** models, MCP, and tool execution behind
    capability-limited, traced interfaces.
 4. **Policy and evaluation (S04):** versioned datasets, evaluator outputs,
@@ -45,3 +48,16 @@ public interface exposes a database connection. Logical time comes from journal
 sequence, and replay uses no provider. The single-process sequential executor
 is intentionally not a scheduler. The start event carries the complete typed
 workflow definition so recovery does not depend on an unrecorded caller copy.
+That durable definition is authoritative: a caller cannot replace the task
+version, payload, retry policy, or external-action classification at run time.
+The idempotency reservation fingerprints this durable start intent, rejecting a
+reused key with conflicting inputs or definition while allowing an identical
+retry. Checkpoints retain a logical-time cursor and are checked against a pure
+replay before use; checkpoint-plus-contiguous-suffix replay has the same result
+as full replay.
+
+For an external action, an intent is committed before dispatch. A restart after
+that intent, after a provider return lacking a durable task result, or after an
+uncertain outcome moves to reconciliation and does not redispatch. Only a crash
+after `task_started` but before intent is safe to return to pending because no
+external dispatch boundary was reached.

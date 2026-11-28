@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | S00 | Engineering foundation | Empty repository | Reproducible Python toolchain, offline checks, context and audit evidence |
 | S01 | Deterministic runtime and replay | S00 PASS | Canonical event model, replay equivalence tests, deterministic clock/IDs, crash/restart evidence |
-| S02 | Scheduling, persistence, leases, recovery | S01 PASS | Lease fencing, checkpoint recovery, multi-worker fault tests |
+| S02 | Scheduling, persistence, leases, recovery | S01 independently accepted | Lease fencing, checkpoint recovery, multi-worker fault tests |
 | S03 | Models, MCP, isolated tools | S02 PASS | Capability policy, sandbox boundary, tool trace and containment tests |
 | S04 | Evaluation and adaptive policies | S03 PASS | Versioned evaluation datasets, reproducible scores, policy guardrails |
 | S05 | RCA and financial workloads | S04 PASS | Deterministic workload harnesses and decision provenance |
