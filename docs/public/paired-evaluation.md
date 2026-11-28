@@ -20,3 +20,20 @@ The version 1 trace contains the run seed, ordered case evidence and paired coun
 ## Remaining work
 
 Real policy and runtime trace adapters, representative independently held-out datasets, provenance for policy training and fixture selection, semantic leakage checks, cost accounting and an uncertainty analysis appropriate to the sampling design remain open. The split check detects exact input reuse within the supplied manifest. Callers are responsible for policy purity and external data provenance. Any promotion requires separately defined acceptance criteria and independent review. This synthetic example establishes runner behavior only.
+
+## Version 2 runtime-backed comparison
+
+From a Linux checkout with Python 3.11+ run the following commands. Choose a fresh work directory for each comparison. Its parent must exist.
+
+```sh
+python3 -m examples.runtime_evaluation --work-dir trial-17 --seed 17 > trace-v2.json
+python3 -m agentfabric replay --db trial-17/candidate.db --namespace s04 --run-id zero --full
+```
+
+The trace pins the entire v1 fixture including development cases by SHA-256 over canonical JSON after sorting cases by ID. Each role records a content-derived policy version ID over the normalized S01 definition and the source text of its sole trusted pure handler. Source-only edits may change the ID. The ID identifies this policy artifact within the checkout. Reproduction also requires the recorded checkout revision and a compatible Python/S01 runtime.
+
+The two workflows receive identical admissions containing only the operand pair and case seed. Each role owns its own database. For each case the evaluator closes the admitting runtime, opens another to execute the pending workflow, then reopens without handlers and compares full replay with terminal state. Raw rows identify the journal by role and case ID, retain the admitted input hash and record actual output, error category and status. Fresh-directory enforcement preserves earlier trials. Infrastructure errors abort the comparison and can leave partial journals in the reserved directory.
+
+The forward workflow computes floor division in fixture order. The deliberately regressed candidate reverses the operands. Hand-authored answers give one agreement, one wrong result and one candidate execution failure. All three pairs count toward the correctness difference. Each role consumes three deterministic usage units, one per durable pure-step start, including the failed division. Monetary cost is unmeasured. These units do not estimate dollars, tokens or runtime.
+
+This increment covers one built-in pure workflow family, graceful restart after admission and adapter-free full replay. External data provenance, broader policy and provider adapters, billing, population-level uncertainty, promotion criteria, authorization and rollback evidence remain open.
