@@ -26,6 +26,10 @@ def _definition(order):
                                            "version": "1", "args": {"order": order}}]})
 
 
+def policy_version(definition):
+    return "sha256:" + digest({"workflow": definition, "divide_source": inspect.getsource(_divide)})
+
+
 def _run_case(path, definition, case, seed, registry):
     key = ("s04", case["id"])
     inputs = {"value": case["input"], "seed": seed}
@@ -59,8 +63,7 @@ def evaluate_runtime(fixture, *, baseline, candidate, seed, directory):
     definitions = {"baseline": _definition(baseline), "candidate": _definition(candidate)}
     roles = {}
     for role, definition in definitions.items():
-        version = digest({"workflow": definition, "divide_source": inspect.getsource(_divide)})
-        roles[role] = {"version_id": f"sha256:{version}", "workflow_sha256": digest(definition),
+        roles[role] = {"version_id": policy_version(definition), "workflow_sha256": digest(definition),
                        "counts": dict(correct=0, wrong_outcome=0, execution_failure=0, usage_units=0)}
 
     directory = Path(directory)
