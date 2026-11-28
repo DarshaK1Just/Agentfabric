@@ -1,6 +1,7 @@
 # Stage S01 — Deterministic Runtime MVP Report
 
-**Status:** PASS — self-verified; S01-specific independent DK acceptance pending.
+**Status:** LOCAL CORRECTION PASS — independent DK re-acceptance pending; S02
+is blocked.
 
 ## Commits
 
@@ -13,6 +14,11 @@
   task result is still reconciled rather than resumed.
 - `768c348` — recovery reconstructs the full workflow definition from the
   durable start event.
+- `69950a1` — documentation update that was subsequently rejected by DK due to
+  P0/P1 semantic gaps.
+- `59b0517` — correction: durable definition authority, intent fingerprinted
+  idempotency, crash-boundary recovery, checkpoint cursor/history validation,
+  and scalar append sequencing.
 - Durable start events serialize the full typed definition, so a restarted
   process can recover its definition from the journal rather than reconstruct
   it externally.
@@ -27,13 +33,21 @@
 - Append-only SQLite event journal and materialized checkpoint committed in one
   immediate transaction. The runtime only sees a journal port.
 - Deterministic workflow IDs from idempotency keys; duplicate creation returns
-  the original ID without another creation event.
+  the original ID only when its canonical start intent is identical. A reused
+  key with conflicting definition or input is rejected.
+- The durable definition is authoritative for `run`; a caller cannot alter task
+  payload, workflow version, retry policy, or external-action classification.
+- Checkpoints carry a logical-time cursor. Full replay is compared with the
+  materialized checkpoint before use; checkpoint-plus-contiguous-suffix replay
+  is tested equivalent to full replay.
 - Bounded retries, typed timeout/failure/cancellation evidence, and structured
   task outputs in the journal.
 - Deterministic fake provider and provider-free replay.
-- External effect intent-before-call. Uncertain effects, an intent without a
-  result, and a completed effect lacking a durable task result all transition to
-  `needs_reconciliation`; no external action is automatically repeated.
+- External effect intent-before-call. A crash after durable intent, during or
+  after provider execution, after uncertainty persistence, or before the final
+  result transitions to `needs_reconciliation`; no external action is
+  automatically repeated. Only a crash after `task_started` but before intent
+  resumes pending because no external boundary was reached.
 - One-command demo, tests, and synthetic benchmark.
 
 ## Verification evidence
@@ -52,8 +66,9 @@ Observed verification result:
 - `uv lock --check` and locked sync: PASS.
 - Ruff: PASS.
 - Strict mypy across `src`, `tests`, and `benchmarks`: PASS.
-- Pytest: **28 passed** (including definition-recovery and external-result
-  regression tests).
+- Pytest: **42 passed** (including P0/P1 definition and idempotency regressions,
+  checkpoint/suffix equivalence, malformed checkpoint detection, and five real
+  subprocess crash boundaries).
 - Demo: child interruption exit `17`; recovery state `running`; only `finalize`
   dispatched after restart; replay state `succeeded`; validated result `success`.
 - Real subprocess test terminates a process after durable external intent then
@@ -61,36 +76,37 @@ Observed verification result:
 
 ## Synthetic benchmark
 
-Run on commit `768c34805b2d974d5bbe60bc152158d68adfc40b`, CPython 3.11.18,
+Run on correction commit `59b05173b3ceb40875c26de90465f6e0b5a754f6`, CPython 3.11.18,
 Linux 6.8.0-149-generic x86_64, 16 logical CPUs, with deterministic fake
 providers. Workload: 10 warm-up workflows and 100 one-task workflows, four
 journal events per workflow. Values are milliseconds unless noted.
 
 | Metric | Result |
 | --- | ---: |
-| Execution latency p50 / p95 / p99 | 4.853 / 6.530 / 8.764 |
-| Replay latency p50 / p95 / p99 | 0.063 / 0.093 / 0.147 |
-| Recovery latency p50 / p95 / p99 | 0.042 / 0.068 / 0.072 |
-| Workflow throughput | 141.762 / second |
-| Journal events in workload | 567.048 / second |
-| Isolated event+checkpoint persistence | 502.117 / second |
-| Runtime / isolated-event database size | 155,648 / 45,056 bytes |
-| Process peak RSS | 28,416 KiB |
+| Execution latency p50 / p95 / p99 | 7.277 / 10.223 / 12.272 |
+| Replay latency p50 / p95 / p99 | 0.114 / 0.216 / 2.748 |
+| Recovery latency p50 / p95 / p99 | 0.128 / 0.299 / 0.454 |
+| Scalar next-logical-time p50 / p95 / p99 | 0.005 / 0.010 / 0.017 |
+| Workflow throughput | 99.519 / second |
+| Journal events in workload | 398.078 / second |
+| Isolated event+checkpoint persistence | 358.202 / second |
+| Runtime / isolated-event database size | 270,336 / 69,632 bytes |
+| Process peak RSS | 28,288 KiB |
 
-Two earlier equivalent 100-sample runs on `e2b2ea7` showed host variability,
-including execution p99 values of 490.539 ms and 44.796 ms. They are retained
-as evidence that these synthetic measurements are not production SLOs. No
-optimization was performed; therefore no before/after performance claim or
-bottleneck profile is made.
+The append path formerly deserialized all workflow events only to derive the
+next logical time. It now uses a scalar indexed SQLite `MAX(logical_time)` query
+inside the same immediate transaction; its measured lookup latency is recorded
+above. The update preserves contiguous-time validation at insert and does not
+relax full replay validation. These synthetic figures are not production SLOs.
 
 ## Risks and limitations
 
-- **P0:** none found in self-verification.
-- **P1:** none found in self-verification.
-- **P2:** an S01-specific independent DK review is pending. The only available
-  QA report reviewed S00 (`0f41c9d`) and found no P0; its P1 request to make
-  local journal/checkpoint/replay S01 scope explicit is addressed by this stage
-  and by the S02 boundary below.
+- **P0:** no unresolved issue in local verification. DK's prior P0 definition
+  override reproduction is covered by a regression test and correction.
+- **P1:** no unresolved issue in local verification. Prior idempotency,
+  crash-recovery, replay-cursor, and append-read findings have regressions.
+- **P2:** independent DK re-acceptance of `59b0517` is pending; local evidence
+  is not a substitute for that review.
 - S01 is single-process and sequential. It has no worker leases, fencing,
   distributed scheduler, PostgreSQL adapter, outbox, sandbox, model integration,
   auth, encryption, metrics endpoint, or production load evidence.

@@ -14,3 +14,14 @@
   review report is available yet, so independent S01 acceptance remains pending.
 - Final next action: begin S02 only after a review of the journal/event contract
   and an approved lease/fencing specification.
+
+## 2026-11-28 S01 correctness closure
+
+- DK's SHA-keyed report for `69950a1` rejected S01 with a P0 caller-definition
+  override and P1 idempotency, crash-recovery, replay-cursor, and append-read
+  findings.
+- Reproduced the supplied probe unchanged, then added regression and real
+  subprocess crash tests before changing the runtime.
+- Correction commit `59b0517` passed locked sync, Ruff, strict mypy, 42 tests,
+  the interruption/restart demo, and the 100-sample offline benchmark.
+- S02 remains blocked pending a fresh independent DK review of `59b0517`.
