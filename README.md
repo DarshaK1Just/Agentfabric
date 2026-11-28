@@ -254,7 +254,7 @@ tool name at registration. The workflow supplies validated public arguments.
 Run `python3 -m unittest tests.test_mcp -v` to exercise the fixture from
 submission through durable recovery.
 
-Each permitted call launches one trusted POSIX peer with an empty environment,
+Each permitted call launches one trusted Linux peer with an empty environment,
 a working directory of `/`, and pipes for newline-delimited UTF-8 JSON-RPC.
 The client pins MCP 2025-06-18, requires the tools capability, sends
 `notifications/initialized`, and issues one `tools/call`. Its supported
@@ -267,8 +267,12 @@ See the [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-06-18
 and [tool calls](https://modelcontextprotocol.io/specification/2025-06-18/server/tools).
 
 Stdout and stderr each have a cumulative 65,536-byte limit, including
-shutdown. A single deadline covers the exchange and exit. Failure terminates
-the peer process group and reaps the peer. Diagnostics are discarded. An
+shutdown. A single deadline covers the exchange and exit. Shutdown requires Linux pidfd support, default SIGCHLD handling, and sole
+wait ownership of the peer. On normal exit the supervisor observes the leader
+without reaping it, signals the original process group to terminate remaining
+helpers, then reaps the leader. Failure and exception cleanup use the same
+signal-before-reap order. This covers cooperating helpers in that group.
+Processes that leave it require a stronger external containment boundary. Diagnostics are discarded. An
 interrupted effect remains uncertain and carries its runtime-generated key in
 `params._meta["agentfabric.local/effectKey"]` for a cooperating provider.
 No credentials are required by the fixture. The peer has the host user's

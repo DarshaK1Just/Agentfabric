@@ -99,40 +99,57 @@ def _call(argv, name, timeout, args, *, effect_key=None):
     if effect_key is not None:
         params["_meta"] = {"agentfabric.local/effectKey": effect_key}
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    if not hasattr(os, "pidfd_open") or signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+        raise PeerFailure()
+    with selectors.DefaultSelector() as selector, subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           env={}, cwd="/", start_new_session=True, bufsize=0) as proc:
-        with selectors.DefaultSelector() as selector:
+        try:
+            session = _Session(proc, selector, deadline)
+            init = session.exchange(_frame("initialize", {
+                "protocolVersion": VERSION, "capabilities": {},
+                "clientInfo": {"name": "AgentFabric", "version": "1"}}, 1), 1)
+            info, caps = init.get("serverInfo"), init.get("capabilities")
+            if (init.get("protocolVersion") != VERSION or type(caps) is not dict
+                    or type(caps.get("tools")) is not dict or type(info) is not dict
+                    or any(type(info.get(k)) is not str for k in ("name", "version"))):
+                raise PeerFailure()
+            result = session.exchange(_frame("notifications/initialized")
+                                      + _frame("tools/call", params, 2), 2)
+            content = result.get("content")
+            if (result.keys() - {"content", "isError"} or result.get("isError", False) is not False
+                    or type(content) is not list or any(
+                        type(item) is not dict or item.keys() != {"type", "text"}
+                        or item["type"] != "text" or type(item["text"]) is not str
+                        for item in content)):
+                raise PeerFailure()
+            proc.stdin.close()
+            session.exchange()
+            # Observe exit without reaping. The waitable leader reserves the
+            # numeric process-group ID until the final group signal.
+            pidfd = os.pidfd_open(proc.pid)
             try:
-                session = _Session(proc, selector, deadline)
-                init = session.exchange(_frame("initialize", {
-                    "protocolVersion": VERSION, "capabilities": {},
-                    "clientInfo": {"name": "AgentFabric", "version": "1"}}, 1), 1)
-                info, caps = init.get("serverInfo"), init.get("capabilities")
-                if (init.get("protocolVersion") != VERSION or type(caps) is not dict
-                        or type(caps.get("tools")) is not dict or type(info) is not dict
-                        or any(type(info.get(k)) is not str for k in ("name", "version"))):
+                selector.register(pidfd, selectors.EVENT_READ)
+                if not selector.select(session.remaining()):
                     raise PeerFailure()
-                result = session.exchange(_frame("notifications/initialized")
-                                          + _frame("tools/call", params, 2), 2)
-                content = result.get("content")
-                if (result.keys() - {"content", "isError"} or result.get("isError", False) is not False
-                        or type(content) is not list or any(
-                            type(item) is not dict or item.keys() != {"type", "text"}
-                            or item["type"] != "text" or type(item["text"]) is not str
-                            for item in content)):
-                    raise PeerFailure()
-                proc.stdin.close()
-                session.exchange()
-                if proc.wait(timeout=session.remaining()) != 0:
-                    raise PeerFailure()
-                return {"content": content}
             finally:
-                if proc.returncode is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    proc.wait()
+                os.close(pidfd)
+            status = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
+            if status.si_code != os.CLD_EXITED or status.si_status != 0:
+                raise PeerFailure()
+            return {"content": content}
+        finally:
+            # Verify this is still our waitable child before using the
+            # numeric PGID. Hosts must give this supervisor sole wait ownership.
+            try:
+                os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            except ChildProcessError:
+                raise PeerFailure() from None
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            finally:
+                proc.wait()
 
 
 def trusted_stdio(argv, peer_tool, timeout):

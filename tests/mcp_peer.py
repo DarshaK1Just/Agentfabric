@@ -1,7 +1,9 @@
 """Explicit local fixture for the AgentFabric stdio profile."""
+import fcntl
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -22,7 +24,16 @@ assert json.loads(input())["method"] == "notifications/initialized"
 call = json.loads(input())
 assert call["method"] == "tools/call" and call["params"]["name"] == "fixed"
 record(call["params"])
-if mode == "timeout":
+if mode == "helper":
+    # The helper inherits this open file description. A subsequent exclusive
+    # lock can succeed only after both processes have released their copies.
+    with open(log + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        subprocess.Popen(["/usr/bin/sleep", "3"], pass_fds=(lock.fileno(),),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        reply(call["id"], {"content": []})
+        sys.stdin.read()
+elif mode == "timeout":
     time.sleep(60)
 elif mode == "interrupt":
     sys.exit(3)

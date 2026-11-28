@@ -1,8 +1,10 @@
+import fcntl
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 from agentfabric import LocalCapabilities, Runtime
@@ -28,6 +30,18 @@ class TrustedStdioTests(unittest.TestCase):
                 rt.submit("ns", "r", definition, {})
                 state = rt.run("ns", "r")
                 events = rt.events("ns", "r")
+            if mode == "helper":
+                self.assertEqual(state["status"], "succeeded")
+                with open(str(log) + ".lock") as lock:
+                    deadline = time.monotonic() + 0.5
+                    while True:
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except BlockingIOError:
+                            if time.monotonic() >= deadline:
+                                self.fail("Same-group helper still holds the fixture lock")
+                            time.sleep(0.005)
             before = log.read_bytes() if log.exists() else b""
             with Runtime(db, capabilities=caps) as rt:
                 self.assertEqual(rt.replay("ns", "r"), state)
@@ -38,6 +52,9 @@ class TrustedStdioTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(records[0], 0)
             return state, events, records
+
+    def test_success_releases_same_group_helper_resources(self):
+        self.exercise("helper")
 
     def test_protocol_success(self):
         state, _, records = self.exercise("ok")
