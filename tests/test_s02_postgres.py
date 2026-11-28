@@ -12,7 +12,10 @@ from agentfabric.postgres_journal import PostgresJournal
 def test_postgres_journal_appends_event_and_checkpoint_atomically() -> None:
     journal = PostgresJournal(os.environ["AGENTFABRIC_S02_DSN"])
     journal.reset_for_test()
-    journal.append("workflow", 1, '{"type":"workflow_started"}', '{"logical_time":1}')
+    fence = journal.claim("workflow", "worker-a", 10)
+    journal.fenced_append(
+        "workflow", fence, 1, '{"type":"workflow_started"}', '{"logical_time":1}'
+    )
     assert tuple(json.loads(item) for item in journal.events("workflow")) == (
         {"type": "workflow_started"},
     )

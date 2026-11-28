@@ -72,18 +72,6 @@ class PostgresJournal:
                 (workflow_id, checkpoint),
             )
 
-    def append(self, workflow_id: str, logical_time: int, event: str, checkpoint: str) -> None:
-        with self._connection.transaction():
-            self._connection.execute(
-                "INSERT INTO agentfabric_s02_events VALUES (%s, %s, %s::jsonb)",
-                (workflow_id, logical_time, event),
-            )
-            self._connection.execute(
-                """INSERT INTO agentfabric_s02_checkpoints VALUES (%s, %s::jsonb)
-                ON CONFLICT(workflow_id) DO UPDATE SET payload = excluded.payload""",
-                (workflow_id, checkpoint),
-            )
-
     def events(self, workflow_id: str) -> tuple[str, ...]:
         rows = self._connection.execute(
             "SELECT payload::text FROM agentfabric_s02_events WHERE workflow_id = %s ORDER BY logical_time",
