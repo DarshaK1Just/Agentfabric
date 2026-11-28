@@ -77,7 +77,8 @@ def event_hash(namespace, run_id, seq, kind, payload, previous_hash):
 class Store:
     """Internal journal API; callers must not share a connection across fork/thread."""
 
-    def __init__(self, path, *, existing_only=False):
+    def __init__(self, path, *, existing_only=False, read_only=False):
+        existing_only = existing_only or read_only
         if str(path) == ":memory:":
             raise ValidationError("A persistent local database path is required")
         self.path = Path(path).expanduser().resolve()
@@ -89,7 +90,7 @@ class Store:
         self.connection = None
         try:
             with _OWNER_GUARD:
-                flags = os.O_RDWR | os.O_CLOEXEC
+                flags = (os.O_RDONLY if read_only else os.O_RDWR) | os.O_CLOEXEC
                 if not existing_only:
                     flags |= os.O_CREAT
                 self._fd = os.open(self.path, flags, 0o600)
@@ -98,12 +99,17 @@ class Store:
                     fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as exc:
                     raise RuntimeBusy("Another runtime owns this database") from exc
-            connection_path = self.path.as_uri() + "?mode=rw" if existing_only else self.path
+            mode = "ro" if read_only else "rw"
+            connection_path = self.path.as_uri() + f"?mode={mode}" if existing_only else self.path
             self.connection = sqlite3.connect(connection_path, uri=existing_only,
                                               timeout=1.0, isolation_level=None)
             self.connection.row_factory = sqlite3.Row
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
             app_id = self.connection.execute("PRAGMA application_id").fetchone()[0]
+            if read_only:
+                if version != SCHEMA_VERSION or app_id != APPLICATION_ID:
+                    raise IntegrityError("An initialized AgentFabric database is required")
+                return
             objects = self.connection.execute(
                 "SELECT name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'"
             ).fetchall()
