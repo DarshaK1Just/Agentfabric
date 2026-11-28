@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from agentfabric.models import Event
-from agentfabric.replay import WorkflowSnapshot
+from agentfabric.replay import WorkflowSnapshot, replay
 
 
 class IdempotencyConflict(ValueError):
@@ -172,7 +172,17 @@ class SQLiteJournal:
             WHERE workflow_id = ? AND logical_time = ?""",
             (workflow_id, logical_time),
         ).fetchone()
-        return self._decode_checkpoint(row)
+        checkpoint = self._decode_checkpoint(row)
+        if checkpoint is None:
+            return None
+        prefix = tuple(
+            event
+            for event in self.events(workflow_id)
+            if event.logical_time <= logical_time
+        )
+        if checkpoint != replay(workflow_id, prefix):
+            raise ValueError("checkpoint does not match deterministic replay")
+        return checkpoint
 
     def next_logical_time(self, workflow_id: str) -> int:
         row = self._connection.execute(

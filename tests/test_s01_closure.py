@@ -125,6 +125,35 @@ def test_checkpoint_plus_suffix_matches_full_replay_and_rejects_bad_cursor(
             replay_from_checkpoint(checkpoint, events[3:])
 
 
+def test_historical_checkpoint_must_match_durable_event_prefix(tmp_path: Path) -> None:
+    database = tmp_path / "runtime.db"
+    definition = WorkflowDefinition(
+        "qa",
+        "v1",
+        (TaskDefinition("work", TaskKind.MODEL, {}),),
+    )
+    with SQLiteJournal(database) as journal:
+        runtime = Runtime(journal, FakeProvider({"work": (ProviderOutcome.succeeded({}),)}))
+        workflow_id = runtime.start(definition, "request")
+        runtime.run(workflow_id)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE checkpoint_history SET snapshot_json = ? "
+            "WHERE workflow_id = ? AND logical_time = 2",
+            (
+                '{"attempts":{"work":9},"logical_time":2,"outputs":{},'
+                '"task_states":{"work":"running"},"workflow_id":"'
+                + workflow_id
+                + '","workflow_state":"running"}',
+                workflow_id,
+            ),
+        )
+    with SQLiteJournal(database) as journal, pytest.raises(
+        ValueError, match="does not match deterministic replay"
+    ):
+        journal.checkpoint_at(workflow_id, 2)
+
+
 def test_checkpoint_cursor_mismatch_is_rejected(tmp_path: Path) -> None:
     database = tmp_path / "runtime.db"
     with SQLiteJournal(database) as journal:
