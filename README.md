@@ -22,6 +22,23 @@ process after a committed checkpoint, restarts against the same database,
 dispatches only the remaining task, replays the journal, and prints
 `validated_result=success`.
 
+## S02 development verification
+
+S02 is in progress. Its PostgreSQL tests are intentionally opt-in so the
+default suite remains offline and does not require Docker or a database. Point
+the test target at a disposable PostgreSQL 16 database owned by the tester:
+
+```bash
+export AGENTFABRIC_S02_DSN='postgresql://USER:PASSWORD@HOST:PORT/DATABASE'
+make test-s02
+```
+
+The test database is truncated by the suite. Do not point this variable at a
+shared or production database. Current coverage exercises database-time leases,
+fences, bounded queue admission/retry, duplicate effect facts, subprocess
+worker death, and two independent worker processes. It is not yet an S02
+acceptance verdict or production deployment guide.
+
 ## Safety semantics
 
 - Journal events and resulting checkpoints are persisted atomically in SQLite
@@ -34,6 +51,8 @@ dispatches only the remaining task, replays the journal, and prints
   to `needs_reconciliation`; it never repeats the external action.
 - S01 does **not** claim exactly-once effects, distributed scheduling, leases,
   a sandbox, model integration, or production readiness.
+- The in-progress S02 adapter never automatically dispatches a pending effect:
+  a durable intent without a durable result remains reconciliation work.
 
 ## Evidence
 

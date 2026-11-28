@@ -2,13 +2,16 @@
 
 ## Current stage
 
-S01 — Critical Correctness Closure: **PENDING INDEPENDENT DK ACCEPTANCE**.
-DK rejected `69950a1` after reproducing P0/P1 correctness defects. Correction
-DK rejected `bcd9495` on a new terminal-recovery crash boundary. Correction
-commit `c51593f61362eec564f1bb31512f06372a25ef17` has passed the complete local
-gate (50 tests, Ruff, strict mypy, locked sync, demo, and DK's new
-SHA-specific probe). The correction
-is awaiting a fresh independent review; S02 remains blocked.
+S02 — PostgreSQL scheduling, leases, and recovery: **IN PROGRESS; NOT READY
+FOR INDEPENDENT ACCEPTANCE**. S01 was independently accepted for
+`c6a6d9e14f9a268173780f90b557d6d600a5b316`; the SHA-keyed PASS result and
+command evidence are in `../AgentFabric-QA/handoffs/results/`.
+
+The current S02 vertical slice has real PostgreSQL coverage for queue claims,
+database-time leases/fences, bounded retry scheduling, durable outbox facts,
+and subprocess interruption. It has not yet satisfied the S02 acceptance gate:
+it is not wired into the S01 runtime port, does not yet have an automated
+database-restart test, and awaits independent QA on a committed SHA.
 
 ## Verified baseline
 
@@ -23,9 +26,7 @@ is awaiting a fresh independent review; S02 remains blocked.
 
 ## Boundary
 
-Do not begin S02 until DK independently validates the current post-`c51593f`
-HEAD and a lease/fencing
-specification, PostgreSQL/outbox boundary, and distributed fault-injection
-acceptance plan are approved. S01 establishes local SQLite durability only; it
-does not establish multi-worker ownership, leases, fencing, or exactly-once
-external effects.
+S01 establishes local SQLite durability only; it does not establish
+multi-worker ownership, leases, fencing, or exactly-once external effects.
+S03 remains blocked until S02 has a committed SHA, a fresh independent PASS
+verdict, and the remaining restart/runtime-integration acceptance evidence.

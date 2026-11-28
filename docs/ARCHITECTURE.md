@@ -61,3 +61,22 @@ that intent, after a provider return lacking a durable task result, or after an
 uncertain outcome moves to reconciliation and does not redispatch. Only a crash
 after `task_started` but before intent is safe to return to pending because no
 external dispatch boundary was reached.
+
+## S02 implementation status
+
+The in-progress PostgreSQL adapter is intentionally separate from the S01
+`Journal` port while its lease and recovery invariants are exercised. It uses
+PostgreSQL `clock_timestamp()` for lease expiry, a monotonically increasing
+fence per workflow, `FOR UPDATE SKIP LOCKED` for ready-queue claims, and an
+outbox/effect-result pair keyed by workflow and effect identity. Every state
+write, retry schedule, effect-intent authorization, effect-result observation,
+and lease renewal validates the current fence in the same transaction.
+
+An outbox row with no result is an ambiguous outcome. It is exposed as pending
+reconciliation and is never treated as authorization to redispatch an external
+effect. This constrains only durable AgentFabric writes; an unaware external
+system still needs its own stable idempotency key or fencing protocol.
+
+This is not yet a replacement for S01's SQLite runtime adapter. Runtime-port
+integration, an automated database-restart test, and independent acceptance
+remain S02 exit criteria.

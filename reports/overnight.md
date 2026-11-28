@@ -25,3 +25,16 @@
 - Correction commits `59b0517` and `24f2783` passed locked sync, Ruff, strict mypy, 43 tests,
   the interruption/restart demo, and the 100-sample offline benchmark.
 - S02 remains blocked pending a fresh independent DK review of `24f2783`.
+
+## 2026-11-28 S01 accepted; S02 vertical slice started
+
+- DK independently accepted S01 commit `c6a6d9e` with a SHA-keyed PASS result.
+- Began an isolated, disposable PostgreSQL 16 S02 fixture and a provider-free
+  adapter. The default suite remains offline; database tests require an
+  explicit `AGENTFABRIC_S02_DSN` and truncate only that selected database.
+- Current evidence covers database-time claims/renewal, stale-fence rejection,
+  transactional event/checkpoint persistence, `SKIP LOCKED` dequeue, bounded
+  capacity/retry, durable idempotent outbox/result facts, independent worker
+  processes, and a subprocess death after effect intent.
+- S02 remains in progress: no stage PASS is claimed before runtime-port
+  integration, database-restart evidence, and a fresh independent QA verdict.

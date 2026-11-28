@@ -1,6 +1,6 @@
 UV := ./.tools/uv/uv
 
-.PHONY: sync lint typecheck test verify demo benchmark
+.PHONY: sync lint typecheck test test-s02 verify demo benchmark
 
 sync:
 	$(UV) sync --locked --all-groups
@@ -13,6 +13,10 @@ typecheck:
 
 test:
 	$(UV) run pytest -q
+
+test-s02:
+	test -n "$$AGENTFABRIC_S02_DSN"
+	AGENTFABRIC_S02_DSN="$$AGENTFABRIC_S02_DSN" $(UV) run pytest tests/test_s02_postgres.py -q
 
 verify: sync lint typecheck test
 
