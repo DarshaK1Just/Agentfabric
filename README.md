@@ -234,7 +234,7 @@ journal still stores workflow data and results, so supply public values only.
 
 Handlers execute as trusted Python in the runtime process. The per-call
 max_steps limit and cancellation operate between dispatches. Host principal
-authentication, OS-level isolation and hard resource limits, MCP transport,
+authentication, OS-level isolation and hard resource limits,
 and integration with S02 remain future work.
 
 A next isolation slice could run one fixed, packaged pure adapter under a
@@ -244,3 +244,33 @@ CPU, memory, wall-time and output limits. Acceptance should exercise those
 controls with benign fixtures and verify cleanup and fail-closed startup on
 hosts missing a required control. Current capability checks rely on trusted
 in-process adapters and the host's choice of principal.
+
+### Trusted local MCP stdio
+
+The host calls `caps.register_stdio(name, version, kind, schema, argv=...,
+peer_tool=..., timeout=5)` and passes the capabilities to `Runtime`.
+Use an absolute executable and fixed arguments. The host binds the peer's
+tool name at registration. The workflow supplies validated public arguments.
+Run `python3 -m unittest tests.test_mcp -v` to exercise the fixture from
+submission through durable recovery.
+
+Each permitted call launches one trusted POSIX peer with an empty environment,
+a working directory of `/`, and pipes for newline-delimited UTF-8 JSON-RPC.
+The client pins MCP 2025-06-18, requires the tools capability, sends
+`notifications/initialized`, and issues one `tools/call`. Its supported
+result is a list of text content blocks. The returned object contains only
+`content`. Rejected responses include protocol errors, tool errors, unknown
+response IDs, unsupported content, and unsolicited messages. This profile
+supports fixed bindings without discovery or server-initiated requests.
+See the [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle),
+[stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports),
+and [tool calls](https://modelcontextprotocol.io/specification/2025-06-18/server/tools).
+
+Stdout and stderr each have a cumulative 65,536-byte limit, including
+shutdown. A single deadline covers the exchange and exit. Failure terminates
+the peer process group and reaps the peer. Diagnostics are discarded. An
+interrupted effect remains uncertain and carries its runtime-generated key in
+`params._meta["agentfabric.local/effectKey"]` for a cooperating provider.
+No credentials are required by the fixture. The peer has the host user's
+filesystem and network privileges. Only operator-reviewed executables and
+arguments qualify for this profile. Untrusted execution remains unsupported.
