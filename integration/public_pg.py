@@ -1,5 +1,8 @@
 """Run explicitly against a fresh disposable PostgreSQL database."""
+import json
 import os
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -193,3 +196,118 @@ class PublicPg(unittest.TestCase):
                 if not superseded:
                     self.assertEqual(other.claim(ns, "first", 30), 2)
                 self.assertEqual(replacement.run(ns, "first")["status"], "succeeded")
+
+    def test_next_order_and_locked_progress(self):
+        store = PostgresStore(DSN)
+        with Runtime.from_store(store, registry()) as rt:
+            keys = ("z-first", "b-next", "a-last")
+            for key in keys:
+                rt.submit("ordered", key, DEF, {"n": 21})
+            # Bound failure if claim_next waits for this deliberately held lock.
+            with psycopg.connect(DSN) as locker:
+                locker.execute("SELECT 1 FROM af_public_pure_v1.runs "
+                               "WHERE namespace='ordered' AND run_id='z-first' FOR UPDATE")
+                proc = self.worker("ordered")
+                self.assertEqual(proc["run_id"], "b-next")
+            for key in (keys[0], keys[2]):
+                self.assertEqual(store.claim_next("ordered", 30), ("ordered", key, 1))
+                rt.run("ordered", key)
+            self.assertIsNone(store.claim_next("ordered", 30))
+
+    @staticmethod
+    def worker(namespace):
+        result = subprocess.run([sys.executable, "-m", "examples.pg_pure", "worker-next", namespace],
+                                check=True, capture_output=True, text=True, timeout=8)
+        return json.loads(result.stdout)
+
+    def test_next_independent_process_accounting(self):
+        ns = "shared"
+        keys = [f"run-{i}" for i in range(8)]
+        with Runtime.from_store(PostgresStore(DSN)) as rt:
+            for key in keys:
+                rt.submit(ns, key, DEF, {"n": 21})
+            with ThreadPoolExecutor(4) as pool:
+                states = list(pool.map(self.worker, [ns] * len(keys)))
+            self.assertCountEqual([s["run_id"] for s in states], keys)
+            for key in keys:
+                self.assertEqual(rt.replay(ns, key)["steps"]["a"]["result"], 42)
+                self.assertEqual([e["kind"] for e in rt.events(ns, key)],
+                                 ["RunAdmitted", "PureStarted", "StepSucceeded"])
+            self.assertIsNone(self.worker(ns))
+
+    def test_named_and_next_race_and_cross_path_handle(self):
+        ns = "mixed-claims"
+        with Runtime.from_store(PostgresStore(DSN)) as rt:
+            rt.submit(ns, "only", DEF, {"n": 1})
+        gate = threading.Barrier(2)
+        def compete(named):
+            store = PostgresStore(DSN)
+            with Runtime.from_store(store):
+                gate.wait(timeout=4)
+                return store.claim(ns, "only", 30) if named else store.claim_next(ns, 30)
+        with ThreadPoolExecutor(2) as pool:
+            claims = list(pool.map(compete, (True, False)))
+        self.assertEqual(sum(c is not None for c in claims), 1)
+        self.assertIn(claims, [[1, None], [None, (ns, "only", 1)]])
+        store = PostgresStore(DSN)
+        with Runtime.from_store(store, registry()) as rt:
+            for key in ("a", "b", "c"):
+                rt.submit(ns, key, DEF, {"n": 1})
+            self.assertEqual(store.claim(ns, "a", 30), 1)
+            self.assertIsNone(store.claim_next(ns, 30))
+            rt.run(ns, "a")
+            self.assertEqual(store.claim_next(ns, 30), (ns, "b", 1))
+            self.assertIsNone(store.claim(ns, "c", 30))
+            rt.run(ns, "b")
+            self.assertEqual(store.claim(ns, "c", 30), 1)
+
+    def test_next_after_worker_death_and_natural_expiry(self):
+        ns, key = "orphan", "pending"
+        with Runtime.from_store(PostgresStore(DSN)) as rt:
+            rt.submit(ns, key, DEF, {"n": 21})
+        child = """
+import os, signal
+from agentfabric import Runtime, ToolRegistry
+from agentfabric.postgres import PostgresStore
+store = PostgresStore(os.environ["AGENTFABRIC_S02_DSN"])
+registry = ToolRegistry()
+registry.register("double", "1", "pure", lambda _: os.kill(os.getpid(), signal.SIGKILL))
+with Runtime.from_store(store, registry) as rt:
+    ns, key, fence = store.claim_next("orphan", 2)
+    assert fence == 1
+    rt.run(ns, key)
+"""
+        exit_code = subprocess.run([sys.executable, "-c", child], timeout=6).returncode
+        self.assertEqual(exit_code, -signal.SIGKILL)
+        with Runtime.from_store(PostgresStore(DSN)) as rt:
+            self.assertEqual([e["kind"] for e in rt.events(ns, key)], ["RunAdmitted", "PureStarted"])
+        with psycopg.connect(DSN) as db:
+            remaining, = db.execute("SELECT extract(epoch FROM expires_at-clock_timestamp()) "
+                                    "FROM af_public_pure_v1.runs WHERE namespace=%s", (ns,)).fetchone()
+        self.assertLessEqual(remaining, 2)
+        time.sleep(max(0, float(remaining)) + 0.05)
+        self.assertEqual(self.worker(ns)["steps"]["a"]["attempt"], 2)
+        with Runtime.from_store(PostgresStore(DSN)) as rt:
+            self.assertEqual(rt.replay(ns, key)["status"], "succeeded")
+            self.assertEqual([e["kind"] for e in rt.events(ns, key)],
+                             ["RunAdmitted", "PureStarted", "PureRecovered", "PureStarted", "StepSucceeded"])
+
+    def test_next_orders_expired_and_unclaimed_and_fences_old_writer(self):
+        ns = "eligible-time"
+        old, replacement = PostgresStore(DSN), PostgresStore(DSN)
+        with Runtime.from_store(old, registry()) as first, Runtime.from_store(replacement, registry()) as second:
+            for key in ("z", "expired", "a"):
+                first.submit(ns, key, DEF, {"n": 21})
+            self.assertEqual(old.claim(ns, "expired", 30), 1)
+            with psycopg.connect(DSN) as db:
+                db.execute("UPDATE af_public_pure_v1.runs SET admitted_at='2000-01-01 UTC' "
+                           "WHERE namespace=%s", (ns,))
+                db.execute("UPDATE af_public_pure_v1.runs SET expires_at=clock_timestamp() "
+                           "WHERE namespace=%s AND run_id='expired'", (ns,))
+            for key in ("a", "z", "expired"):
+                fence = 2 if key == "expired" else 1
+                self.assertEqual(replacement.claim_next(ns, 30), (ns, key, fence))
+                if key == "expired":
+                    with self.assertRaises(RuntimeBusy):
+                        first.run(ns, key)
+                self.assertEqual(second.run(ns, key)["steps"]["a"]["attempt"], 1)

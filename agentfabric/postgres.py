@@ -25,6 +25,7 @@ class PostgresStore:
                 input_json text NOT NULL, state_json text NOT NULL, seq bigint NOT NULL,
                 head_hash text NOT NULL, done boolean NOT NULL DEFAULT false, owner uuid,
                 fence bigint NOT NULL DEFAULT 0, expires_at timestamptz,
+                admitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
                 PRIMARY KEY(namespace, run_id))""")
             conn.execute("""CREATE TABLE af_public_pure_v1.events (
                 namespace text NOT NULL, run_id text NOT NULL, seq bigint NOT NULL,
@@ -53,25 +54,43 @@ class PostgresStore:
 
     def claim(self, namespace, run_id, seconds):
         """Claim this named run. Each connection owns at most one active worker handle."""
-        self._check()
         key = self._key(namespace, run_id)
+        claimed = self._claim(*key, seconds)
+        return claimed[2] if claimed else None
+
+    def claim_next(self, namespace, seconds):
+        """Claim one eligible run in this namespace and return (namespace, run_id, fence)."""
+        return self._claim(identifier(namespace, "namespace"), None, seconds)
+
+    def _claim(self, namespace, run_id, seconds):
+        self._check()
         if type(seconds) is not int or not 1 <= seconds <= 86400:
             raise ValidationError("Lease duration must be 1 through 86400 seconds")
         previous = self._lease or (None, None, None)
-        row = self._db.execute("""UPDATE af_public_pure_v1.runs SET owner=%s, fence=fence+1,
-            expires_at=clock_timestamp() + %s * interval '1 second'
-            WHERE namespace=%s AND run_id=%s AND NOT done
-            AND (expires_at IS NULL OR expires_at <= clock_timestamp())
-            AND NOT EXISTS (
-                SELECT 1 FROM af_public_pure_v1.runs AS prior
-                WHERE prior.namespace=%s AND prior.run_id=%s AND prior.fence=%s
-                AND prior.owner=%s AND NOT prior.done AND prior.expires_at > clock_timestamp()
-            ) RETURNING fence""",
-            (self._owner, seconds, *key, *previous, self._owner)).fetchone()
-        if row:
-            self._lease = (*key, row["fence"])
-            return row["fence"]
-        return None
+        # Named requests wait for their specific row as before. Selection can
+        # instead move on to another row while a concurrent claimant commits.
+        lock = "FOR UPDATE" if run_id is not None else "FOR UPDATE SKIP LOCKED"
+        row = self._db.execute(f"""WITH candidate AS (
+                SELECT namespace, run_id FROM af_public_pure_v1.runs
+                WHERE namespace=%s AND (%s::text IS NULL OR run_id=%s)
+                AND NOT done AND (expires_at IS NULL OR expires_at <= clock_timestamp())
+                AND NOT EXISTS (
+                    SELECT 1 FROM af_public_pure_v1.runs AS prior
+                    WHERE prior.namespace=%s AND prior.run_id=%s AND prior.fence=%s
+                    AND prior.owner=%s AND NOT prior.done AND prior.expires_at > clock_timestamp()
+                )
+                ORDER BY COALESCE(expires_at, admitted_at), run_id COLLATE "C"
+                LIMIT 1 {lock}
+            )
+            UPDATE af_public_pure_v1.runs AS r SET owner=%s, fence=r.fence+1,
+                expires_at=clock_timestamp() + %s * interval '1 second'
+            FROM candidate WHERE (r.namespace,r.run_id)=(candidate.namespace,candidate.run_id)
+            RETURNING r.namespace, r.run_id, r.fence""",
+            (namespace, run_id, run_id, *previous, self._owner, self._owner, seconds)).fetchone()
+        if row is None:
+            return None
+        self._lease = (row["namespace"], row["run_id"], row["fence"])
+        return self._lease
 
     @staticmethod
     def _key(namespace, run_id):
