@@ -74,6 +74,45 @@ def event_hash(namespace, run_id, seq, kind, payload, previous_hash):
     return hashlib.sha256(_encode(envelope).encode("utf-8")).hexdigest()
 
 
+def verify_history(namespace, run_id, row, history, checkpoint=None, at_seq=None):
+    """Verify a storage snapshot against public journal and projection semantics."""
+    if not history or len(history) != row["seq"]:
+        raise IntegrityError("Journal length disagrees with run head")
+    state, captured, previous_hash = None, None, ZERO_HASH
+    for event in history:
+        seq = event["seq"]
+        if seq != (1 if state is None else state["seq"] + 1):
+            raise IntegrityError("Journal sequence gap")
+        try:
+            expected_hash = event_hash(
+                namespace, run_id, seq, event["kind"], event["payload"], previous_hash
+            )
+        except (ValidationError, TypeError, ValueError, RecursionError, OverflowError) as exc:
+            raise IntegrityError("Journal contains an invalid hash envelope") from exc
+        if event["previous_hash"] != previous_hash or event["hash"] != expected_hash:
+            raise IntegrityError("Journal hash chain mismatch")
+        try:
+            state = reduce_event(state, event["kind"], event["payload"], seq)
+        except (ValidationError, InvalidTransition, KeyError, TypeError) as exc:
+            raise IntegrityError("Journal contains an invalid transition") from exc
+        previous_hash = expected_hash
+        if checkpoint and seq == checkpoint["seq"]:
+            snapshot = _decode(checkpoint["state_json"])
+            if (checkpoint["prefix_hash"] != expected_hash
+                    or checkpoint["state_hash"] != digest(snapshot)
+                    or _encode(snapshot) != _encode(state)):
+                raise IntegrityError("Checkpoint disagrees with its verified historical prefix")
+            state = snapshot
+        if seq == at_seq:
+            captured = state
+    if (row["head_hash"] != previous_hash or row["state_json"] != _encode(state)
+            or state["namespace"] != namespace or state["run_id"] != run_id
+            or row["definition_json"] != canonical(state["definition"])
+            or row["input_json"] != canonical(state["inputs"])):
+        raise IntegrityError("Run projection disagrees with verified journal")
+    return captured if at_seq is not None else state
+
+
 class Store:
     """Internal journal API; callers must not share a connection across fork/thread."""
 
@@ -297,39 +336,7 @@ class Store:
             if checkpoint and (type(checkpoint["seq"]) is not int
                                or not 1 <= checkpoint["seq"] <= row["seq"]):
                 raise IntegrityError("Checkpoint sequence is invalid")
-        state, captured, previous_hash = None, None, ZERO_HASH
-        for event in history:
-            seq = event["seq"]
-            if seq != (1 if state is None else state["seq"] + 1):
-                raise IntegrityError("Journal sequence gap")
-            try:
-                expected_hash = event_hash(
-                    namespace, run_id, seq, event["kind"], event["payload"], previous_hash
-                )
-            except (ValidationError, TypeError, ValueError, RecursionError, OverflowError) as exc:
-                raise IntegrityError("Journal contains an invalid hash envelope") from exc
-            if event["previous_hash"] != previous_hash or event["hash"] != expected_hash:
-                raise IntegrityError("Journal hash chain mismatch")
-            try:
-                state = reduce_event(state, event["kind"], event["payload"], seq)
-            except (ValidationError, InvalidTransition, KeyError, TypeError) as exc:
-                raise IntegrityError("Journal contains an invalid transition") from exc
-            previous_hash = expected_hash
-            if checkpoint and seq == checkpoint["seq"]:
-                snapshot = _decode(checkpoint["state_json"])
-                if (checkpoint["prefix_hash"] != expected_hash
-                        or checkpoint["state_hash"] != digest(snapshot)
-                        or _encode(snapshot) != _encode(state)):
-                    raise IntegrityError("Checkpoint disagrees with its verified historical prefix")
-                state = snapshot
-            if seq == at_seq:
-                captured = state
-        if (row["head_hash"] != previous_hash or row["state_json"] != _encode(state)
-                or state["namespace"] != namespace or state["run_id"] != run_id
-                or row["definition_json"] != canonical(state["definition"])
-                or row["input_json"] != canonical(state["inputs"])):
-            raise IntegrityError("Run projection disagrees with verified journal")
-        return captured if at_seq is not None else state
+        return verify_history(namespace, run_id, row, history, checkpoint, at_seq)
 
     def replay(self, namespace, run_id, *, use_checkpoint=True):
         with self._transaction(write=False):

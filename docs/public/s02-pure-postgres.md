@@ -1,0 +1,63 @@
+# Named pure runs on PostgreSQL
+
+This local candidate extends public S01 commit `cd22eaa6f5375e8454cf485668410a16c3b545f0`.
+Use a fresh disposable database with schema-creation permission and Python 3.11+
+with psycopg 3 available. The integration run used psycopg 3.3.9 and PostgreSQL
+17.12 on loopback. Ordinary SQLite execution still needs only the standard library.
+
+## Run the example
+
+Set `AGENTFABRIC_S02_DSN` to the disposable database connection string in your
+environment. From the checkout run each command in a separate process.
+
+```sh
+python -m examples.pg_pure init
+python -m examples.pg_pure submit demo pure-1
+python -m examples.pg_pure worker demo pure-1
+python -m examples.pg_pure inspect demo pure-1
+```
+
+Initialization creates the dedicated schema `af_public_pure_v1` and fails if it
+already exists. To repeat, provision another disposable database or submit a new
+run ID to the initialized one. There is no implicit reset or SQLite migration.
+For the example, inspection returns sequence 3, status succeeded and result 42.
+Only the worker registers a tool. Pure callbacks must be safe to repeat after
+interruption, including overlap with an expired worker.
+
+## Storage boundary
+
+`Runtime.from_store` takes ownership of a store in its creating thread/process.
+Admission uses the public namespace/run key, normalized definition and canonical
+inputs. The unique key arbitrates concurrent inserts. The winner publishes the
+initial event, projection and unclaimed run row in one transaction. A duplicate
+reads and verifies the winner in a fresh READ COMMITTED statement.
+
+A worker calls `store.claim(namespace, run_id, seconds)` then `runtime.run`.
+The named row stores owner, monotonically increasing fence and database-time
+expiry. Every append locks that row and verifies the predecessor. The final
+conditional update checks the fence and expiry again, commits the public event
+and projection together and marks terminal work ineligible for future claims.
+The worker holds no transaction across a callback. A stale callback may finish
+computing but its result cannot commit.
+
+Reads lock the run row while reading its journal. Full replay checks the same
+canonical encoding, event chain, reducer and projection as SQLite. This prototype
+also verifies full history at every append. Work per append grows with history
+length. PostgreSQL checkpoints, automatic scheduling, retry policy, lease renewal,
+backpressure, an operator path and remote authentication remain open. Effect steps
+are rejected at admission. This slice supplies no S02 acceptance or throughput claim.
+
+## Verification
+
+```sh
+env -u AGENTFABRIC_S02_DSN make verify demo
+# With a fresh disposable database and the optional driver
+python -m unittest -v integration.public_pg
+```
+
+The no-DB command passed 112 tests, compilation and the SQLite demo. Six database
+tests covered concurrent admissions, mixed-effect rejection, conditional sequence,
+expired-owner replacement, rollback on database failure, and cross-backend state
+and event equality. A paused old callback finished after takeover and failed to
+publish. The separate example run restarted PostgreSQL immediately after admission,
+resubmitted from a new process, executed once and inspected through full replay.
