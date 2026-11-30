@@ -34,7 +34,13 @@ reads and verifies the winner in a fresh READ COMMITTED statement.
 
 A worker calls `store.claim(namespace, run_id, seconds)` then `runtime.run`.
 The named row stores owner, monotonically increasing fence and database-time
-expiry. Every append locks that row and verifies the predecessor. The final
+expiry. A store retains one live claim. While its current run is unfinished and
+the owner and fence still match an unexpired lease, another claim returns
+`None` and preserves the handle. After completion, expiry or takeover, the
+same store can claim another eligible run. The conditional UPDATE reads the
+prior key in the same statement using database time. It only locks the target
+row for update. The store is thread-confined and offers no lease renewal;
+a retired fence cannot become current again. Every append locks that row and verifies the predecessor. The final
 conditional update checks the fence and expiry again, commits the public event
 and projection together and marks terminal work ineligible for future claims.
 The worker holds no transaction across a callback. A stale callback may finish
@@ -55,9 +61,10 @@ env -u AGENTFABRIC_S02_DSN make verify demo
 python -m unittest -v integration.public_pg
 ```
 
-The no-DB command passed 112 tests, compilation and the SQLite demo. Six database
+The no-DB command passed 112 tests, compilation and the SQLite demo. Nine database
 tests covered concurrent admissions, mixed-effect rejection, conditional sequence,
 expired-owner replacement, rollback on database failure, and cross-backend state
 and event equality. A paused old callback finished after takeover and failed to
-publish. The separate example run restarted PostgreSQL immediately after admission,
+publish. The lease lifecycle cases cover live rejection, terminal reuse, expiry and supersession.
+The separate example run restarted PostgreSQL immediately after admission,
 resubmitted from a new process, executed once and inspected through full replay.
