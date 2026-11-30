@@ -1,4 +1,4 @@
-"""Opt-in single-run claims for the public pure-workflow journal (schema v1)."""
+"""Fenced PostgreSQL journal for pure workflows and opt-in local synthetic receipts."""
 import os
 import threading
 import uuid
@@ -15,6 +15,8 @@ from .storage import ZERO_HASH, _decode, _encode, event_hash, verify_history
 
 
 class PostgresStore:
+    supports_effect_resolution = False
+
     @staticmethod
     def initialize(dsn):
         """Explicit provisioning into a fresh schema. Existing schema fails closed."""
@@ -25,6 +27,8 @@ class PostgresStore:
                 input_json text NOT NULL, state_json text NOT NULL, seq bigint NOT NULL,
                 head_hash text NOT NULL, done boolean NOT NULL DEFAULT false, owner uuid,
                 fence bigint NOT NULL DEFAULT 0, expires_at timestamptz,
+                requires_effect boolean NOT NULL DEFAULT false,
+                held boolean NOT NULL DEFAULT false,
                 admitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
                 PRIMARY KEY(namespace, run_id))""")
             conn.execute("""CREATE TABLE af_public_pure_v1.events (
@@ -33,7 +37,10 @@ class PostgresStore:
                 hash text NOT NULL, PRIMARY KEY(namespace, run_id, seq),
                 FOREIGN KEY(namespace, run_id) REFERENCES af_public_pure_v1.runs)""")
 
-    def __init__(self, dsn):
+    def __init__(self, dsn, *, synthetic_effects=False):
+        if type(synthetic_effects) is not bool:
+            raise ValidationError("synthetic_effects must be boolean")
+        self._synthetic_effects = synthetic_effects
         self._pid = os.getpid()
         self._thread = threading.get_ident()
         self._closed = False
@@ -70,25 +77,31 @@ class PostgresStore:
         # Named requests wait for their specific row as before. Selection can
         # instead move on to another row while a concurrent claimant commits.
         lock = "FOR UPDATE" if run_id is not None else "FOR UPDATE SKIP LOCKED"
-        row = self._db.execute(f"""WITH candidate AS (
-                SELECT namespace, run_id FROM af_public_pure_v1.runs
-                WHERE namespace=%s AND (%s::text IS NULL OR run_id=%s)
-                AND NOT done AND (expires_at IS NULL OR expires_at <= clock_timestamp())
-                AND NOT EXISTS (
-                    SELECT 1 FROM af_public_pure_v1.runs AS prior
-                    WHERE prior.namespace=%s AND prior.run_id=%s AND prior.fence=%s
-                    AND prior.owner=%s AND NOT prior.done AND prior.expires_at > clock_timestamp()
+        with self._db.transaction():
+            row = self._db.execute(f"""WITH candidate AS (
+                    SELECT namespace, run_id FROM af_public_pure_v1.runs
+                    WHERE namespace=%s AND (%s::text IS NULL OR run_id=%s)
+                    AND NOT held AND (NOT requires_effect OR %s)
+                    AND NOT done AND (expires_at IS NULL OR expires_at <= clock_timestamp())
+                    AND NOT EXISTS (
+                        SELECT 1 FROM af_public_pure_v1.runs AS prior
+                        WHERE prior.namespace=%s AND prior.run_id=%s AND prior.fence=%s
+                        AND prior.owner=%s AND NOT prior.done AND NOT prior.held
+                        AND prior.expires_at > clock_timestamp()
+                    )
+                    ORDER BY COALESCE(expires_at, admitted_at), run_id COLLATE "C"
+                    LIMIT 1 {lock}
                 )
-                ORDER BY COALESCE(expires_at, admitted_at), run_id COLLATE "C"
-                LIMIT 1 {lock}
-            )
-            UPDATE af_public_pure_v1.runs AS r SET owner=%s, fence=r.fence+1,
-                expires_at=clock_timestamp() + %s * interval '1 second'
-            FROM candidate WHERE (r.namespace,r.run_id)=(candidate.namespace,candidate.run_id)
-            RETURNING r.namespace, r.run_id, r.fence""",
-            (namespace, run_id, run_id, *previous, self._owner, self._owner, seconds)).fetchone()
-        if row is None:
-            return None
+                UPDATE af_public_pure_v1.runs AS r SET owner=%s, fence=r.fence+1,
+                    expires_at=clock_timestamp() + %s * interval '1 second'
+                FROM candidate WHERE (r.namespace,r.run_id)=(candidate.namespace,candidate.run_id)
+                RETURNING r.namespace, r.run_id, r.fence""",
+                (namespace, run_id, run_id, self._synthetic_effects, *previous, self._owner, self._owner, seconds)).fetchone()
+            if row is None:
+                return None
+            # Validate the selected markers before publishing the lease. An
+            # inconsistent candidate rolls back its fence increment as well.
+            self._load((row["namespace"], row["run_id"]))
         self._lease = (row["namespace"], row["run_id"], row["fence"])
         return self._lease
 
@@ -109,11 +122,19 @@ class PostgresStore:
         for event in history:
             event["payload"] = _decode(event.pop("payload_json"))
         state = verify_history(*key, row, history)
-        if row["done"] != (state["status"] in TERMINAL):
+        requires_effect = self._requires_effect(state["definition"])
+        if (row["done"] != (state["status"] in TERMINAL)
+                or row["held"] != (state["status"] == "uncertain")
+                or row["requires_effect"] != requires_effect):
             raise IntegrityError("Scheduling state disagrees with journal")
-        if any(step["kind"] != "pure" for step in state["definition"]["steps"]):
-            raise IntegrityError("PostgreSQL slice only supports pure workflows")
         return row, history, state
+
+    @staticmethod
+    def _requires_effect(definition):
+        effects = [step for step in definition["steps"] if step["kind"] == "effect"]
+        if any((step["tool"], step["version"]) != ("local-receipt", "1") for step in effects):
+            raise ValidationError("Only pure steps and the synthetic local-receipt v1 effect are supported")
+        return bool(effects)
 
     def _event(self, key, seq, kind, payload, prev, head):
         self._db.execute("INSERT INTO af_public_pure_v1.events VALUES (%s,%s,%s,%s,%s,%s,%s)",
@@ -123,7 +144,8 @@ class PostgresStore:
         self._check()
         key = self._key(namespace, run_id)
         definition = validate_definition(definition)
-        if any(step["kind"] != "pure" for step in definition["steps"]):
+        requires_effect = self._requires_effect(definition)
+        if requires_effect and not self._synthetic_effects:
             raise ValidationError("PostgreSQL slice only admits pure workflows")
         inputs = clone(inputs)
         identity = canonical(definition), canonical(inputs)
@@ -132,9 +154,9 @@ class PostgresStore:
         head = event_hash(*key, 1, "RunAdmitted", payload, ZERO_HASH)
         with self._db.transaction():
             inserted = self._db.execute("""INSERT INTO af_public_pure_v1.runs
-                (namespace,run_id,definition_json,input_json,state_json,seq,head_hash)
-                VALUES (%s,%s,%s,%s,%s,1,%s) ON CONFLICT (namespace,run_id) DO NOTHING""",
-                (*key, *identity, _encode(state), head))
+                (namespace,run_id,definition_json,input_json,state_json,seq,head_hash,requires_effect)
+                VALUES (%s,%s,%s,%s,%s,1,%s,%s) ON CONFLICT (namespace,run_id) DO NOTHING""",
+                (*key, *identity, _encode(state), head, requires_effect))
             if inserted.rowcount:
                 self._event(key, 1, "RunAdmitted", payload, ZERO_HASH, head)
             else:
@@ -146,6 +168,8 @@ class PostgresStore:
     def append(self, namespace, run_id, expected_seq, kind, payload):
         self._check()
         key = self._key(namespace, run_id)
+        if kind == "EffectResolved":
+            raise InvalidTransition("PostgreSQL effect resolution is unavailable")
         if self._lease is None or self._lease[:2] != key:
             raise RuntimeBusy("Claim this run before execution")
         if type(expected_seq) is not int:
@@ -161,14 +185,16 @@ class PostgresStore:
             if locked["seq"] != expected_seq:
                 raise InvalidTransition("Run changed since the expected sequence")
             row, _, previous = self._load(key)
+            if row["held"]:
+                raise InvalidTransition("Uncertain effects are parked")
             seq = expected_seq + 1
             state = reduce_event(previous, kind, payload, seq)
             head = event_hash(*key, seq, kind, payload, row["head_hash"])
             self._event(key, seq, kind, payload, row["head_hash"], head)
             updated = self._db.execute("""UPDATE af_public_pure_v1.runs
-                SET state_json=%s,seq=%s,head_hash=%s,done=%s WHERE namespace=%s AND run_id=%s
+                SET state_json=%s,seq=%s,head_hash=%s,done=%s,held=%s WHERE namespace=%s AND run_id=%s
                 AND seq=%s AND owner=%s AND fence=%s AND expires_at > clock_timestamp()""",
-                (_encode(state), seq, head, state["status"] in TERMINAL, *key,
+                (_encode(state), seq, head, state["status"] in TERMINAL, state["status"] == "uncertain", *key,
                  expected_seq, self._owner, self._lease[2]))
             if updated.rowcount != 1:
                 raise RuntimeBusy("Lease expired during journal append")

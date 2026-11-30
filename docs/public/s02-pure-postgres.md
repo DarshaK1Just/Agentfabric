@@ -50,8 +50,8 @@ Reads lock the run row while reading its journal. Full replay checks the same
 canonical encoding, event chain, reducer and projection as SQLite. This prototype
 also verifies full history at every append. Work per append grows with history
 length. PostgreSQL checkpoints, continuous scheduling, retry policy, lease renewal,
-backpressure, an operator path and remote authentication remain open. Effect steps
-are rejected at admission. This slice supplies no S02 acceptance or throughput claim.
+backpressure, an operator path and remote authentication remain open. Default admission rejects effect steps. The [local synthetic receipt mode](s02-local-receipt.md)
+requires explicit opt-in. This slice supplies no S02 acceptance or throughput claim.
 
 ## Verification
 
@@ -89,8 +89,7 @@ row used for named claims. A live handle blocks either claim path on that
 store. The worker commits the claim before calling the public runtime. Pure
 adapters must tolerate recomputation and overlapping attempts without effects.
 After a worker dies, database-time expiry makes its unfinished run eligible
-again. Only a current fence can publish the result. Effect admission remains
-unsupported.
+again. Only a current fence can publish the result. This pure-only worker excludes effect workflows.
 
 Among visible, unfinished, unlocked eligible runs, selection prefers the earliest
 eligibility timestamp. This is the database insertion timestamp for an unclaimed
