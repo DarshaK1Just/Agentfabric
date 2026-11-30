@@ -65,12 +65,24 @@ class Runtime:
     """A synchronous local runner. Use a context manager to release ownership."""
 
     def __init__(self, path, registry=None, *, existing_only=False):
+        self._setup(registry)
+        self._store = Store(path, existing_only=existing_only)
+
+    @classmethod
+    def from_store(cls, store, registry=None):
+        """Take ownership of an explicitly opened journal, using the same execution loop."""
+        runtime = cls.__new__(cls)
+        runtime._setup(registry)
+        store._check()
+        runtime._store = store
+        return runtime
+
+    def _setup(self, registry):
         if registry is not None and not isinstance(registry, ToolRegistry):
             raise ValidationError("registry must be a ToolRegistry")
         self.registry = registry if registry is not None else ToolRegistry()
         self._busy = threading.Lock()
         self._pid = os.getpid()
-        self._store = Store(path, existing_only=existing_only)
 
     @contextmanager
     def _command(self):
