@@ -57,11 +57,17 @@ class PostgresStore:
         key = self._key(namespace, run_id)
         if type(seconds) is not int or not 1 <= seconds <= 86400:
             raise ValidationError("Lease duration must be 1 through 86400 seconds")
+        previous = self._lease or (None, None, None)
         row = self._db.execute("""UPDATE af_public_pure_v1.runs SET owner=%s, fence=fence+1,
             expires_at=clock_timestamp() + %s * interval '1 second'
             WHERE namespace=%s AND run_id=%s AND NOT done
-            AND (expires_at IS NULL OR expires_at <= clock_timestamp()) RETURNING fence""",
-            (self._owner, seconds, *key)).fetchone()
+            AND (expires_at IS NULL OR expires_at <= clock_timestamp())
+            AND NOT EXISTS (
+                SELECT 1 FROM af_public_pure_v1.runs AS prior
+                WHERE prior.namespace=%s AND prior.run_id=%s AND prior.fence=%s
+                AND prior.owner=%s AND NOT prior.done AND prior.expires_at > clock_timestamp()
+            ) RETURNING fence""",
+            (self._owner, seconds, *key, *previous, self._owner)).fetchone()
         if row:
             self._lease = (*key, row["fence"])
             return row["fence"]

@@ -153,3 +153,43 @@ class PublicPg(unittest.TestCase):
             self.assertEqual([event["kind"] for event in rt.events("demo", "paused")],
                              ["RunAdmitted", "PureStarted", "PureRecovered",
                               "PureStarted", "StepSucceeded"])
+
+    def test_live_claim_preserves_first_handle_and_leaves_second_available(self):
+        store, observer = PostgresStore(DSN), PostgresStore(DSN)
+        with Runtime.from_store(store, registry()) as rt, Runtime.from_store(observer):
+            for key in ("first", "second"):
+                rt.submit("live", key, DEF, {"n": 21})
+            self.assertEqual(store.claim("live", "first", 30), 1)
+            self.assertIsNone(store.claim("live", "second", 30))
+            self.assertIsNone(observer.claim("live", "first", 30))
+            self.assertEqual(observer.claim("live", "second", 30), 1)
+            self.assertEqual(rt.run("live", "first")["status"], "succeeded")
+
+    def test_store_reusable_after_terminal(self):
+        store = PostgresStore(DSN)
+        with Runtime.from_store(store, registry()) as rt:
+            for key in ("first", "second"):
+                rt.submit("terminal", key, DEF, {"n": 21})
+                self.assertEqual(store.claim("terminal", key, 30), 1)
+                self.assertEqual(rt.run("terminal", key)["status"], "succeeded")
+
+    def test_store_reusable_after_expiry_or_supersession(self):
+        for superseded in (False, True):
+            ns = "superseded" if superseded else "expired"
+            store, other = PostgresStore(DSN), PostgresStore(DSN)
+            with Runtime.from_store(store, registry()) as rt, Runtime.from_store(other, registry()) as replacement:
+                for key in ("first", "second"):
+                    rt.submit(ns, key, DEF, {"n": 21})
+                self.assertEqual(store.claim(ns, "first", 30), 1)
+                with psycopg.connect(DSN) as db:
+                    db.execute("UPDATE af_public_pure_v1.runs SET expires_at=clock_timestamp() "
+                               "WHERE namespace=%s AND run_id='first'", (ns,))
+                if superseded:
+                    self.assertEqual(other.claim(ns, "first", 30), 2)
+                self.assertEqual(store.claim(ns, "second", 30), 1)
+                with self.assertRaises(RuntimeBusy):
+                    rt.run(ns, "first")
+                self.assertEqual(rt.run(ns, "second")["status"], "succeeded")
+                if not superseded:
+                    self.assertEqual(other.claim(ns, "first", 30), 2)
+                self.assertEqual(replacement.run(ns, "first")["status"], "succeeded")
