@@ -8,7 +8,7 @@ import threading
 from typing import Any, Callable
 
 from .codec import clone, identifier
-from .errors import RuntimeBusy, ToolUnavailable, ValidationError
+from .errors import InvalidTransition, RuntimeBusy, ToolUnavailable, ValidationError
 from .state import effect_key, reduce_event
 from .storage import Store
 
@@ -213,6 +213,8 @@ class Runtime:
         a null result. This is a local operator boundary, not an authenticated API.
         """
         with self._command():
+            if not getattr(self._store, "supports_effect_resolution", True):
+                raise InvalidTransition("This store does not support effect resolution")
             result, evidence = clone(result), clone(evidence)
             state = self._store.replay(namespace, run_id)
             payload = {"step_id": step_id, "effect_key": effect_key, "attempt": attempt, "outcome": outcome,
