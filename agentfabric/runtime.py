@@ -8,7 +8,7 @@ import threading
 from typing import Any, Callable
 
 from .codec import clone, identifier
-from .errors import RuntimeBusy, ToolUnavailable, ValidationError
+from .errors import InvalidTransition, RuntimeBusy, ToolUnavailable, ValidationError
 from .state import effect_key, reduce_event
 from .storage import Store
 
@@ -65,12 +65,24 @@ class Runtime:
     """A synchronous local runner. Use a context manager to release ownership."""
 
     def __init__(self, path, registry=None, *, existing_only=False):
+        self._setup(registry)
+        self._store = Store(path, existing_only=existing_only)
+
+    @classmethod
+    def from_store(cls, store, registry=None):
+        """Take ownership of an explicitly opened journal, using the same execution loop."""
+        runtime = cls.__new__(cls)
+        runtime._setup(registry)
+        store._check()
+        runtime._store = store
+        return runtime
+
+    def _setup(self, registry):
         if registry is not None and not isinstance(registry, ToolRegistry):
             raise ValidationError("registry must be a ToolRegistry")
         self.registry = registry if registry is not None else ToolRegistry()
         self._busy = threading.Lock()
         self._pid = os.getpid()
-        self._store = Store(path, existing_only=existing_only)
 
     @contextmanager
     def _command(self):
@@ -201,6 +213,8 @@ class Runtime:
         a null result. This is a local operator boundary, not an authenticated API.
         """
         with self._command():
+            if not getattr(self._store, "supports_effect_resolution", True):
+                raise InvalidTransition("This store does not support effect resolution")
             result, evidence = clone(result), clone(evidence)
             state = self._store.replay(namespace, run_id)
             payload = {"step_id": step_id, "effect_key": effect_key, "attempt": attempt, "outcome": outcome,
