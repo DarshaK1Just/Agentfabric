@@ -49,7 +49,7 @@ computing but its result cannot commit.
 Reads lock the run row while reading its journal. Full replay checks the same
 canonical encoding, event chain, reducer and projection as SQLite. This prototype
 also verifies full history at every append. Work per append grows with history
-length. PostgreSQL checkpoints, automatic scheduling, retry policy, lease renewal,
+length. PostgreSQL checkpoints, continuous scheduling, retry policy, lease renewal,
 backpressure, an operator path and remote authentication remain open. Effect steps
 are rejected at admission. This slice supplies no S02 acceptance or throughput claim.
 
@@ -61,10 +61,61 @@ env -u AGENTFABRIC_S02_DSN make verify demo
 python -m unittest -v integration.public_pg
 ```
 
-The no-DB command passed 112 tests, compilation and the SQLite demo. Nine database
+The no-DB command passed 112 tests, compilation and the SQLite demo. At the preceding named-claim checkpoint, nine database
 tests covered concurrent admissions, mixed-effect rejection, conditional sequence,
 expired-owner replacement, rollback on database failure, and cross-backend state
 and event equality. A paused old callback finished after takeover and failed to
 publish. The lease lifecycle cases cover live rejection, terminal reuse, expiry and supersession.
 The separate example run restarted PostgreSQL immediately after admission,
 resubmitted from a new process, executed once and inspected through full replay.
+
+## One-shot automatic selection
+
+From the checkout, with the optional driver and the disposable DSN configured,
+run the following against a fresh database. Each worker invocation takes at
+most one run from the specified namespace. The first prints the completed
+state (result 42). The second prints JSON null and exits successfully.
+
+```sh
+python -m examples.pg_pure init
+python -m examples.pg_pure submit demo sample
+python -m examples.pg_pure worker-next demo
+python -m examples.pg_pure worker-next demo
+```
+
+`claim_next(namespace, seconds)` returns `(namespace, run_id, fence)` or
+`None`. Selection and fence advancement share one statement and the same run
+row used for named claims. A live handle blocks either claim path on that
+store. The worker commits the claim before calling the public runtime. Pure
+adapters must tolerate recomputation and overlapping attempts without effects.
+After a worker dies, database-time expiry makes its unfinished run eligible
+again. Only a current fence can publish the result. Effect admission remains
+unsupported.
+
+Among visible, unfinished, unlocked eligible runs, selection prefers the earliest
+eligibility timestamp. This is the database insertion timestamp for an unclaimed
+run and the lease expiry for a previously claimed run. Equal timestamps break by
+run ID in C collation. SKIP LOCKED permits another worker to pass a locked row;
+global FIFO, starvation freedom and completion order are not guaranteed. An
+empty selection can mean eligible work is temporarily locked. The one-shot
+worker exits in that case. No polling or automatic retries are built in.
+
+Fresh schemas include the admission timestamp. Before using this candidate with
+a database initialized by the preceding candidate, stop its clients and apply
+this explicit additive migration once. Existing rows share the migration
+transaction's timestamp because their original admission times were not recorded.
+Subsequent admissions use the database clock.
+
+```sql
+BEGIN;
+ALTER TABLE af_public_pure_v1.runs
+  ADD COLUMN admitted_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE af_public_pure_v1.runs
+  ALTER COLUMN admitted_at SET DEFAULT clock_timestamp();
+COMMIT;
+```
+
+The existing primary key supports the namespace restriction. The candidate
+sorts eligible rows for each selection. No throughput target or measurement
+justifies a further index yet. Lease renewal, retry budgets, backpressure,
+checkpoint integration and remote operator authorization remain open.
