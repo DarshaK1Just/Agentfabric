@@ -215,7 +215,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                          "job_cancellation": True, "manual_reconciliation": True, "approvals": True,
                          "postgres_execution": False, "server_sent_events": False},
             "unsupported_reasons": {
-                "release_approval": "Release approval needs human sign-off on non-synthetic evidence; this build only reports eligibility for review.",
+                "approvals": "Deployment approval needs human sign-off on non-synthetic evidence; this build only reports eligibility for review. Agent action approvals are separate (/v1/action-requests).",
                 "enforcement": "Action approvals bind only calls routed through the control boundary; passive observation cannot prevent an external action.",
                 "postgres_execution": "Distributed PostgreSQL execution is verified separately and not enabled for Studio jobs.",
                 "server_sent_events": "State is polled; SSE is deferred until polling is a measured bottleneck.",
