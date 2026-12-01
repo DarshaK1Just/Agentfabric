@@ -205,14 +205,16 @@ class Execution:
         self._n = 0
         self._started = False
         self._finished = False
+        self._lock = threading.Lock()  # tool calls may be reported from several threads
 
     def _emit(self, kind, payload, event_id=None):
-        self._n += 1
-        event = {"execution_id": self.external_id, "event_id": event_id or f"{self.external_id}:{self._n}",
-                 "kind": kind, "occurred_at": _now(), "agent": self.agent, "payload": payload}
-        if self.revision:
-            event["revision"] = self.revision
-        return self.client.submit(event)
+        with self._lock:
+            self._n += 1
+            event = {"execution_id": self.external_id, "event_id": event_id or f"{self.external_id}:{self._n}",
+                     "kind": kind, "occurred_at": _now(), "agent": self.agent, "payload": payload}
+            if self.revision:
+                event["revision"] = self.revision
+            return self.client.submit(event)
 
     def start(self, **payload):
         self._started = True
@@ -223,6 +225,10 @@ class Execution:
 
     def tool_result(self, name, result=None):
         return self._emit("tool_result", {"tool": name, "result": result})
+
+    def approval(self, tool, approved=True, by=None):
+        """Record that a person or policy approved (or refused) a tool call. Approvals are agent-reported."""
+        return self._emit("approval", {"tool": tool, "approved": bool(approved), "by": by})
 
     def error(self, error_type, message=""):
         return self._emit("error", {"type": error_type, "message": message[:500]})

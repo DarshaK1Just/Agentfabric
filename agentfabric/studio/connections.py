@@ -87,7 +87,23 @@ def apply_verification(conn, connection_id, status, verification):
                      (status, json.dumps(verification, sort_keys=True), now_iso(), connection_id))
 
 
-def view(row):
+def key_info(conn, row):
+    """What the UI may show about a connection's credential. Never the secret, which is shown once at creation."""
+    if not row["ingest_key_id"]:
+        return {"state": "none", "created_at": None, "revoked_at": None, "previous_key_expires_at": None}
+    key = conn.execute("SELECT created_at, revoked_at FROM api_keys WHERE id=?", (row["ingest_key_id"],)).fetchone()
+    from .util import now_iso
+    overlap = conn.execute("SELECT MAX(expires_at) FROM api_keys WHERE connection_id=? AND id!=? AND revoked_at IS NULL "
+                           "AND expires_at > ?", (row["id"], row["ingest_key_id"], now_iso())).fetchone()[0]
+    return {"state": "revoked" if key["revoked_at"] else "active", "created_at": key["created_at"],
+            "revoked_at": key["revoked_at"], "previous_key_expires_at": overlap}
+
+
+def view(row, conn=None):
+    return {"ingest_key": key_info(conn, row) if conn is not None else None, **_view(row)}
+
+
+def _view(row):
     return {"id": row["id"], "kind": row["kind"], "name": row["name"], "status": row["status"],
             "capabilities": json.loads(row["capabilities_json"]), "last_verified_at": row["last_verified_at"],
             "last_event_at": row["last_event_at"],

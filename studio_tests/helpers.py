@@ -53,6 +53,7 @@ HAVE_STUDIO = all(has_module(m) for m in ("fastapi", "uvicorn", "httpx", "pydant
 HAVE_OTEL = has_module("opentelemetry") and has_module("opentelemetry.sdk") and \
     has_module("opentelemetry.exporter.otlp.proto.http")
 studio_required = requires(lambda: HAVE_STUDIO, "install requirements-studio.lock")
+langgraph_required = requires(lambda: has_module("langgraph") and has_module("langchain_core"), "install requirements-langgraph-test.lock")
 otel_required = requires(lambda: HAVE_STUDIO and HAVE_OTEL, "install requirements-otel-test.lock")
 
 if HAVE_STUDIO:
