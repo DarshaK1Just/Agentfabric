@@ -11,11 +11,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from .helpers import HAVE_STUDIO, ROOT, StudioCase
-
-HAVE_OTEL = bool(importlib.util.find_spec("opentelemetry.sdk")
-                 and importlib.util.find_spec("opentelemetry.exporter.otlp.proto.http"))
-needs_otel = unittest.skipUnless(HAVE_OTEL, "pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http")
+from .helpers import HAVE_OTEL, HAVE_STUDIO, ROOT, StudioCase, otel_required
 
 if HAVE_STUDIO:
     from agentfabric.studio import otlp
@@ -56,7 +52,7 @@ def sample_trace(tracer):
         root.set_status(Status(StatusCode.ERROR, "failed"))
 
 
-@unittest.skipUnless(HAVE_STUDIO and HAVE_OTEL, "needs the studio extra and the OpenTelemetry SDK")
+@otel_required
 class DecoderConformanceTests(unittest.TestCase):
     def test_decodes_what_the_real_exporter_encodes(self):
         spans = otlp.decode(real_protobuf(sample_trace), "application/x-protobuf")
@@ -131,7 +127,7 @@ class DecoderConformanceTests(unittest.TestCase):
         self.assertEqual(len(otlp.to_events(decoded)), len(otlp.to_events(spans)))
 
 
-@unittest.skipUnless(HAVE_STUDIO and HAVE_OTEL, "needs the studio extra and the OpenTelemetry SDK")
+@otel_required
 class OtlpApiTests(StudioCase):
     def setUp(self):
         super().setUp()
@@ -256,7 +252,7 @@ class OtlpApiTests(StudioCase):
         self.assertEqual(self.executions()[0]["status"], "succeeded")
 
 
-@unittest.skipUnless(HAVE_STUDIO and HAVE_OTEL, "needs the studio extra and the OpenTelemetry SDK")
+@otel_required
 class RealExporterEndToEnd(StudioCase):
     def test_a_separate_otel_instrumented_agent_connects_and_appears_in_studio(self):
         """A process that knows nothing about AgentFabric, using stock OpenTelemetry, shows up with real events."""

@@ -7,13 +7,13 @@ import sys
 import time
 import unittest
 
-from .helpers import HAVE_STUDIO, ROOT, StudioCase
+from .helpers import HAVE_STUDIO, ROOT, StudioCase, studio_required
 
 if HAVE_STUDIO:
     from agentfabric.sdk import StudioClient, StudioError
 
 
-@unittest.skipUnless(HAVE_STUDIO, "install the 'studio' extra to run Studio tests")
+@studio_required
 class SdkTests(StudioCase):
     def setUp(self):
         super().setUp()

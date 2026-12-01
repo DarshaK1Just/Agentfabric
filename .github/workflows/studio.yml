@@ -24,8 +24,17 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
         run: pip install -r requirements-studio.lock -r requirements-otel-test.lock
-      - name: Core runtime and Studio tests (real worker processes, real SQLite)
-        run: python -m unittest discover -s tests -t . -v
+      - name: Core runtime tests
+        run: python -m unittest discover -s tests -v
+      - name: Studio tests (real worker processes, real SQLite, real OpenTelemetry exporter, real Docker sandbox)
+        # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL), and
+        # the log is checked so a skipped test can never pass silently.
+        shell: bash
+        env:
+          AGENTFABRIC_REQUIRE_FULL: "1"
+        run: |
+          python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests.log
+          if grep -Eq "skipped|FAILED|Error" studio-tests.log; then echo "unexpected skip or failure"; exit 1; fi
       - name: OpenAPI contract is current
         run: |
           python -m agentfabric.studio openapi --output "$RUNNER_TEMP/openapi.json"

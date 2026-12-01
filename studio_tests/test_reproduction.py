@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing
 import sqlite3
 
-from .helpers import HAVE_STUDIO
+from .helpers import HAVE_STUDIO, requires
 from .test_incidents import IncidentCase
 from .test_sandbox import docker_ready
 
@@ -37,7 +37,7 @@ def run(ctx):
 '''
 
 
-@unittest.skipUnless(HAVE_STUDIO and docker_ready(), "needs Docker and the agentfabric-runner image")
+@requires(lambda: HAVE_STUDIO and docker_ready(), "needs Docker and the agentfabric-runner image")
 class ReproductionAcceptanceTests(IncidentCase):
     runner = "docker"
     runner_timeout = 4.0

@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from .helpers import HAVE_STUDIO, ROOT
+from .helpers import HAVE_STUDIO, ROOT, requires, studio_required
 
 if HAVE_STUDIO:
     from agentfabric.studio.sandbox import DEFAULT_IMAGE, DockerSandbox, DisabledSandbox, Limits, SandboxUnavailable
@@ -17,9 +17,9 @@ def docker_ready():
     if not shutil.which("docker"):
         return False
     try:
-        if subprocess.run(["docker", "image", "inspect", DEFAULT_IMAGE], capture_output=True, timeout=15).returncode == 0:
+        if subprocess.run(["docker", "image", "inspect", "agentfabric-runner:1"], capture_output=True, timeout=15).returncode == 0:
             return True
-        built = subprocess.run(["docker", "build", "-q", "-t", DEFAULT_IMAGE, str(ROOT / "docker" / "runner")],
+        built = subprocess.run(["docker", "build", "-q", "-t", "agentfabric-runner:1", str(ROOT / "docker" / "runner")],
                                capture_output=True, timeout=300)
         return built.returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -29,7 +29,7 @@ def docker_ready():
 TIGHT = Limits(memory_mb=64, pids=16, timeout_s=6.0, cpus=0.5)
 
 
-@unittest.skipUnless(HAVE_STUDIO and docker_ready(), "needs Docker and a buildable agentfabric-runner image")
+@requires(lambda: HAVE_STUDIO and docker_ready(), "needs Docker and a buildable agentfabric-runner image")
 class SandboxBoundaryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -194,7 +194,7 @@ ctx.tools.call("never_recorded")''', fixtures=fixtures)
         self.assertEqual(self.containers(), [], "the sandbox must always clean up its containers")
 
 
-@unittest.skipUnless(HAVE_STUDIO, "install the 'studio' extra to run Studio tests")
+@studio_required
 class DisabledByDefaultTests(unittest.TestCase):
     def test_customer_code_does_not_run_unless_the_runner_is_enabled(self):
         sandbox = DisabledSandbox()

@@ -34,4 +34,4 @@ openapi:
 	$(PYTHON) -m agentfabric.studio openapi --output docs/openapi.json
 
 studio-test:
-	$(PYTHON) -m unittest discover -s tests/studio -t . -v
+	AGENTFABRIC_REQUIRE_FULL=1 $(PYTHON) -m unittest discover -s studio_tests -t . -v

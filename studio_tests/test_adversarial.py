@@ -442,7 +442,7 @@ class IngestionTests(StudioCase):
 
     def test_sdk_roundtrip_against_a_live_server(self):
         import socket, subprocess, sys
-        from tests.studio.helpers import ROOT
+        from studio_tests.helpers import ROOT
         import os
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
