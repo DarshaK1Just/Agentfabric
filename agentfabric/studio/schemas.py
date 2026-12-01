@@ -53,7 +53,7 @@ class RegressionCasePatch(Strict):
 class IngestEvent(Strict):
     execution_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:\-]+$")
     event_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:\-]+$")
-    kind: Literal["execution_started", "tool_call", "tool_result", "error", "execution_finished"]
+    kind: Literal["execution_started", "tool_call", "tool_result", "approval", "error", "execution_finished"]
     occurred_at: str = Field(min_length=10, max_length=40)
     agent: Optional[str] = Field(default=None, min_length=1, max_length=128)
     revision: Optional[str] = Field(default=None, max_length=128)
@@ -504,3 +504,54 @@ class IncidentDetail(IncidentSummary):
     executions: list[dict[str, Any]]
     repro_cases: list[ReproCaseView]
     repro_runs: list[ReproRunView]
+
+
+class ContractCreate(Strict):
+    name: str = Field(min_length=1, max_length=64)
+    spec: dict
+
+
+class ContractView(BaseModel):
+    id: str
+    name: str
+    version: int
+    digest: str
+    created_at: str
+    immutable: bool
+    spec: Optional[dict] = None
+
+
+class ContractList(BaseModel):
+    items: list[ContractView]
+
+
+class ContractEvaluate(Strict):
+    execution_id: str = Field(min_length=1, max_length=64)
+
+
+class ContractEvaluationView(BaseModel):
+    id: str
+    contract_id: str
+    execution_id: str
+    agent_revision: Optional[str] = None
+    verdict: Literal["pass", "fail", "inconclusive"]
+    created_at: str
+    evidence_digest: str
+    evidence_intact: bool
+    result: dict
+
+
+class PairedTrialsRequest(Strict):
+    baseline_execution_ids: list[str] = Field(min_length=1, max_length=25)
+    candidate_execution_ids: list[str] = Field(min_length=1, max_length=25)
+    min_pairs: int = Field(default=3, ge=1, le=25)
+
+
+class PairedTrialsView(BaseModel):
+    contract_id: str
+    pairs: list[dict]
+    summary: dict
+
+
+class ProviderStatusList(BaseModel):
+    items: list[dict]

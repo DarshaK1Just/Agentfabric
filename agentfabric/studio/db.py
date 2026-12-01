@@ -151,6 +151,21 @@ MIGRATIONS = [
     ALTER TABLE repro_cases ADD COLUMN note TEXT;
     CREATE INDEX repro_cases_incident ON repro_cases(incident_id, created_at);
     """,
+    # --- 4: versioned verification contracts and their evaluations (immutable once written)
+    """
+    CREATE TABLE contracts(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        name TEXT NOT NULL, version INTEGER NOT NULL, spec_json TEXT NOT NULL, digest TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(workspace_id, name, version), UNIQUE(workspace_id, digest));
+    CREATE TABLE contract_evaluations(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        contract_id TEXT NOT NULL REFERENCES contracts(id), contract_digest TEXT NOT NULL,
+        execution_id TEXT NOT NULL REFERENCES external_executions(id), agent_revision TEXT,
+        verdict TEXT NOT NULL CHECK(verdict IN ('pass','fail','inconclusive')),
+        result_json TEXT NOT NULL, evidence_digest TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE INDEX contract_evals_ws ON contract_evaluations(workspace_id, contract_id, created_at);
+    """,
 ]
 
 

@@ -23,6 +23,9 @@ from agentfabric.storage import SCHEMA_VERSION
 
 from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
 from . import connections as conns
+from . import contract_service as cs
+from . import contracts as ctr
+from .provider_adapters import load_providers
 from . import incidents as inc
 from . import otlp
 from . import repro
@@ -56,7 +59,7 @@ def _err(request, status, code, message):
                         headers={"X-Request-Id": rid})
 
 
-def create_app(settings: Optional[Settings] = None) -> FastAPI:
+def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     settings = settings or load_settings()
     problems = production_problems(settings)
     if problems:
@@ -66,6 +69,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app = FastAPI(title="AgentFabric Studio API", version=API_VERSION, docs_url=None, redoc_url=None,
                   openapi_url="/v1/openapi.json")
     app.state.settings = settings
+    app.state.providers = providers if providers is not None else load_providers()
 
     # ------------------------------------------------------------ plumbing
     @app.middleware("http")
@@ -692,6 +696,61 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             with tx(conn):
                 audit(conn, principal, "harness.register", row["id"], detail={"name": row["name"], "version": row["version"]})
         return JSONResponse(status_code=201 if created else 200, content=repro.harness_view(row))
+
+    # ------------------------------------------------------------ verification contracts (Phase D)
+    def contract_error(exc):
+        return ApiError(exc.code, 404 if exc.code == "not_found" else 409 if exc.code == "execution_not_finished" else 422, exc.message)
+
+    @app.get("/v1/providers", response_model=schemas.ProviderStatusList, tags=["contracts"])
+    def provider_status(principal=Depends(reader)):
+        return {"items": [{"name": n, **p.status()} for n, p in sorted(app.state.providers.items())]}
+
+    @app.post("/v1/contracts", response_model=schemas.ContractView, status_code=201, tags=["contracts"])
+    def create_contract(body: schemas.ContractCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row, created = cs.register(conn, principal.workspace_id, body.name, body.spec)
+        except ctr.ContractError as exc:
+            raise contract_error(exc) from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "contract.register", row["id"], detail={"name": row["name"], "version": row["version"]})
+        return JSONResponse(status_code=201 if created else 200, content=cs.view(row))
+
+    @app.get("/v1/contracts", response_model=schemas.ContractList, tags=["contracts"])
+    def list_contracts(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM contracts WHERE workspace_id=? ORDER BY name, version DESC", (principal.workspace_id,)).fetchall()
+        return {"items": [cs.view(r, with_spec=False) for r in rows]}
+
+    @app.get("/v1/contracts/{contract_id}", response_model=schemas.ContractView, tags=["contracts"])
+    def get_contract(contract_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        try:
+            return cs.view(cs.get(conn, principal.workspace_id, contract_id))
+        except ctr.ContractError as exc:
+            raise contract_error(exc) from None
+
+    @app.post("/v1/contracts/{contract_id}/evaluations", response_model=schemas.ContractEvaluationView, status_code=201, tags=["contracts"])
+    def evaluate_contract(contract_id: str, body: schemas.ContractEvaluate, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row = cs.get(conn, principal.workspace_id, contract_id)
+            return cs.evaluate_execution(conn, principal.workspace_id, row, body.execution_id, app.state.providers)
+        except ctr.ContractError as exc:
+            raise contract_error(exc) from None
+
+    @app.get("/v1/contract-evaluations/{evaluation_id}", response_model=schemas.ContractEvaluationView, tags=["contracts"])
+    def get_contract_evaluation(evaluation_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM contract_evaluations WHERE id=? AND workspace_id=?", (evaluation_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Evaluation not found")
+        return cs.evaluation_view(row)
+
+    @app.post("/v1/contracts/{contract_id}/paired-trials", response_model=schemas.PairedTrialsView, tags=["contracts"])
+    def contract_paired_trials(contract_id: str, body: schemas.PairedTrialsRequest, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row = cs.get(conn, principal.workspace_id, contract_id)
+            return cs.paired_trials(conn, principal.workspace_id, row, body.baseline_execution_ids,
+                                    body.candidate_execution_ids, app.state.providers, body.min_pairs)
+        except ctr.ContractError as exc:
+            raise contract_error(exc) from None
 
     @app.get("/v1/harnesses", response_model=schemas.HarnessList, tags=["reproduction"])
     def list_harnesses(principal=Depends(reader), conn=Depends(get_conn)):
