@@ -192,6 +192,34 @@ MIGRATIONS = [
     UPDATE api_keys SET connection_id=(SELECT id FROM connections WHERE connections.ingest_key_id=api_keys.id);
     CREATE INDEX api_keys_connection ON api_keys(connection_id);
     """,
+    # --- 7: runtime governance. Restricted permissions on keys, cooperative job cancellation, action policies and
+    # approval-gated action requests, and audited manual reconciliation of uncertain effects.
+    """
+    ALTER TABLE api_keys ADD COLUMN permissions TEXT NOT NULL DEFAULT '';
+    ALTER TABLE jobs ADD COLUMN cancel_requested_at TEXT;
+    CREATE TABLE action_policies(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        name TEXT NOT NULL, version INTEGER NOT NULL, spec_json TEXT NOT NULL, digest TEXT NOT NULL,
+        created_at TEXT NOT NULL, UNIQUE(workspace_id, name, version), UNIQUE(workspace_id, digest));
+    CREATE TABLE action_requests(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        policy_id TEXT NOT NULL REFERENCES action_policies(id), policy_digest TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+        tool TEXT NOT NULL, environment TEXT NOT NULL, args_digest TEXT NOT NULL, args_json TEXT NOT NULL,
+        execution_ref TEXT, rule_id TEXT, destructive INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK(status IN ('allowed','denied','pending','approved','rejected','expired','consumed')),
+        reason TEXT, requested_by TEXT NOT NULL, decided_by TEXT, decided_at TEXT, decision_note TEXT,
+        expires_at TEXT, consumed_at TEXT, created_at TEXT NOT NULL,
+        UNIQUE(workspace_id, idempotency_key));
+    CREATE INDEX action_requests_ws ON action_requests(workspace_id, status, created_at);
+    CREATE TABLE reconciliations(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        run_id TEXT NOT NULL REFERENCES runs(id), step_id TEXT NOT NULL, effect_key TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('applied','not_applied')),
+        evidence_json TEXT NOT NULL, note TEXT, independent_json TEXT NOT NULL,
+        actor_key_id TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(run_id, step_id, effect_key));
+    """,
 ]
 
 

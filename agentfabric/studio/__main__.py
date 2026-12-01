@@ -51,6 +51,28 @@ def cmd_bootstrap(args):
     return 0
 
 
+def cmd_issue_key(args):
+    """Issue an extra operator key carrying restricted permissions. Granting them is an out-of-band, host-level act:
+    there is deliberately no HTTP endpoint for it, so a compromised API key cannot mint a reconciler or approver."""
+    settings = _settings(args)
+    conn = open_db(settings)
+    ws = conn.execute("SELECT id FROM workspaces WHERE name=?", (args.workspace,)).fetchone()
+    if ws is None:
+        print("unknown workspace", file=sys.stderr)
+        return 2
+    try:
+        key_id, token = create_key(conn, ws["id"], "operator", args.label, permissions=args.permission)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    out = Path(args.env_file)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(f"AGENTFABRIC_KEY={token}\n")
+    print(json.dumps({"key_id": key_id, "permissions": sorted(set(args.permission)), "env_file": str(out)}))
+    return 0
+
+
 def cmd_doctor(args):
     """First-run diagnostics: everything a new install needs, with an actionable message per failure."""
     import shutil
@@ -120,13 +142,19 @@ def main(argv=None):
     boot.add_argument("--workspace", default="demo")
     boot.add_argument("--env-file", required=True)
     boot.add_argument("--data-dir")
+    issue = sub.add_parser("issue-key")
+    issue.add_argument("--workspace", default="demo")
+    issue.add_argument("--label", required=True)
+    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve"])
+    issue.add_argument("--env-file", required=True)
+    issue.add_argument("--data-dir")
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--data-dir")
     doctor.add_argument("--json", action="store_true")
     spec = sub.add_parser("openapi")
     spec.add_argument("--output")
     args = parser.parse_args(argv)
-    return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "doctor": cmd_doctor,
+    return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "issue-key": cmd_issue_key, "doctor": cmd_doctor,
             "openapi": cmd_openapi}[args.cmd](args)
 
 

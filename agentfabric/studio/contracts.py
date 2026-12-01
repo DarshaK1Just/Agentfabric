@@ -135,6 +135,8 @@ def validate_contract(spec):
                 _bad(f"{where}: max must be a small integer")
         if kind == "authorized" and not isinstance(a.get("approval_required", True), bool):
             _bad(f"{where}: approval_required is a boolean")
+        if kind == "authorized" and a.get("source", "agent_reported") not in ("agent_reported", "control_plane"):
+            _bad(f"{where}: source is agent_reported or control_plane")
         if kind == "budget":
             if a.get("metric") not in METRICS:
                 _bad(f"{where}: metric must be one of {', '.join(METRICS)}")
@@ -257,7 +259,7 @@ def validate_value(schema, value, path="$", level=0):
 
 
 # ------------------------------------------------------------------------------------------ observation bundle
-def build_bundle(execution, events, *, chain_ok, content_available=True):
+def build_bundle(execution, events, *, chain_ok, content_available=True, control_plane=None):
     """Reduce an external execution to the facts contracts may assert on. Pure; no I/O."""
     calls, approvals, errors, finished, cost = [], [], [], None, 0.0
     cost_seen = False
@@ -294,7 +296,7 @@ def build_bundle(execution, events, *, chain_ok, content_available=True):
     return {
         "execution_id": execution["id"], "agent": execution["agent"], "revision": execution["revision"],
         "status": execution["status"], "chain_ok": bool(chain_ok), "content_available": content_available,
-        "calls": calls, "approvals": approvals, "errors": errors, "output": output, "finished": finished is not None,
+        "control_plane": control_plane or [], "calls": calls, "approvals": approvals, "errors": errors, "output": output, "finished": finished is not None,
         "metrics": {"latency_ms": latency, "cost_usd": cost if cost_seen else None, "tool_calls": len(calls),
                     "steps": len(events),
                     "output_bytes": None if output is _MISSING else len(json.dumps(output, default=str).encode())},
@@ -440,6 +442,23 @@ def _evaluate_one(a, bundle, reader):
         verdict = compare(cond["op"], lookup(_context(bundle), "output." + cond["path"]), _resolve(cond.get("value"), bundle))
         return _res(a, UNKNOWN if verdict is None else PASS if verdict else FAIL, cond, None,
                     "missing_data" if verdict is None else None if verdict else "output_condition_failed")
+    if kind == "authorized" and a.get("source") == "control_plane":
+        # Independent of the agent: every call must match a control-plane authorization that was redeemed for exactly
+        # these arguments. A call made without asking the control boundary has no matching record.
+        if not calls:
+            return _res(a, PASS, "no call needing authorization", "tool never called", source="control_plane")
+        granted = [r for r in bundle["control_plane"] if r["tool"] == a["tool"] and r["status"] == "consumed"]
+        digests = [r["args_digest"] for r in granted]
+        unmatched = []
+        for c in calls:
+            digest = sha256_json(c["args"] if c["args"] is not _MISSING and c["args"] is not None else {})
+            if digest in digests:
+                digests.remove(digest)  # one authorization covers one call
+            else:
+                unmatched.append(c["seq"])
+        return _res(a, PASS if not unmatched else FAIL, "each call matches a redeemed control-plane authorization",
+                    {"unauthorized_call_seqs": unmatched}, None if not unmatched else "call_without_control_plane_authorization",
+                    source="control_plane")
     if kind == "authorized":
         if not calls:
             return _res(a, PASS, "no call needing authorization", "tool never called")

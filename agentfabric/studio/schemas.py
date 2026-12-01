@@ -102,6 +102,7 @@ class JobView(BaseModel):
     error_code: Optional[str]
     request: dict[str, Any]
     result: Optional[dict[str, Any]]
+    cancel_requested: bool = False
     created_at: str
     updated_at: str
     finished_at: Optional[str]
@@ -619,3 +620,93 @@ class ReleaseCheckView(BaseModel):
     valid_for_release: bool
     report_digest: str
     report: dict
+
+
+class ActionPolicyCreate(Strict):
+    name: str = Field(min_length=1, max_length=64)
+    spec: dict
+
+
+class ActionPolicyView(BaseModel):
+    id: str
+    name: str
+    version: int
+    digest: str
+    created_at: str
+    immutable: bool
+    spec: Optional[dict] = None
+
+
+class ActionPolicyList(BaseModel):
+    items: list[ActionPolicyView]
+
+
+class ActionRequestCreate(Strict):
+    policy_id: str = Field(min_length=1, max_length=64)
+    tool: str = Field(min_length=1, max_length=80)
+    environment: Literal["development", "staging", "production"]
+    args: dict
+    execution_ref: Optional[str] = Field(default=None, max_length=128)
+
+
+class ActionRequestView(BaseModel):
+    id: str
+    status: Literal["allowed", "denied", "pending", "approved", "rejected", "expired", "consumed"]
+    tool: str
+    environment: str
+    args: dict
+    args_digest: str
+    execution_ref: Optional[str] = None
+    policy_id: str
+    rule_id: Optional[str] = None
+    destructive: bool
+    reason: Optional[str] = None
+    decided_at: Optional[str] = None
+    decision_note: Optional[str] = None
+    expires_at: Optional[str] = None
+    consumed_at: Optional[str] = None
+    created_at: str
+
+
+class ActionRequestList(BaseModel):
+    items: list[ActionRequestView]
+
+
+class ActionDecision(Strict):
+    decision: Literal["approve", "reject"]
+    note: Optional[str] = Field(default=None, max_length=300)
+
+
+class ActionConsume(Strict):
+    args: dict
+
+
+class ReconcileCreate(Strict):
+    step_id: str = Field(min_length=1, max_length=64)
+    outcome: Literal["applied", "not_applied"]
+    evidence: dict
+    note: Optional[str] = Field(default=None, max_length=300)
+
+
+class ReconciliationView(BaseModel):
+    id: str
+    run_id: str
+    step_id: str
+    effect_key: str
+    outcome: Literal["applied", "not_applied"]
+    provenance: Literal["operator_attested"]
+    evidence: dict
+    evidence_digest: str
+    note: Optional[str] = None
+    independent_check: dict
+    actor_key_id: str
+    created_at: str
+
+
+class ReconciliationList(BaseModel):
+    items: list[ReconciliationView]
+
+
+class UncertainEffects(BaseModel):
+    items: list[dict]
+    reconciled: list[ReconciliationView]

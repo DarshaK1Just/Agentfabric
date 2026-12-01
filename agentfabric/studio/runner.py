@@ -73,6 +73,7 @@ def complete_run(conn, row, fence):
 
 
 def run_scenario_job(conn, settings, job, request):
+    jobs.check_cancel(conn, job["id"])  # the last safe boundary: once a run starts its effects cannot be taken back
     row = start_run(conn, settings, run_id=f"run_{job['id'][4:]}", workspace_id=job["workspace_id"],
                     job_id=job["id"], scenario_id=request["scenario_id"], role=request["role"],
                     revision=request["revision"], reproduces_run_id=request.get("reproduces_run_id"))
@@ -91,6 +92,7 @@ def run_evaluation_job(conn, settings, job, request, renew):
              json.dumps({"scenario_ids": suite}), sha256_json(sorted(suite)), FIXTURE_VERSION, now_iso()))
     fence = (job["id"], job["lease_owner"], job["lease_epoch"])
     for scenario_id in suite:
+        jobs.check_cancel(conn, job["id"])  # between pairs: nothing of the next pair has been dispatched
         pair = {}
         for role, revision in (("baseline", request["baseline_revision"]), ("candidate", request["candidate_revision"])):
             run_id = f"run_{eval_id[5:]}_{scenario_id}_{role}"
