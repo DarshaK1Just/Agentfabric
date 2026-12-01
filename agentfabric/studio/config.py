@@ -24,6 +24,7 @@ class Settings:
     environment: str = "development"
     build: str = "dev"
     data_dir_explicit: bool = False
+    store_content: bool = False
 
     @property
     def control_db(self):
@@ -54,6 +55,7 @@ def load_settings(env=None):
         environment=environment,
         build=env.get("AGENTFABRIC_BUILD_SHA", "dev")[:40] or "dev",
         data_dir_explicit=explicit,
+        store_content=env.get("AGENTFABRIC_STORE_CONTENT", "0") == "1",
     )
 
 

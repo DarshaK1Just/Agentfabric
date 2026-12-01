@@ -78,17 +78,19 @@ def ingest(conn, principal, events):
                     raise IngestError("event_conflict", 409)
                 duplicates += 1
                 continue
-            if execution["status"] != "running":
-                raise IngestError("execution_closed", 409)
+            # Real telemetry is delayed and reordered. An event that arrives after the execution
+            # finished is kept, flagged ``late``, and never changes the recorded outcome.
+            late = execution["status"] != "running"
+            stored = {**payload, "late": True} if late else payload
             seq = execution["event_count"] + 1
             digest = _event_hash(execution["id"], seq, ev["event_id"], ev["kind"], payload_hash, execution["head_hash"])
             conn.execute(
                 "INSERT INTO external_events(execution_id,seq,event_id,kind,payload_json,payload_hash,redacted,"
                 "occurred_at,received_at,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (execution["id"], seq, ev["event_id"], ev["kind"], json.dumps(payload, sort_keys=True), payload_hash,
+                (execution["id"], seq, ev["event_id"], ev["kind"], json.dumps(stored, sort_keys=True), payload_hash,
                  int(was_redacted), occurred, now_iso(), execution["head_hash"], digest))
-            status = "running"
-            if ev["kind"] == "execution_finished":
+            status = execution["status"]
+            if not late and ev["kind"] == "execution_finished":
                 status = "failed" if payload.get("status") == "failed" else "succeeded"
             conn.execute("UPDATE external_executions SET event_count=?, head_hash=?, status=?, updated_at=? WHERE id=?",
                          (seq, digest, status, now_iso(), execution["id"]))
@@ -112,6 +114,17 @@ def chain_ok(conn, execution_id):
     return bool(head) and head["head_hash"] == prev
 
 
+STALE_AFTER_SECONDS = 900
+
+
+def _age_seconds(iso):
+    from datetime import datetime, timezone
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(iso.replace("Z", "+00:00"))).total_seconds()
+    except ValueError:
+        return 0.0
+
+
 def execution_view(conn, row, with_events=False):
     has_error = conn.execute("SELECT 1 FROM external_events WHERE execution_id=? AND kind='error' LIMIT 1",
                              (row["id"],)).fetchone() is not None
@@ -121,6 +134,12 @@ def execution_view(conn, row, with_events=False):
         "updated_at": row["updated_at"], "event_count": row["event_count"], "head_hash": row["head_hash"],
         "provenance": "observed_external", "chain_verified": chain_ok(conn, row["id"]),
         "replayable": False, "controllable": False,
+        # Missing data is reported, never papered over: an unfinished execution that has gone quiet
+        # is "stale", and events that arrived after the outcome are counted.
+        "stale": row["status"] == "running" and _age_seconds(row["updated_at"]) > STALE_AFTER_SECONDS,
+        "late_events": conn.execute(
+            "SELECT COUNT(*) FROM external_events WHERE execution_id=? AND payload_json LIKE '%\"late\": true%'",
+            (row["id"],)).fetchone()[0],
     }
     if with_events:
         view["events"] = [

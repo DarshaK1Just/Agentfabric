@@ -22,8 +22,8 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install the pinned studio dependencies
-        run: pip install -r requirements-studio.lock
+      - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
+        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock
       - name: Core runtime and Studio tests (real worker processes, real SQLite)
         run: python -m unittest discover -s tests -t . -v
       - name: OpenAPI contract is current

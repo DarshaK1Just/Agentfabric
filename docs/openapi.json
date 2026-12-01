@@ -609,6 +609,10 @@
             "title": "Id",
             "type": "string"
           },
+          "late_events": {
+            "title": "Late Events",
+            "type": "integer"
+          },
           "provenance": {
             "const": "observed_external",
             "title": "Provenance",
@@ -629,6 +633,10 @@
               }
             ],
             "title": "Revision"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
           },
           "started_at": {
             "title": "Started At",
@@ -662,7 +670,9 @@
           "provenance",
           "chain_verified",
           "replayable",
-          "controllable"
+          "controllable",
+          "stale",
+          "late_events"
         ],
         "title": "ExternalExecution",
         "type": "object"
@@ -3182,6 +3192,21 @@
         "summary": "Get Job",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/v1/otlp/v1/traces": {
+      "post": {
+        "description": "OTLP/HTTP trace ingestion (protobuf or JSON, optionally gzip). Authenticate with an ingest token.",
+        "operationId": "otlp_traces_v1_otlp_v1_traces_post",
+        "responses": {
+          "200": {
+            "description": "Spans accepted (an empty ExportTraceServiceResponse)"
+          }
+        },
+        "summary": "Otlp Traces",
+        "tags": [
+          "ingest"
         ]
       }
     },
