@@ -311,6 +311,8 @@ class ExternalExecution(BaseModel):
     chain_verified: bool
     replayable: Literal[False]
     controllable: Literal[False]
+    stale: bool
+    late_events: int
     events: Optional[list[dict[str, Any]]] = None
 
 

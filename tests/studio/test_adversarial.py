@@ -407,13 +407,20 @@ class IngestionTests(StudioCase):
         self.conn.execute("UPDATE external_events SET kind='error' WHERE seq=2")
         self.assertFalse(self.get("/v1/external-executions").json()["items"][0]["chain_verified"])
 
-    def test_finished_executions_are_closed_and_failures_surface_in_the_inbox(self):
+    def test_late_events_are_kept_but_never_rewrite_the_outcome_and_failures_surface_in_the_inbox(self):
         self.post("/v1/ingest/events", {"events": [
             self.ev(1, "execution_started"), self.ev(2, "error", {"type": "RuntimeError"}),
             self.ev(3, "execution_finished", {"status": "failed"})]}, key=self.token)
         late = self.post("/v1/ingest/events", {"events": [self.ev(4)]}, key=self.token)
-        self.assertEqual(late.status_code, 409)
-        self.assertEqual(late.json()["error"]["code"], "execution_closed")
+        self.assertEqual(late.status_code, 200)  # real telemetry is delayed; it is kept, not dropped
+        # A second "finished" arriving late cannot flip the recorded outcome either.
+        self.post("/v1/ingest/events", {"events": [self.ev(5, "execution_finished", {"status": "succeeded"})]},
+                  key=self.token)
+        execution = self.get("/v1/external-executions").json()["items"][0]
+        self.assertEqual(execution["status"], "failed")
+        self.assertEqual(execution["late_events"], 2)
+        self.assertEqual(execution["event_count"], 5)
+        self.assertTrue(execution["chain_verified"])
         observed = [f for f in self.get("/v1/failures").json()["items"] if f["source_kind"] == "observed"]
         self.assertEqual(len(observed), 1)
         self.assertEqual(observed[0]["protection"]["state"], "not_applicable")

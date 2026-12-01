@@ -14,7 +14,8 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
 
 import agentfabric as af
 from agentfabric.errors import AgentFabricError
@@ -22,6 +23,7 @@ from agentfabric.storage import SCHEMA_VERSION
 
 from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
 from . import connections as conns
+from . import otlp
 from . import evals, jobs, schemas, verify, views
 from . import evidence as ev
 from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, audit, authenticate, create_key,
@@ -186,7 +188,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "scenarios": list(CATALOG), "revisions": list_revisions(),
             "worker": conns.worker_status(conn, settings),
             "features": {"native_scenarios": True, "paired_evaluations": True, "regression_suites": True,
-                         "external_ingestion": True, "replay_verification": True, "evidence_export": True,
+                         "external_ingestion": True, "otlp_traces": True, "replay_verification": True, "evidence_export": True,
                          "job_cancellation": False, "manual_reconciliation": False, "approvals": False,
                          "postgres_execution": False, "server_sent_events": False},
             "unsupported_reasons": {
@@ -551,6 +553,26 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @app.post("/v1/ingest/events", response_model=schemas.IngestResult, tags=["ingest"])
     def ingest(body: schemas.IngestBatch, principal=Depends(ingester), conn=Depends(get_conn)):
         return ingest_events(conn, principal, [e.model_dump() for e in body.events])
+
+    @app.post("/v1/otlp/v1/traces", response_class=Response, tags=["ingest"],
+              responses={200: {"description": "Spans accepted (an empty ExportTraceServiceResponse)"}})
+    async def otlp_traces(request: Request, principal=Depends(ingester), conn=Depends(get_conn)):
+        """OTLP/HTTP trace ingestion (protobuf or JSON, optionally gzip). Authenticate with an ingest token."""
+        body = await request.body()
+        content_type = request.headers.get("content-type", "")
+        try:
+            spans = otlp.decode(body, content_type, request.headers.get("content-encoding"))
+        except otlp.OtlpError as exc:
+            raise ApiError(exc.code, exc.status) from None
+        events = otlp.to_events(spans, store_content=settings.store_content)
+
+        def store():
+            for start in range(0, len(events), MAX_BATCH):
+                ingest_events(conn, principal, events[start:start + MAX_BATCH])
+
+        await run_in_threadpool(store)
+        payload, media = otlp.empty_response(content_type)
+        return Response(content=payload, media_type=media)
 
     @app.get("/v1/external-executions", response_model=schemas.ExternalExecutionList, tags=["external"])
     def list_external(principal=Depends(reader), conn=Depends(get_conn)):
