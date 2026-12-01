@@ -86,6 +86,23 @@ class ReproductionAcceptanceTests(IncidentCase):
         self.assertEqual(len(detail["repro_runs"]), 2)
         self.assertNotIn("root cause confirmed", json.dumps(detail).lower())
 
+    def test_editing_a_fixture_invalidates_earlier_results(self):
+        case = self.case_for(BUGGY, "versioned")
+        first = self.repro(case["id"])
+        self.assertTrue(first["reproduced"])
+        v2 = self.post(f"/v1/repro-cases/{case['id']}/versions", {"tool_responses": [
+            {"tool": "lookup_order", "args": {"order_id": "A-102"}, "result": {"status": "shipped", "amount": 7300}}],
+            "note": "order had shipped"}).json()
+        second = self.repro(v2["id"])
+        self.assertEqual((second["reproduced"], second["verdict"]["reason"]), (False, "failure_did_not_occur"))
+        detail = self.get(f"/v1/incidents/{self.incident['id']}").json()
+        flags = {r["id"]: r["superseded"] for r in detail["repro_runs"]}
+        self.assertTrue(flags[first["id"]])  # the v1 result still exists, clearly marked as belonging to an older version
+        self.assertFalse(flags[second["id"]])
+        fact = next(h for h in detail["hypotheses"] if h["id"] == "obs-reproduction")
+        self.assertIn(second["id"], fact["statement"])  # the incident reflects the latest version only
+        self.assertIn("did not reproduce", fact["statement"])
+
     def test_a_different_failure_is_not_counted_as_a_reproduction(self):
         other = BUGGY.replace("cannot refund an order that is still processing", "something else entirely broke")
         run = self.repro(self.case_for(other, "other-failure")["id"])

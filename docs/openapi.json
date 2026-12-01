@@ -2086,6 +2086,50 @@
         "title": "ReproCaseCreate",
         "type": "object"
       },
+      "ReproCaseVersionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "tool_responses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Tool Responses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool_responses"
+        ],
+        "title": "ReproCaseVersionCreate",
+        "type": "object"
+      },
       "ReproCaseView": {
         "properties": {
           "created_at": {
@@ -2143,6 +2187,36 @@
             "title": "Name",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "parent_case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Case Id"
+          },
+          "responses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Responses",
+            "type": "array"
+          },
           "runnable": {
             "title": "Runnable",
             "type": "boolean"
@@ -2162,8 +2236,23 @@
             "title": "Source Execution Id",
             "type": "string"
           },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By"
+          },
           "tool_responses": {
             "title": "Tool Responses",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
             "type": "integer"
           }
         },
@@ -2180,7 +2269,12 @@
           "runnable",
           "missing_prerequisites",
           "runner_reason",
-          "last_run"
+          "last_run",
+          "version",
+          "parent_case_id",
+          "superseded_by",
+          "note",
+          "responses"
         ],
         "title": "ReproCaseView",
         "type": "object"
@@ -2320,6 +2414,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "superseded": {
+            "default": false,
+            "title": "Superseded",
+            "type": "boolean"
           },
           "trusted": {
             "title": "Trusted",
@@ -4643,6 +4742,58 @@
           }
         },
         "summary": "Run Repro Case",
+        "tags": [
+          "reproduction"
+        ]
+      }
+    },
+    "/v1/repro-cases/{case_id}/versions": {
+      "post": {
+        "operationId": "new_repro_case_version_v1_repro_cases__case_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReproCaseVersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproCaseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "New Repro Case Version",
         "tags": [
           "reproduction"
         ]

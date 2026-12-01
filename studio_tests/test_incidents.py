@@ -210,5 +210,64 @@ class HarnessSafetyTests(IncidentCase):
         self.assertEqual(self.get("/v1/jobs").json()["items"], [])  # nothing was queued, nothing can run
 
 
+class FixtureVersioningTests(IncidentCase):
+    def setUp(self):
+        super().setUp()
+        self.failed_run("fv", "RuntimeError", "cannot refund an order that is still processing", tool="issue_refund",
+                        args={"order_id": "A-102"}, call_result={"order_id": "A-102", "status": "processing", "amount": 7300})
+        self.incident = self.incidents()[0]
+        harness = self.post("/v1/harnesses", {"name": "h", "code": "def run(ctx):\n    return 1"}).json()
+        self.v1 = self.post(f"/v1/incidents/{self.incident['id']}/repro-cases", {"name": "case", "harness_id": harness["id"]}).json()
+
+    def edited(self, **overrides):
+        body = {"tool_responses": [{"tool": "lookup_order", "args": {"order_id": "A-102"},
+                                    "result": {"status": "shipped", "amount": 7300}}], **overrides}
+        return self.post(f"/v1/repro-cases/{self.v1['id']}/versions", body)
+
+    def test_editing_creates_a_new_immutable_version_and_leaves_the_old_one_untouched(self):
+        r = self.edited(note="what if the order had shipped?")
+        self.assertEqual(r.status_code, 201, r.text)
+        v2 = r.json()
+        self.assertEqual((v2["version"], v2["parent_case_id"], v2["note"]), (2, self.v1["id"], "what if the order had shipped?"))
+        self.assertNotEqual(v2["fixtures_digest"], self.v1["fixtures_digest"])
+        old = self.get(f"/v1/repro-cases/{self.v1['id']}").json()
+        self.assertEqual(old["fixtures_digest"], self.v1["fixtures_digest"])  # the original is exactly as recorded
+        self.assertEqual(old["superseded_by"], v2["id"])
+        self.assertEqual(self.edited().status_code, 409)  # only the latest version can be edited
+        self.assertEqual(self.edited().json()["error"]["code"], "not_latest_version")
+        self.assertIn("repro_case.new_version", [a["action"] for a in self.get("/v1/audit").json()["items"]])
+
+    def test_the_expected_failure_condition_is_editable_and_normalized(self):
+        v2 = self.edited(expected={"error_type": "RuntimeError", "pattern": "Order A-77 cannot be refunded"}).json()
+        self.assertEqual(v2["expected"]["pattern"], "order <v> cannot be refunded")  # variable parts collapse, like fingerprints
+        self.assertEqual(v2["expected"]["error_type"], "RuntimeError")
+
+    def test_invalid_fixtures_are_rejected(self):
+        bad = [[{"tool": "../x", "result": 1}], [{"tool": "t"}], [{"tool": "t", "result": 1, "extra": 1}],
+               [{"tool": "t", "args": [], "result": 1}], [{"tool": "t", "error": {"message": "no type"}}],
+               [{"tool": "t", "result": "x" * 70000}], [{"tool": "t", "result": 1}] * 51]
+        for responses in bad:
+            r = self.post(f"/v1/repro-cases/{self.v1['id']}/versions", {"tool_responses": responses})
+            self.assertEqual(r.status_code, 422, str(responses)[:60])
+        self.assertEqual(self.post(f"/v1/repro-cases/{self.v1['id']}/versions", {"tool_responses": []}).status_code, 422)
+        self.assertEqual(self.post(f"/v1/repro-cases/{self.v1['id']}/versions", {"tool_responses": [{"tool": "t", "result": 1}],
+                                                                                  "expected": {"error_type": ""}}).status_code, 422)
+        self.assertIsNone(self.get(f"/v1/repro-cases/{self.v1['id']}").json()["superseded_by"])  # nothing was created
+
+    def test_versions_are_workspace_scoped_and_operator_only(self):
+        _, other_key, _ = self.make_workspace("other")
+        body = {"tool_responses": [{"tool": "t", "result": 1}]}
+        self.assertEqual(self.post(f"/v1/repro-cases/{self.v1['id']}/versions", body, key=other_key).status_code, 404)
+        self.assertEqual(self.post(f"/v1/repro-cases/{self.v1['id']}/versions", body, key=self.viewer_key).status_code, 403)
+
+    def test_incident_search_covers_error_type_pattern_classification_and_owner(self):
+        self.failed_run("fv2", "TimeoutError", "upstream timed out after 30s", tool="charge_card")
+        target = next(i for i in self.incidents() if i["error_type"] == "TimeoutError")
+        self.client.patch(f"/v1/incidents/{target['id']}", headers={"Authorization": f"Bearer {self.op_key}"}, json={"owner": "billing-oncall"})
+        for query, expected in (("timeouterror", 1), ("timed out", 1), ("infrastructure", 1), ("billing-oncall", 1), ("charge_card", 1),
+                                ("nothing-matches-this", 0)):
+            self.assertEqual(len(self.incidents(q=query.replace(" ", "%20"))), expected, query)
+
+
 if __name__ == "__main__":
     unittest.main()
