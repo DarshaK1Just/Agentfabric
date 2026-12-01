@@ -25,6 +25,8 @@ class Settings:
     build: str = "dev"
     data_dir_explicit: bool = False
     store_content: bool = False
+    runner: str = "disabled"
+    runner_image: str = "agentfabric-runner:1"
 
     @property
     def control_db(self):
@@ -56,6 +58,8 @@ def load_settings(env=None):
         build=env.get("AGENTFABRIC_BUILD_SHA", "dev")[:40] or "dev",
         data_dir_explicit=explicit,
         store_content=env.get("AGENTFABRIC_STORE_CONTENT", "0") == "1",
+        runner=env.get("AGENTFABRIC_RUNNER", "disabled").strip().lower(),
+        runner_image=env.get("AGENTFABRIC_RUNNER_IMAGE", "agentfabric-runner:1").strip(),
     )
 
 
@@ -74,6 +78,8 @@ def production_problems(settings):
         problems.append("AGENTFABRIC_LEASE_SECONDS must be at least 10 in production")
     if settings.max_attempts < 1 or settings.max_attempts > 10:
         problems.append("AGENTFABRIC_MAX_ATTEMPTS must be between 1 and 10")
+    if settings.runner not in ("disabled", "docker"):
+        problems.append("AGENTFABRIC_RUNNER must be 'disabled' or 'docker'")
     if sys.version_info < (3, 11):
         problems.append("Python 3.11 or newer is required")
     return problems
