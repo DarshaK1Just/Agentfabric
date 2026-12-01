@@ -143,7 +143,12 @@ class StripeTestProvider:
 def load_providers(env=None, ledgers=None):
     """Providers available to this deployment. Ledgers come from code (tests, native scenarios); Stripe from env."""
     env = os.environ if env is None else env
-    found = {name: LedgerProvider(path) for name, path in (ledgers or {}).items()}
+    configured = {}
+    for item in filter(None, (env.get("AGENTFABRIC_LEDGERS") or "").split(",")):
+        name, _, path = item.partition("=")
+        if re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", name) and path:
+            configured[name] = path
+    found = {name: LedgerProvider(path) for name, path in {**configured, **(ledgers or {})}.items()}
     found["stripe"] = StripeTestProvider(env.get("AGENTFABRIC_STRIPE_TEST_KEY") or None,
                                          env.get("AGENTFABRIC_STRIPE_BASE_URL") or STRIPE_BASE)
     return found
