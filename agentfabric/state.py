@@ -11,6 +11,7 @@ _PAYLOAD_FIELDS = {
     "RunAdmitted": {"namespace", "run_id", "definition", "inputs"},
     "PureStarted": {"step_id"},
     "EffectIntent": {"step_id", "effect_key"},
+    "CapabilityRejected": {"step_id"},
     "PureRecovered": {"step_id"},
     "StepSucceeded": {"step_id", "result"},
     "StepFailed": {"step_id", "error"},
@@ -130,6 +131,12 @@ def reduce_event(state, kind, payload, seq):
         record["result"] = None
         record["error"] = None
         next_state["status"] = "running"
+    elif kind == "CapabilityRejected":
+        _require(record, "pending")
+        if state["definition"]["schema_version"] != 2:
+            raise InvalidTransition("Rejection requires a governed workflow")
+        record["error"] = {"type": "CapabilityRejected"}
+        record["status"] = next_state["status"] = "failed"
     elif kind == "PureRecovered":
         _require(record, "running", step_kind, "pure")
         record["status"] = "pending"
