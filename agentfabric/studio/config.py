@@ -28,6 +28,7 @@ class Settings:
     runner: str = "disabled"
     runner_image: str = "agentfabric-runner:1"
     runner_timeout: float = 20.0
+    runner_max_concurrent: int = 4
 
     @property
     def control_db(self):
@@ -62,6 +63,7 @@ def load_settings(env=None):
         runner=env.get("AGENTFABRIC_RUNNER", "disabled").strip().lower(),
         runner_image=env.get("AGENTFABRIC_RUNNER_IMAGE", "agentfabric-runner:1").strip(),
         runner_timeout=float(env.get("AGENTFABRIC_RUNNER_TIMEOUT", "20")),
+        runner_max_concurrent=int(env.get("AGENTFABRIC_RUNNER_MAX_CONCURRENT", "4")),
     )
 
 

@@ -2188,6 +2188,18 @@
       "ReproRunView": {
         "additionalProperties": true,
         "properties": {
+          "attestation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attestation"
+          },
           "case_id": {
             "title": "Case Id",
             "type": "string"
