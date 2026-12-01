@@ -209,6 +209,11 @@ class ConnectionView(BaseModel):
     last_event_at: Optional[str]
     verification: Optional[dict[str, Any]]
     created_at: str
+    ingest_key: Optional[dict[str, Any]] = None
+
+
+class ConnectionRotate(Strict):
+    grace_seconds: int = Field(default=0, ge=0, le=86400)
 
 
 class ConnectionCreated(ConnectionView):

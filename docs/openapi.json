@@ -351,6 +351,18 @@
             "title": "Id",
             "type": "string"
           },
+          "ingest_key": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingest Key"
+          },
           "ingest_token": {
             "anyOf": [
               {
@@ -443,6 +455,20 @@
         "title": "ConnectionList",
         "type": "object"
       },
+      "ConnectionRotate": {
+        "additionalProperties": false,
+        "properties": {
+          "grace_seconds": {
+            "default": 0,
+            "maximum": 86400.0,
+            "minimum": 0.0,
+            "title": "Grace Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "ConnectionRotate",
+        "type": "object"
+      },
       "ConnectionView": {
         "properties": {
           "capabilities": {
@@ -459,6 +485,18 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "ingest_key": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingest Key"
           },
           "kind": {
             "enum": [
@@ -4037,6 +4075,7 @@
     },
     "/v1/connections/{connection_id}/ingest-key": {
       "delete": {
+        "description": "Revoke every ingest key of the connection immediately, including one inside a rotation grace window.",
         "operationId": "revoke_ingest_key_v1_connections__connection_id__ingest_key_delete",
         "parameters": [
           {
@@ -4065,6 +4104,59 @@
           }
         },
         "summary": "Revoke Ingest Key",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/v1/connections/{connection_id}/rotate-key": {
+      "post": {
+        "description": "Issue a new ingest key. The previous key stops working now, or after ``grace_seconds`` so a deployed agent\ncan be updated without dropping events. The new token is shown exactly once.",
+        "operationId": "rotate_ingest_key_v1_connections__connection_id__rotate_key_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionRotate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Ingest Key",
         "tags": [
           "connections"
         ]

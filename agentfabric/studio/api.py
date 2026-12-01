@@ -9,7 +9,9 @@ echo request bodies.
 import json
 import os
 import re
+import time
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -228,7 +230,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     def list_connections(principal=Depends(reader), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM connections WHERE workspace_id=? ORDER BY created_at",
                             (principal.workspace_id,)).fetchall()
-        return {"items": [conns.view(r) for r in rows]}
+        return {"items": [conns.view(r, conn) for r in rows]}
 
     @app.post("/v1/connections", status_code=201, response_model=schemas.ConnectionCreated, tags=["connections"])
     def create_connection(body: schemas.ConnectionCreate, principal=Depends(operator), conn=Depends(get_conn)):
@@ -238,7 +240,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         cid = new_id("conn")
         ingest_key_id, token = None, None
         if body.kind == "python_sdk":
-            ingest_key_id, token = create_key(conn, principal.workspace_id, "ingest", f"ingest:{body.name}")
+            ingest_key_id, token = create_key(conn, principal.workspace_id, "ingest", f"ingest:{body.name}", connection_id=cid)
         caps = conns.NATIVE_CAPABILITIES if body.kind == "native_runtime" else conns.SDK_CAPABILITIES
         status = "unverified" if body.kind == "native_runtime" else "awaiting_events"
         with tx(conn):
@@ -247,7 +249,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                          (cid, principal.workspace_id, body.kind, body.name, status, json.dumps(caps),
                           ingest_key_id, now_iso()))
             audit(conn, principal, "connection.create", cid, detail={"kind": body.kind})
-        out = conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (cid,)).fetchone())
+        out = conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (cid,)).fetchone(), conn)
         out["ingest_token"] = token  # shown exactly once
         return out
 
@@ -274,17 +276,48 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         conns.apply_verification(conn, row["id"], status, verification)
         with tx(conn):
             audit(conn, principal, "connection.verify", row["id"], detail={"status": status})
-        return conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (row["id"],)).fetchone())
+        return conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (row["id"],)).fetchone(), conn)
+
+    def sdk_connection(conn, principal, connection_id):
+        row = conn.execute("SELECT * FROM connections WHERE id=? AND workspace_id=?",
+                           (connection_id, principal.workspace_id)).fetchone()
+        if row is None or row["kind"] != "python_sdk":
+            raise ApiError("not_found", 404, "Connection has no ingest key")
+        return row
+
+    @app.post("/v1/connections/{connection_id}/rotate-key", status_code=201, response_model=schemas.ConnectionCreated, tags=["connections"])
+    def rotate_ingest_key(connection_id: str, body: schemas.ConnectionRotate, principal=Depends(operator), conn=Depends(get_conn)):
+        """Issue a new ingest key. The previous key stops working now, or after ``grace_seconds`` so a deployed agent
+        can be updated without dropping events. The new token is shown exactly once."""
+        row = sdk_connection(conn, principal, connection_id)
+        previous = row["ingest_key_id"]
+        new_id_, token = create_key(conn, principal.workspace_id, "ingest", f"ingest:{row['name']}", connection_id=row["id"])
+        with tx(conn):
+            conn.execute("UPDATE connections SET ingest_key_id=? WHERE id=?", (new_id_, row["id"]))
+            # Retire every older live key now, except the immediate predecessor when a grace window was requested.
+            conn.execute("UPDATE api_keys SET revoked_at=? WHERE connection_id=? AND id NOT IN (?,?) AND revoked_at IS NULL",
+                         (now_iso(), row["id"], new_id_, previous or ""))
+            if previous:
+                if body.grace_seconds:
+                    conn.execute("UPDATE api_keys SET expires_at=? WHERE id=? AND revoked_at IS NULL",
+                                 (datetime.fromtimestamp(time.time() + body.grace_seconds, timezone.utc)
+                                  .isoformat(timespec="milliseconds").replace("+00:00", "Z"), previous))
+                else:
+                    conn.execute("UPDATE api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now_iso(), previous))
+            audit(conn, principal, "ingest_key.rotate", row["id"], detail={"grace_seconds": body.grace_seconds})
+        out = conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (row["id"],)).fetchone(), conn)
+        out["ingest_token"] = token
+        return out
 
     @app.delete("/v1/connections/{connection_id}/ingest-key", status_code=204, tags=["connections"])
     def revoke_ingest_key(connection_id: str, principal=Depends(operator), conn=Depends(get_conn)):
-        row = conn.execute("SELECT * FROM connections WHERE id=? AND workspace_id=?",
-                           (connection_id, principal.workspace_id)).fetchone()
-        if row is None or not row["ingest_key_id"]:
-            raise ApiError("not_found", 404, "Connection has no ingest key")
-        revoke_key(conn, row["ingest_key_id"])
+        """Revoke every ingest key of the connection immediately, including one inside a rotation grace window."""
+        row = sdk_connection(conn, principal, connection_id)
         with tx(conn):
+            conn.execute("UPDATE api_keys SET revoked_at=? WHERE (connection_id=? OR id=?) AND revoked_at IS NULL",
+                         (now_iso(), row["id"], row["ingest_key_id"]))
             audit(conn, principal, "ingest_key.revoke", row["id"])
+        return Response(status_code=204)
 
     # ------------------------------------------------------------ jobs
     def _accepted(job, created):

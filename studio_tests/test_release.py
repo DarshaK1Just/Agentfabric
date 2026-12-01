@@ -71,7 +71,10 @@ class ReleaseCase(StudioCase):
         buffer, path = io.StringIO(), os.path.join(self.data_dir, "report.json")
         code = gate.run(["check", "--suite", "support-release", "--agent", "support-bot", "--report", path, *argv],
                         transport=self.transport(), out=buffer)
-        report = json.load(open(path)) if os.path.exists(path) else None
+        report = None
+        if os.path.exists(path):
+            with open(path) as handle:
+                report = json.load(handle)
         return code, report, buffer.getvalue()
 
 

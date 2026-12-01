@@ -33,8 +33,10 @@ def _parse_time(value):
 
 
 def connection_for_key(conn, principal):
-    row = conn.execute("SELECT * FROM connections WHERE ingest_key_id=? AND workspace_id=?",
-                       (principal.key_id, principal.workspace_id)).fetchone()
+    # The current key, or a previous key still inside its rotation grace window (authenticate already enforced expiry).
+    row = conn.execute("SELECT * FROM connections WHERE workspace_id=? AND (ingest_key_id=? OR id=("
+                       "SELECT connection_id FROM api_keys WHERE id=?))",
+                       (principal.workspace_id, principal.key_id, principal.key_id)).fetchone()
     if row is None:
         raise IngestError("no_connection_for_key", 403)
     return row

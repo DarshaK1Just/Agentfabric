@@ -185,6 +185,13 @@ MIGRATIONS = [
         report_json TEXT NOT NULL, report_digest TEXT NOT NULL, evidence_set_digest TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE INDEX release_checks_ws ON release_checks(workspace_id, created_at);
     """,
+    # --- 6: credential lifecycle. Keys can expire (rotation grace window) and remember their connection.
+    """
+    ALTER TABLE api_keys ADD COLUMN expires_at TEXT;
+    ALTER TABLE api_keys ADD COLUMN connection_id TEXT;
+    UPDATE api_keys SET connection_id=(SELECT id FROM connections WHERE connections.ingest_key_id=api_keys.id);
+    CREATE INDEX api_keys_connection ON api_keys(connection_id);
+    """,
 ]
 
 
