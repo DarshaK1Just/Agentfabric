@@ -298,6 +298,16 @@ class RealExporterEndToEnd(StudioCase):
         self.assertNotIn("please refund my order", blob)
         self.assertEqual(self.post(f"/v1/connections/{created['id']}/verify").json()["status"], "receiving")
 
+        # The failure the OTel agent really had is an incident, and its recorded tool responses are usable fixtures.
+        incident = next(i for i in self.get("/v1/incidents").json()["items"] if "still processing" in i["title"])
+        self.assertEqual((incident["agent"], incident["tool"], incident["classification"]), ("support-agent-otel", "issue_refund", "tool"))
+        case = self.post(f"/v1/incidents/{incident['id']}/repro-cases", {"name": "from-otel"}).json()
+        self.assertGreaterEqual(case["tool_responses"], 1)
+        from agentfabric.studio.incidents import build_fixtures, load_events
+        row = self.conn.execute("SELECT * FROM external_executions WHERE id=?", (incident["representative_execution_id"],)).fetchone()
+        lookup = build_fixtures(load_events(self.conn, row["id"]), row)["tool_responses"][0]
+        self.assertEqual((lookup["tool"], lookup["args"], lookup["result"]), ("lookup_order", {"order_id": "A-102"}, ["processing", 7300]))
+
 
 if __name__ == "__main__":
     unittest.main()
