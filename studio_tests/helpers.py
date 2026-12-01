@@ -85,10 +85,13 @@ class StudioCase(unittest.TestCase):
         self.conn = open_db(self.settings)
         self.addCleanup(self.conn.close)
         self.workspace, self.op_key, self.viewer_key = self.make_workspace("demo")
-        self.client = TestClient(create_app(self.settings), raise_server_exceptions=False)
+        self.client = TestClient(create_app(self.settings, providers=self.build_providers()), raise_server_exceptions=False)
         self.addCleanup(self.client.close)
         self.workers = []
         self.addCleanup(self.stop_workers)
+
+    def build_providers(self):
+        return None  # default: whatever the environment configures
 
     # --------------------------------------------------------------- setup helpers
     def make_workspace(self, name):

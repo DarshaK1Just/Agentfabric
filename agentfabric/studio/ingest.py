@@ -12,7 +12,7 @@ from datetime import datetime
 from .db import tx
 from .util import canonical_json, new_id, now_iso, redact, sha256_json
 
-KINDS = ("execution_started", "tool_call", "tool_result", "error", "execution_finished")
+KINDS = ("execution_started", "tool_call", "tool_result", "approval", "error", "execution_finished")
 MAX_PAYLOAD_BYTES = 16384
 MAX_BATCH = 100
 ZERO = "0" * 64

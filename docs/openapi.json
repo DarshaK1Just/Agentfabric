@@ -366,6 +366,175 @@
         "title": "ConnectionView",
         "type": "object"
       },
+      "ContractCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "spec": {
+            "additionalProperties": true,
+            "title": "Spec",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "spec"
+        ],
+        "title": "ContractCreate",
+        "type": "object"
+      },
+      "ContractEvaluate": {
+        "additionalProperties": false,
+        "properties": {
+          "execution_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Execution Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "execution_id"
+        ],
+        "title": "ContractEvaluate",
+        "type": "object"
+      },
+      "ContractEvaluationView": {
+        "properties": {
+          "agent_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Revision"
+          },
+          "contract_id": {
+            "title": "Contract Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_digest": {
+            "title": "Evidence Digest",
+            "type": "string"
+          },
+          "evidence_intact": {
+            "title": "Evidence Intact",
+            "type": "boolean"
+          },
+          "execution_id": {
+            "title": "Execution Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "result": {
+            "additionalProperties": true,
+            "title": "Result",
+            "type": "object"
+          },
+          "verdict": {
+            "enum": [
+              "pass",
+              "fail",
+              "inconclusive"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "contract_id",
+          "execution_id",
+          "verdict",
+          "created_at",
+          "evidence_digest",
+          "evidence_intact",
+          "result"
+        ],
+        "title": "ContractEvaluationView",
+        "type": "object"
+      },
+      "ContractList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContractView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ContractList",
+        "type": "object"
+      },
+      "ContractView": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "immutable": {
+            "title": "Immutable",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "digest",
+          "created_at",
+          "immutable"
+        ],
+        "title": "ContractView",
+        "type": "object"
+      },
       "EvaluationList": {
         "properties": {
           "items": {
@@ -1421,6 +1590,7 @@
               "execution_started",
               "tool_call",
               "tool_result",
+              "approval",
               "error",
               "execution_finished"
             ],
@@ -1693,6 +1863,87 @@
           "finished_at"
         ],
         "title": "JobView",
+        "type": "object"
+      },
+      "PairedTrialsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline_execution_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 25,
+            "minItems": 1,
+            "title": "Baseline Execution Ids",
+            "type": "array"
+          },
+          "candidate_execution_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 25,
+            "minItems": 1,
+            "title": "Candidate Execution Ids",
+            "type": "array"
+          },
+          "min_pairs": {
+            "default": 3,
+            "maximum": 25.0,
+            "minimum": 1.0,
+            "title": "Min Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "baseline_execution_ids",
+          "candidate_execution_ids"
+        ],
+        "title": "PairedTrialsRequest",
+        "type": "object"
+      },
+      "PairedTrialsView": {
+        "properties": {
+          "contract_id": {
+            "title": "Contract Id",
+            "type": "string"
+          },
+          "pairs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "contract_id",
+          "pairs",
+          "summary"
+        ],
+        "title": "PairedTrialsView",
+        "type": "object"
+      },
+      "ProviderStatusList": {
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ProviderStatusList",
         "type": "object"
       },
       "Ready": {
@@ -3475,6 +3726,254 @@
         ]
       }
     },
+    "/v1/contract-evaluations/{evaluation_id}": {
+      "get": {
+        "operationId": "get_contract_evaluation_v1_contract_evaluations__evaluation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractEvaluationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Contract Evaluation",
+        "tags": [
+          "contracts"
+        ]
+      }
+    },
+    "/v1/contracts": {
+      "get": {
+        "operationId": "list_contracts_v1_contracts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Contracts",
+        "tags": [
+          "contracts"
+        ]
+      },
+      "post": {
+        "operationId": "create_contract_v1_contracts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContractCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Contract",
+        "tags": [
+          "contracts"
+        ]
+      }
+    },
+    "/v1/contracts/{contract_id}": {
+      "get": {
+        "operationId": "get_contract_v1_contracts__contract_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "contract_id",
+            "required": true,
+            "schema": {
+              "title": "Contract Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Contract",
+        "tags": [
+          "contracts"
+        ]
+      }
+    },
+    "/v1/contracts/{contract_id}/evaluations": {
+      "post": {
+        "operationId": "evaluate_contract_v1_contracts__contract_id__evaluations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "contract_id",
+            "required": true,
+            "schema": {
+              "title": "Contract Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContractEvaluate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractEvaluationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Contract",
+        "tags": [
+          "contracts"
+        ]
+      }
+    },
+    "/v1/contracts/{contract_id}/paired-trials": {
+      "post": {
+        "operationId": "contract_paired_trials_v1_contracts__contract_id__paired_trials_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "contract_id",
+            "required": true,
+            "schema": {
+              "title": "Contract Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairedTrialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairedTrialsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Contract Paired Trials",
+        "tags": [
+          "contracts"
+        ]
+      }
+    },
     "/v1/evaluations": {
       "get": {
         "operationId": "list_evaluations_v1_evaluations_get",
@@ -4414,6 +4913,27 @@
         "summary": "Otlp Traces",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/v1/providers": {
+      "get": {
+        "operationId": "provider_status_v1_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStatusList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Provider Status",
+        "tags": [
+          "contracts"
         ]
       }
     },
