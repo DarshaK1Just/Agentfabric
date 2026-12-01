@@ -1,0 +1,539 @@
+"""AgentFabric Studio control-plane HTTP API (``/v1``).
+
+Authentication: ``Authorization: Bearer afk_...``. Every query is scoped to the
+caller's workspace; a foreign id is indistinguishable from a missing one (404).
+Errors always look like ``{"error": {"code", "message", "request_id"}}`` and never
+echo request bodies.
+"""
+
+import json
+import re
+import uuid
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+import agentfabric as af
+from agentfabric.errors import AgentFabricError
+from agentfabric.storage import SCHEMA_VERSION
+
+from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
+from . import connections as conns
+from . import evals, jobs, schemas, verify, views
+from . import evidence as ev
+from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, audit, authenticate, create_key,
+                   revoke_key)
+from .config import Settings, load_settings
+from .db import connect, open_db, tx
+from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
+from .ingest import ingest as ingest_events
+from .journal_reader import JournalBusy, JournalReader
+from .revisions import REVISIONS, UnknownRevision, get_revision, list_revisions
+from .scenarios import CATALOG, P, read_jsonl
+from .util import new_id, now_iso
+
+IDEMPOTENCY = re.compile(r"^[A-Za-z0-9_.:\-]{8,128}$")
+
+
+class ApiError(Exception):
+    def __init__(self, code, status, message=""):
+        super().__init__(code)
+        self.code, self.status, self.message = code, status, message or code.replace("_", " ")
+
+
+def _err(request, status, code, message):
+    rid = getattr(request.state, "request_id", "-")
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "request_id": rid}},
+                        headers={"X-Request-Id": rid})
+
+
+def create_app(settings: Optional[Settings] = None) -> FastAPI:
+    settings = settings or load_settings()
+    boot = open_db(settings)  # runs migrations
+    boot.close()
+    app = FastAPI(title="AgentFabric Studio API", version=API_VERSION, docs_url=None, redoc_url=None,
+                  openapi_url="/v1/openapi.json")
+    app.state.settings = settings
+
+    # ------------------------------------------------------------ plumbing
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        rid = request.headers.get("x-request-id", "")
+        request.state.request_id = rid if re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", rid) else uuid.uuid4().hex[:16]
+        if request.method in ("POST", "PUT", "PATCH"):
+            length = request.headers.get("content-length")
+            if length is None:
+                return _err(request, 411, "length_required", "Content-Length is required")
+            if not length.isdigit() or int(length) > settings.max_body_bytes:
+                return _err(request, 413, "payload_too_large", "Request body is too large")
+        response = await call_next(request)
+        response.headers["X-Request-Id"] = request.state.request_id
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.exception_handler(ApiError)
+    async def _api_error(request, exc):
+        return _err(request, exc.status, exc.code, exc.message)
+
+    @app.exception_handler(AuthError)
+    async def _auth_error(request, exc):
+        return _err(request, exc.status, exc.code, "Authentication failed" if exc.status == 401 else "Not permitted")
+
+    @app.exception_handler(IngestError)
+    async def _ingest_error(request, exc):
+        return _err(request, exc.status, exc.code, exc.code.replace("_", " "))
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request, exc):
+        fields = [".".join(str(p) for p in e["loc"] if p != "body") + ": " + e["type"] for e in exc.errors()][:8]
+        return _err(request, 422, "invalid_request", "Invalid request: " + "; ".join(fields))
+
+    @app.exception_handler(Exception)
+    async def _unhandled(request, exc):
+        return _err(request, 500, "internal_error", "Unexpected server error")
+
+    def get_conn():
+        conn = connect(settings.control_db)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def require(*roles):
+        def dep(request: Request, conn=Depends(get_conn)) -> Principal:
+            principal = authenticate(conn, request.headers.get("authorization"))
+            if principal.role not in roles:
+                audit(conn, principal, "auth.forbidden", request.url.path, "denied")
+                raise AuthError("forbidden", 403)
+            return principal
+        return dep
+
+    reader = require(*READ_ROLES)
+    operator = require(*WRITE_ROLES)
+    ingester = require(*INGEST_ROLES)
+
+    def idem(key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        if not key or not IDEMPOTENCY.fullmatch(key):
+            raise ApiError("idempotency_key_required", 400, "Provide an Idempotency-Key header (8-128 chars)")
+        return key
+
+    def run_or_404(conn, principal, run_id):
+        row = conn.execute("SELECT * FROM runs WHERE id=? AND workspace_id=?", (run_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Run not found")
+        return row
+
+    def check_revision(name):
+        try:
+            return get_revision(name)
+        except UnknownRevision:
+            raise ApiError("unknown_revision", 422, f"Revision is not registered: {name}") from None
+
+    # ------------------------------------------------------------ meta
+    @app.get("/v1/health", response_model=schemas.Health, tags=["meta"])
+    def health():
+        return {"status": "ok", "api_version": API_VERSION}
+
+    @app.get("/v1/runtime/capabilities", response_model=schemas.Capabilities, tags=["meta"])
+    def capabilities(principal=Depends(reader), conn=Depends(get_conn)):
+        return {
+            "api_version": API_VERSION, "fixture_version": FIXTURE_VERSION,
+            "runtime": {"identity": RUNTIME_IDENTITY, "journal_schema_version": SCHEMA_VERSION,
+                        "definition_schemas": [1, 2], "storage": "sqlite"},
+            "scenarios": list(CATALOG), "revisions": list_revisions(),
+            "worker": conns.worker_status(conn, settings),
+            "features": {"native_scenarios": True, "paired_evaluations": True, "regression_suites": True,
+                         "external_ingestion": True, "replay_verification": True, "evidence_export": True,
+                         "job_cancellation": False, "manual_reconciliation": False, "approvals": False,
+                         "postgres_execution": False, "server_sent_events": False},
+            "unsupported_reasons": {
+                "job_cancellation": "Cancellation needs authorized, auditable handling of in-flight external effects; not implemented in this MVP.",
+                "manual_reconciliation": "Operator-supplied reconciliation evidence needs an authorization model; native scenarios reconcile only from independent provider ledgers.",
+                "approvals": "Release approval needs human sign-off on non-synthetic evidence; this build only reports eligibility for review.",
+                "postgres_execution": "Distributed PostgreSQL execution is verified separately and not enabled for Studio jobs.",
+                "server_sent_events": "State is polled; SSE is deferred until polling is a measured bottleneck.",
+                "external_replay": "Externally observed executions are recorded, not replayable or controllable.",
+            },
+            "limits": {"max_body_bytes": settings.max_body_bytes, "max_ingest_batch": MAX_BATCH,
+                       "max_ingest_payload_bytes": MAX_PAYLOAD_BYTES},
+        }
+
+    @app.get("/v1/scenarios", tags=["meta"])
+    def scenarios(principal=Depends(reader)):
+        return {"items": list(CATALOG.values())}
+
+    @app.get("/v1/revisions", tags=["meta"])
+    def revisions(principal=Depends(reader)):
+        return {"items": list_revisions()}
+
+    # ------------------------------------------------------------ connections
+    @app.get("/v1/connections", tags=["connections"])
+    def list_connections(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM connections WHERE workspace_id=? ORDER BY created_at",
+                            (principal.workspace_id,)).fetchall()
+        return {"items": [conns.view(r) for r in rows]}
+
+    @app.post("/v1/connections", status_code=201, response_model=schemas.ConnectionCreated, tags=["connections"])
+    def create_connection(body: schemas.ConnectionCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        if conn.execute("SELECT 1 FROM connections WHERE workspace_id=? AND name=?",
+                        (principal.workspace_id, body.name)).fetchone():
+            raise ApiError("connection_exists", 409, "A connection with this name already exists")
+        cid = new_id("conn")
+        ingest_key_id, token = None, None
+        if body.kind == "python_sdk":
+            ingest_key_id, token = create_key(conn, principal.workspace_id, "ingest", f"ingest:{body.name}")
+        caps = conns.NATIVE_CAPABILITIES if body.kind == "native_runtime" else conns.SDK_CAPABILITIES
+        status = "unverified" if body.kind == "native_runtime" else "awaiting_events"
+        with tx(conn):
+            conn.execute("INSERT INTO connections(id,workspace_id,kind,name,status,capabilities_json,ingest_key_id,"
+                         "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (cid, principal.workspace_id, body.kind, body.name, status, json.dumps(caps),
+                          ingest_key_id, now_iso()))
+            audit(conn, principal, "connection.create", cid, detail={"kind": body.kind})
+        out = conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (cid,)).fetchone())
+        out["ingest_token"] = token  # shown exactly once
+        return out
+
+    @app.post("/v1/connections/{connection_id}/verify", response_model=schemas.ConnectionView, tags=["connections"])
+    def verify_connection(connection_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM connections WHERE id=? AND workspace_id=?",
+                           (connection_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Connection not found")
+        if row["kind"] == "native_runtime":
+            status, verification = conns.verify_native(conn, settings)
+        else:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM external_events ee JOIN external_executions x ON x.id=ee.execution_id "
+                "WHERE x.connection_id=?", (row["id"],)).fetchone()[0]
+            key = conn.execute("SELECT revoked_at FROM api_keys WHERE id=?", (row["ingest_key_id"],)).fetchone()
+            active = bool(key and key["revoked_at"] is None)
+            status = "receiving" if (count and active) else ("awaiting_events" if active else "failed")
+            verification = {"checks": [
+                {"id": "ingest_key", "state": "pass" if active else "fail", "detail": "ingest key active" if active else "ingest key revoked"},
+                {"id": "events_received", "state": "pass" if count else "fail",
+                 "detail": f"{count} event(s) received" if count else "no events received yet"}],
+                "verified_at": now_iso()}
+        conns.apply_verification(conn, row["id"], status, verification)
+        with tx(conn):
+            audit(conn, principal, "connection.verify", row["id"], detail={"status": status})
+        return conns.view(conn.execute("SELECT * FROM connections WHERE id=?", (row["id"],)).fetchone())
+
+    @app.delete("/v1/connections/{connection_id}/ingest-key", status_code=204, tags=["connections"])
+    def revoke_ingest_key(connection_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM connections WHERE id=? AND workspace_id=?",
+                           (connection_id, principal.workspace_id)).fetchone()
+        if row is None or not row["ingest_key_id"]:
+            raise ApiError("not_found", 404, "Connection has no ingest key")
+        revoke_key(conn, row["ingest_key_id"])
+        with tx(conn):
+            audit(conn, principal, "ingest_key.revoke", row["id"])
+
+    # ------------------------------------------------------------ jobs
+    def _accepted(job, created):
+        view = jobs.public(job)
+        view["replayed"] = not created
+        return JSONResponse(status_code=202 if created else 200, content=view)
+
+    @app.post("/v1/jobs/scenario-runs", response_model=schemas.JobAccepted, status_code=202, tags=["jobs"])
+    def submit_scenario_run(body: schemas.ScenarioRunRequest, principal=Depends(operator), key=Depends(idem),
+                            conn=Depends(get_conn)):
+        check_revision(body.revision)
+        if body.reproduces_run_id:
+            original = run_or_404(conn, principal, body.reproduces_run_id)
+            if original["scenario_id"] != body.scenario_id:
+                raise ApiError("scenario_mismatch", 422, "The run to reproduce belongs to another scenario")
+        try:
+            job, created = jobs.submit(conn, principal.workspace_id, "scenario_run", body.model_dump(), key,
+                                       settings.max_attempts)
+        except jobs.IdempotencyConflict:
+            raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "job.scenario_run", job["id"], detail={"scenario": body.scenario_id, "revision": body.revision})
+        return _accepted(job, created)
+
+    @app.post("/v1/jobs/evaluations", response_model=schemas.JobAccepted, status_code=202, tags=["jobs"])
+    def submit_evaluation(body: schemas.EvaluationRequest, principal=Depends(operator), key=Depends(idem),
+                          conn=Depends(get_conn)):
+        check_revision(body.baseline_revision)
+        check_revision(body.candidate_revision)
+        suite, _ = evals.current_suite(conn, principal.workspace_id)
+        if not suite:
+            raise ApiError("empty_suite", 409, "Add at least one regression case before evaluating a release")
+        request = {**body.model_dump(), "scenario_ids": suite}
+        try:
+            job, created = jobs.submit(conn, principal.workspace_id, "evaluation", request, key, settings.max_attempts)
+        except jobs.IdempotencyConflict:
+            raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "job.evaluation", job["id"], detail={"candidate": body.candidate_revision})
+        return _accepted(job, created)
+
+    @app.get("/v1/jobs/{job_id}", response_model=schemas.JobView, tags=["jobs"])
+    def get_job(job_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = jobs.get(conn, principal.workspace_id, job_id)
+        if row is None:
+            raise ApiError("not_found", 404, "Job not found")
+        return jobs.public(row)
+
+    @app.get("/v1/jobs", tags=["jobs"])
+    def list_jobs(status: Optional[schemas.JobStatus] = None, limit: int = Query(30, ge=1, le=100),
+                  principal=Depends(reader), conn=Depends(get_conn)):
+        sql, args = "SELECT * FROM jobs WHERE workspace_id=?", [principal.workspace_id]
+        if status:
+            sql, args = sql + " AND status=?", args + [status]
+        rows = conn.execute(sql + " ORDER BY created_at DESC, id DESC LIMIT ?", args + [limit]).fetchall()
+        return {"items": [jobs.public(r) for r in rows]}
+
+    # ------------------------------------------------------------ runs
+    @app.get("/v1/runs", response_model=schemas.RunList, tags=["runs"])
+    def list_runs(scenario_id: Optional[schemas.ScenarioId] = None, role: Optional[schemas.Role] = None,
+                  provenance: Optional[str] = None, limit: int = Query(50, ge=1, le=200), before: Optional[str] = None,
+                  principal=Depends(reader), conn=Depends(get_conn)):
+        sql, args = "SELECT * FROM runs WHERE workspace_id=?", [principal.workspace_id]
+        for col, val in (("scenario_id", scenario_id), ("role", role), ("provenance", provenance)):
+            if val:
+                sql, args = sql + f" AND {col}=?", args + [val]
+        if before:
+            sql, args = sql + " AND created_at < ?", args + [before]
+        rows = conn.execute(sql + " ORDER BY created_at DESC, id DESC LIMIT ?", args + [limit]).fetchall()
+        return {"items": [views.run_summary(r) for r in rows],
+                "next_cursor": rows[-1]["created_at"] if len(rows) == limit else None}
+
+    @app.get("/v1/runs/{run_id}", response_model=schemas.RunDetail, tags=["runs"])
+    def get_run(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return views.run_detail(conn, run_or_404(conn, principal, run_id))
+
+    @app.get("/v1/runs/{run_id}/events", tags=["runs"])
+    def run_events(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = run_or_404(conn, principal, run_id)
+        spec = ev.spec_from_row(row)
+        if not spec.governed:
+            return {"authoritative": False, "source": "agent_log", "events": read_jsonl(P(spec.run_dir).agent)}
+        try:
+            with JournalReader(P(spec.run_dir).journal) as r:
+                return {"authoritative": True, "source": "journal", "events": r.events(spec.namespace, spec.run_id)}
+        except JournalBusy:
+            raise ApiError("journal_busy", 409, "The journal is being written; retry shortly") from None
+        except FileNotFoundError:
+            raise ApiError("journal_not_started", 409, "The run has not written a journal yet") from None
+        except AgentFabricError:
+            raise ApiError("journal_invalid", 422, "The journal failed integrity verification") from None
+
+    @app.get("/v1/runs/{run_id}/steps", tags=["runs"])
+    def run_steps(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = run_or_404(conn, principal, run_id)
+        spec = ev.spec_from_row(row)
+        if not spec.governed:
+            steps = {}
+            for e in read_jsonl(P(spec.run_dir).agent):
+                if "step" in e:
+                    s = steps.setdefault(e["step"], {"id": e["step"], "attempts": 0, "status": "pending"})
+                    if e["event"] == "step_started":
+                        s["attempts"] += 1
+                        s["status"] = "running"
+                    elif e["event"] == "step_succeeded":
+                        s["status"] = "succeeded"
+                    elif e["event"] == "step_failed":
+                        s["status"] = "failed"
+            return {"authoritative": False, "source": "agent_log", "steps": list(steps.values())}
+        try:
+            with JournalReader(P(spec.run_dir).journal) as r:
+                state = r.replay(spec.namespace, spec.run_id)
+        except JournalBusy:
+            raise ApiError("journal_busy", 409, "The journal is being written; retry shortly") from None
+        except FileNotFoundError:
+            raise ApiError("journal_not_started", 409, "The run has not written a journal yet") from None
+        except AgentFabricError:
+            raise ApiError("journal_invalid", 422, "The journal failed integrity verification") from None
+        defs = {s["id"]: s for s in state["definition"]["steps"]}
+        return {"authoritative": True, "source": "journal", "status": state["status"], "steps": [
+            {"id": sid, "tool": defs[sid]["tool"], "kind": defs[sid]["kind"], "status": rec["status"],
+             "attempt": rec["attempt"], "effect_key": rec["effect_key"], "result": rec["result"], "error": rec["error"]}
+            for sid, rec in state["steps"].items()]}
+
+    @app.get("/v1/runs/{run_id}/evidence", response_model=schemas.EvidenceExport, tags=["runs"])
+    def run_evidence(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = run_or_404(conn, principal, run_id)
+        if row["completed_at"] is None:
+            raise ApiError("run_in_progress", 409, "Evidence exists only after the run completes")
+        ok, problems = ev.check_integrity(conn, row)
+        if not ok:
+            raise ApiError("evidence_corrupt", 422, "Evidence failed integrity verification: " + ", ".join(problems))
+        payload, digest = ev.load(conn, run_id)
+        return {"digest": digest, "payload": payload}
+
+    @app.post("/v1/runs/{run_id}/replay-verify", tags=["runs"])
+    def replay_verify(run_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        row = run_or_404(conn, principal, run_id)
+        if row["completed_at"] is None or row["execution_status"] == "abandoned":
+            raise ApiError("run_not_replayable", 409, "Only completed runs can be replay-verified")
+        result = verify.replay_verify(ev.spec_from_row(row))
+        with tx(conn):
+            audit(conn, principal, "run.replay_verify", run_id, detail={"verified": bool(result.get("verified"))})
+        return result
+
+    # ------------------------------------------------------------ failures & cases
+    @app.get("/v1/failures", tags=["failures"])
+    def list_failures(candidate_revision: Optional[str] = Query(None, max_length=128), principal=Depends(reader),
+                      conn=Depends(get_conn)):
+        return {"items": views.failures(conn, principal.workspace_id, candidate_revision)}
+
+    @app.post("/v1/failures/{scenario_id}/reproduce", response_model=schemas.JobAccepted, status_code=202,
+              tags=["failures"])
+    def reproduce(scenario_id: schemas.ScenarioId, principal=Depends(operator), key=Depends(idem),
+                  conn=Depends(get_conn)):
+        run = conn.execute(
+            "SELECT * FROM runs WHERE workspace_id=? AND scenario_id=? AND role='baseline' AND completed_at IS NOT NULL "
+            "AND execution_status!='abandoned' AND regression_passed=0 ORDER BY completed_at DESC LIMIT 1",
+            (principal.workspace_id, scenario_id)).fetchone()
+        if run is None:
+            raise ApiError("no_failure_to_reproduce", 409, "No detected failure exists for this scenario yet")
+        request = {"scenario_id": scenario_id, "revision": run["revision"], "role": "baseline",
+                   "reproduces_run_id": run["id"]}
+        try:
+            job, created = jobs.submit(conn, principal.workspace_id, "scenario_run", request, key, settings.max_attempts)
+        except jobs.IdempotencyConflict:
+            raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "failure.reproduce", job["id"], detail={"scenario": scenario_id})
+        return _accepted(job, created)
+
+    def case_view(r):
+        return {"id": r["id"], "scenario_id": r["scenario_id"], "title": r["title"], "note": r["note"],
+                "source_run_id": r["source_run_id"], "in_suite": bool(r["in_suite"]), "created_at": r["created_at"]}
+
+    @app.get("/v1/regression-cases", tags=["regression"])
+    def list_cases(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM regression_cases WHERE workspace_id=? ORDER BY scenario_id",
+                            (principal.workspace_id,)).fetchall()
+        suite, digest = evals.current_suite(conn, principal.workspace_id)
+        return {"items": [case_view(r) for r in rows], "suite": suite, "suite_digest": digest}
+
+    @app.post("/v1/regression-cases", status_code=201, response_model=schemas.RegressionCase, tags=["regression"])
+    def add_case(body: schemas.RegressionCaseCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        if body.source_run_id:
+            run = run_or_404(conn, principal, body.source_run_id)
+            if run["scenario_id"] != body.scenario_id or run["completed_at"] is None:
+                raise ApiError("invalid_source_run", 422, "Source run must be a completed run of the same scenario")
+        with tx(conn):
+            existing = conn.execute("SELECT id FROM regression_cases WHERE workspace_id=? AND scenario_id=?",
+                                    (principal.workspace_id, body.scenario_id)).fetchone()
+            if existing:
+                conn.execute("UPDATE regression_cases SET in_suite=1, note=COALESCE(?,note), "
+                             "source_run_id=COALESCE(?,source_run_id) WHERE id=?",
+                             (body.note, body.source_run_id, existing["id"]))
+                case_id = existing["id"]
+            else:
+                case_id = new_id("case")
+                conn.execute("INSERT INTO regression_cases(id,workspace_id,scenario_id,title,note,source_run_id,in_suite,"
+                             "created_at) VALUES (?,?,?,?,?,?,1,?)",
+                             (case_id, principal.workspace_id, body.scenario_id, CATALOG[body.scenario_id]["title"],
+                              body.note, body.source_run_id, now_iso()))
+            audit(conn, principal, "regression_case.add", case_id, detail={"scenario": body.scenario_id})
+        return case_view(conn.execute("SELECT * FROM regression_cases WHERE id=?", (case_id,)).fetchone())
+
+    @app.patch("/v1/regression-cases/{case_id}", response_model=schemas.RegressionCase, tags=["regression"])
+    def patch_case(case_id: str, body: schemas.RegressionCasePatch, principal=Depends(operator), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM regression_cases WHERE id=? AND workspace_id=?",
+                           (case_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Regression case not found")
+        with tx(conn):
+            conn.execute("UPDATE regression_cases SET in_suite=? WHERE id=?", (int(body.in_suite), case_id))
+            audit(conn, principal, "regression_case.suite", case_id, detail={"in_suite": body.in_suite})
+        return case_view(conn.execute("SELECT * FROM regression_cases WHERE id=?", (case_id,)).fetchone())
+
+    @app.delete("/v1/regression-cases/{case_id}", status_code=204, tags=["regression"])
+    def delete_case(case_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        with tx(conn):
+            n = conn.execute("DELETE FROM regression_cases WHERE id=? AND workspace_id=?",
+                             (case_id, principal.workspace_id)).rowcount
+            if n:
+                audit(conn, principal, "regression_case.delete", case_id)
+        if not n:
+            raise ApiError("not_found", 404, "Regression case not found")
+
+    # ------------------------------------------------------------ evaluations & releases
+    @app.get("/v1/evaluations", tags=["releases"])
+    def list_evaluations(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM evaluations WHERE workspace_id=? ORDER BY created_at DESC LIMIT 30",
+                            (principal.workspace_id,)).fetchall()
+        return {"items": [evals.evaluation_view(conn, r) for r in rows]}
+
+    def evaluation_or_404(conn, principal, evaluation_id):
+        row = conn.execute("SELECT * FROM evaluations WHERE id=? AND workspace_id=?",
+                           (evaluation_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Evaluation not found")
+        return row
+
+    @app.get("/v1/evaluations/{evaluation_id}", response_model=schemas.EvaluationView, tags=["releases"])
+    def get_evaluation(evaluation_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return evals.evaluation_view(conn, evaluation_or_404(conn, principal, evaluation_id))
+
+    @app.get("/v1/evaluations/{evaluation_id}/report", tags=["releases"])
+    def evaluation_report(evaluation_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = evaluation_or_404(conn, principal, evaluation_id)
+        if row["status"] != "complete":
+            raise ApiError("evaluation_in_progress", 409, "The evaluation has not completed")
+        runs, problems = [], []
+        for pair in evals.pair_rows(conn, row["id"]):
+            for run_id in (pair["baseline_run_id"], pair["candidate_run_id"]):
+                run = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+                ok, why = ev.check_integrity(conn, run)
+                if not ok:
+                    problems.append(f"{run_id}: {', '.join(why)}")
+                    continue
+                payload, digest = ev.load(conn, run_id)
+                runs.append({"summary": views.run_summary(run), "evidence_digest": digest, "evidence": payload})
+        if problems:
+            raise ApiError("evidence_corrupt", 422, "Evidence failed integrity verification: " + "; ".join(problems))
+        verdict = evals.release_verdict(conn, principal.workspace_id, row["baseline_revision"], row["candidate_revision"])
+        return {"schema": "agentfabric.report/1", "exported_at": now_iso(), "evaluation": evals.evaluation_view(conn, row),
+                "verdict_now": verdict, "runs": runs}
+
+    @app.get("/v1/releases/verdict", response_model=schemas.ReleaseVerdict, tags=["releases"])
+    def release_verdict(baseline: str = Query(..., max_length=128), candidate: str = Query(..., max_length=128),
+                        principal=Depends(reader), conn=Depends(get_conn)):
+        check_revision(baseline)
+        check_revision(candidate)
+        return evals.release_verdict(conn, principal.workspace_id, baseline, candidate)
+
+    # ------------------------------------------------------------ external executions
+    @app.post("/v1/ingest/events", response_model=schemas.IngestResult, tags=["ingest"])
+    def ingest(body: schemas.IngestBatch, principal=Depends(ingester), conn=Depends(get_conn)):
+        return ingest_events(conn, principal, [e.model_dump() for e in body.events])
+
+    @app.get("/v1/external-executions", tags=["external"])
+    def list_external(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM external_executions WHERE workspace_id=? ORDER BY updated_at DESC LIMIT 100",
+                            (principal.workspace_id,)).fetchall()
+        return {"items": [execution_view(conn, r) for r in rows]}
+
+    @app.get("/v1/external-executions/{execution_id}", tags=["external"])
+    def get_external(execution_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM external_executions WHERE id=? AND workspace_id=?",
+                           (execution_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Execution not found")
+        return execution_view(conn, row, with_events=True)
+
+    # ------------------------------------------------------------ audit
+    @app.get("/v1/audit", tags=["meta"])
+    def audit_log(limit: int = Query(100, ge=1, le=500), principal=Depends(operator), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT id,ts,key_id,action,subject,outcome,detail_json FROM audit_log "
+                            "WHERE workspace_id=? ORDER BY id DESC LIMIT ?", (principal.workspace_id, limit)).fetchall()
+        return {"items": [{**dict(r), "detail": json.loads(r["detail_json"])} for r in rows]}
+
+    return app
+
+
+def app_factory():  # for ``uvicorn agentfabric.studio.api:app_factory --factory``
+    return create_app()

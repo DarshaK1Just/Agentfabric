@@ -1,0 +1,106 @@
+"""Worker process: claims durable jobs and executes real workloads.
+
+Run: ``python -m agentfabric.studio.worker --data-dir DIR``. Any number of
+workers may run; the lease epoch fences stale ones. Errors are logged as a job
+id and an error type only, never payloads.
+"""
+
+import argparse
+import json
+import os
+import signal
+import sqlite3
+import sys
+import threading
+import time
+
+import agentfabric as af
+from agentfabric.errors import AgentFabricError, RuntimeBusy
+
+from . import jobs
+from .config import Settings, load_settings
+from .db import open_db
+from .journal_reader import JournalBusy
+from .revisions import UnknownRevision
+from .runner import run_evaluation_job, run_scenario_job
+from .scenarios import ExecutionError
+from .util import now_iso
+
+RETRYABLE = (OSError, sqlite3.OperationalError, ExecutionError, JournalBusy, TimeoutError)
+LOGIC_ERRORS = (AgentFabricError, ValueError, KeyError, UnknownRevision, AssertionError, TypeError)
+
+
+def _log(event, **fields):
+    print(json.dumps({"ts": now_iso(), "event": event, **fields}, sort_keys=True), file=sys.stderr, flush=True)
+
+
+def heartbeat(conn, worker_id):
+    conn.execute("INSERT INTO workers(id,pid,started_at,heartbeat_ts,runtime_version) VALUES (?,?,?,?,?) "
+                 "ON CONFLICT(id) DO UPDATE SET heartbeat_ts=excluded.heartbeat_ts",
+                 (worker_id, os.getpid(), now_iso(), time.time(), af.__version__))
+
+
+def execute_job(conn, settings, job, worker_id):
+    request = json.loads(job["request_json"])
+
+    def renew():
+        jobs.renew(conn, job["id"], worker_id, job["lease_epoch"], settings.lease_seconds)
+        heartbeat(conn, worker_id)
+
+    if job["kind"] == "scenario_run":
+        return run_scenario_job(conn, settings, job, request)
+    if job["kind"] == "evaluation":
+        return run_evaluation_job(conn, settings, job, request, renew)
+    raise ValueError("unknown job kind")
+
+
+def run_worker(settings: Settings, *, worker_id=None, stop: threading.Event | None = None, max_jobs=None):
+    worker_id = worker_id or f"worker-{os.getpid()}-{int(time.time())}"
+    stop = stop or threading.Event()
+    conn = open_db(settings)
+    done = 0
+    _log("worker_started", worker=worker_id)
+    while not stop.is_set():
+        heartbeat(conn, worker_id)
+        job = jobs.claim(conn, worker_id, settings.lease_seconds)
+        if job is None:
+            stop.wait(settings.poll_interval)
+            continue
+        try:
+            result = execute_job(conn, settings, job, worker_id)
+            jobs.finish_ok(conn, job["id"], worker_id, job["lease_epoch"], result)
+            _log("job_succeeded", job=job["id"])
+        except jobs.StaleLease:
+            _log("job_abandoned_stale_lease", job=job["id"])
+        except Exception as exc:  # classify; never log payloads
+            retryable = isinstance(exc, RuntimeBusy) or (
+                isinstance(exc, RETRYABLE) and not isinstance(exc, LOGIC_ERRORS))
+            try:
+                outcome = jobs.finish_error(conn, job["id"], worker_id, job["lease_epoch"],
+                                            type(exc).__name__, retryable=retryable)
+            except jobs.StaleLease:
+                outcome = "stale"
+            _log("job_error", job=job["id"], error=type(exc).__name__, outcome=outcome)
+        done += 1
+        if max_jobs is not None and done >= max_jobs:
+            break
+    conn.close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir")
+    parser.add_argument("--max-jobs", type=int)
+    args = parser.parse_args(argv)
+    settings = load_settings()
+    if args.data_dir:
+        settings = Settings(**{**settings.__dict__, "data_dir": __import__("pathlib").Path(args.data_dir).resolve()})
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    run_worker(settings, stop=stop, max_jobs=args.max_jobs)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

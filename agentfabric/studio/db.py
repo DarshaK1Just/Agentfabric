@@ -1,0 +1,146 @@
+"""Control-plane SQLite database (workspaces, auth, jobs, evidence, evaluations).
+
+This is *not* the execution journal. Governed runs keep their own journal file;
+rows here index and verify them.
+"""
+
+import sqlite3
+from contextlib import contextmanager
+
+MIGRATIONS = [
+    # --- 1: initial schema ---
+    """
+    CREATE TABLE workspaces(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+    CREATE TABLE api_keys(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        role TEXT NOT NULL CHECK(role IN ('viewer','operator','ingest')),
+        secret_hash TEXT NOT NULL, label TEXT NOT NULL,
+        created_at TEXT NOT NULL, revoked_at TEXT);
+    CREATE TABLE audit_log(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,
+        workspace_id TEXT, key_id TEXT, action TEXT NOT NULL, subject TEXT,
+        outcome TEXT NOT NULL, detail_json TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE connections(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        kind TEXT NOT NULL CHECK(kind IN ('native_runtime','python_sdk')),
+        name TEXT NOT NULL, status TEXT NOT NULL,
+        capabilities_json TEXT NOT NULL DEFAULT '[]',
+        last_verified_at TEXT, last_event_at TEXT, verification_json TEXT,
+        ingest_key_id TEXT, created_at TEXT NOT NULL,
+        UNIQUE(workspace_id, name));
+    CREATE TABLE workers(
+        id TEXT PRIMARY KEY, pid INTEGER NOT NULL, started_at TEXT NOT NULL,
+        heartbeat_ts REAL NOT NULL, runtime_version TEXT NOT NULL);
+    CREATE TABLE jobs(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        kind TEXT NOT NULL CHECK(kind IN ('scenario_run','evaluation')),
+        idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','dead')),
+        attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
+        lease_owner TEXT, lease_epoch INTEGER NOT NULL DEFAULT 0, lease_expires_ts REAL,
+        result_json TEXT, error_code TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT,
+        UNIQUE(workspace_id, idempotency_key));
+    CREATE INDEX jobs_claim ON jobs(status, created_at);
+    CREATE TABLE runs(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        job_id TEXT REFERENCES jobs(id), evaluation_id TEXT,
+        scenario_id TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('baseline','candidate')),
+        revision TEXT NOT NULL, policy TEXT NOT NULL, policy_hash TEXT NOT NULL,
+        fixture_version TEXT NOT NULL, runtime_identity TEXT NOT NULL,
+        provenance TEXT NOT NULL CHECK(provenance IN ('native_governed','native_unprotected')),
+        execution_status TEXT NOT NULL,
+        safety_verdict TEXT, task_verification TEXT, regression_passed INTEGER,
+        reproduces_run_id TEXT, reproduced INTEGER,
+        namespace TEXT, journal_run_id TEXT, journal_path TEXT, run_dir TEXT,
+        evidence_digest TEXT, created_at TEXT NOT NULL, completed_at TEXT);
+    CREATE INDEX runs_ws ON runs(workspace_id, created_at);
+    CREATE TABLE evidence(
+        run_id TEXT PRIMARY KEY REFERENCES runs(id),
+        payload_json TEXT NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE regression_cases(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        scenario_id TEXT NOT NULL, title TEXT NOT NULL, note TEXT,
+        source_run_id TEXT REFERENCES runs(id),
+        in_suite INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+        UNIQUE(workspace_id, scenario_id));
+    CREATE TABLE evaluations(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        job_id TEXT UNIQUE REFERENCES jobs(id),
+        baseline_revision TEXT NOT NULL, candidate_revision TEXT NOT NULL,
+        suite_json TEXT NOT NULL, suite_digest TEXT NOT NULL, fixture_version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('running','complete','failed')),
+        summary_json TEXT, report_digest TEXT,
+        created_at TEXT NOT NULL, completed_at TEXT);
+    CREATE TABLE evaluation_pairs(
+        evaluation_id TEXT NOT NULL REFERENCES evaluations(id), scenario_id TEXT NOT NULL,
+        baseline_run_id TEXT NOT NULL, candidate_run_id TEXT NOT NULL,
+        PRIMARY KEY(evaluation_id, scenario_id));
+    CREATE TABLE external_executions(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        connection_id TEXT NOT NULL REFERENCES connections(id),
+        external_id TEXT NOT NULL, agent TEXT NOT NULL, revision TEXT,
+        status TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        event_count INTEGER NOT NULL DEFAULT 0, head_hash TEXT NOT NULL,
+        UNIQUE(connection_id, external_id));
+    CREATE TABLE external_events(
+        execution_id TEXT NOT NULL REFERENCES external_executions(id),
+        seq INTEGER NOT NULL, event_id TEXT NOT NULL, kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL, payload_hash TEXT NOT NULL, redacted INTEGER NOT NULL DEFAULT 0,
+        occurred_at TEXT NOT NULL, received_at TEXT NOT NULL,
+        prev_hash TEXT NOT NULL, hash TEXT NOT NULL,
+        PRIMARY KEY(execution_id, seq), UNIQUE(execution_id, event_id));
+    """,
+]
+
+
+def connect(path, *, readonly=False):
+    # One connection per request or worker, used sequentially; FastAPI may hop threads.
+    conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=10000")
+    if not readonly:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=FULL")
+    return conn
+
+
+def migrate(conn):
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise RuntimeError("Control-plane database is newer than this build")
+    for index in range(version, len(MIGRATIONS)):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in MIGRATIONS[index].split(";\n"):
+                if statement.strip():
+                    conn.execute(statement)
+            conn.execute(f"PRAGMA user_version={index + 1}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    return len(MIGRATIONS)
+
+
+@contextmanager
+def tx(conn):
+    """Immediate write transaction."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
+def open_db(settings):
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    settings.runs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    conn = connect(settings.control_db)
+    migrate(conn)
+    return conn
