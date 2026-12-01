@@ -106,6 +106,11 @@
             "title": "Revisions",
             "type": "array"
           },
+          "runner": {
+            "additionalProperties": true,
+            "title": "Runner",
+            "type": "object"
+          },
           "runtime": {
             "additionalProperties": true,
             "title": "Runtime",
@@ -132,6 +137,7 @@
         "required": [
           "api_version",
           "fixture_version",
+          "runner",
           "runtime",
           "scenarios",
           "revisions",
@@ -609,6 +615,10 @@
             "title": "Id",
             "type": "string"
           },
+          "late_events": {
+            "title": "Late Events",
+            "type": "integer"
+          },
           "provenance": {
             "const": "observed_external",
             "title": "Provenance",
@@ -629,6 +639,10 @@
               }
             ],
             "title": "Revision"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
           },
           "started_at": {
             "title": "Started At",
@@ -662,7 +676,9 @@
           "provenance",
           "chain_verified",
           "replayable",
-          "controllable"
+          "controllable",
+          "stale",
+          "late_events"
         ],
         "title": "ExternalExecution",
         "type": "object"
@@ -872,10 +888,117 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HarnessCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 70000,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "code"
+        ],
+        "title": "HarnessCreate",
+        "type": "object"
+      },
+      "HarnessList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "HarnessList",
+        "type": "object"
+      },
+      "HarnessView": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "code_digest": {
+            "title": "Code Digest",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "immutable": {
+            "const": true,
+            "title": "Immutable",
+            "type": "boolean"
+          },
+          "language": {
+            "const": "python",
+            "title": "Language",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "language",
+          "code_digest",
+          "created_at",
+          "immutable"
+        ],
+        "title": "HarnessView",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "api_version": {
             "title": "Api Version",
+            "type": "string"
+          },
+          "build": {
+            "title": "Build",
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "development",
+              "production"
+            ],
+            "title": "Environment",
             "type": "string"
           },
           "status": {
@@ -886,9 +1009,362 @@
         },
         "required": [
           "status",
-          "api_version"
+          "api_version",
+          "build",
+          "environment"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "IncidentDetail": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "capabilities": {
+            "additionalProperties": true,
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "classification": {
+            "enum": [
+              "authorization",
+              "infrastructure",
+              "model",
+              "data",
+              "tool",
+              "unknown"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "classification_basis": {
+            "additionalProperties": true,
+            "title": "Classification Basis",
+            "type": "object"
+          },
+          "error_type": {
+            "title": "Error Type",
+            "type": "string"
+          },
+          "executions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Executions",
+            "type": "array"
+          },
+          "expected_vs_actual": {
+            "additionalProperties": true,
+            "title": "Expected Vs Actual",
+            "type": "object"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "first_seen": {
+            "title": "First Seen",
+            "type": "string"
+          },
+          "hypotheses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Hypotheses",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen": {
+            "title": "Last Seen",
+            "type": "string"
+          },
+          "occurrence_count": {
+            "title": "Occurrence Count",
+            "type": "integer"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "representative_execution_id": {
+            "title": "Representative Execution Id",
+            "type": "string"
+          },
+          "repro_cases": {
+            "items": {
+              "$ref": "#/components/schemas/ReproCaseView"
+            },
+            "title": "Repro Cases",
+            "type": "array"
+          },
+          "repro_runs": {
+            "items": {
+              "$ref": "#/components/schemas/ReproRunView"
+            },
+            "title": "Repro Runs",
+            "type": "array"
+          },
+          "severity": {
+            "enum": [
+              "Critical",
+              "High",
+              "Medium"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "investigating",
+              "resolved",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timeline": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "classification",
+          "severity",
+          "status",
+          "owner",
+          "agent",
+          "tool",
+          "error_type",
+          "occurrence_count",
+          "first_seen",
+          "last_seen",
+          "fingerprint",
+          "representative_execution_id",
+          "classification_basis",
+          "timeline",
+          "expected_vs_actual",
+          "hypotheses",
+          "capabilities",
+          "executions",
+          "repro_cases",
+          "repro_runs"
+        ],
+        "title": "IncidentDetail",
+        "type": "object"
+      },
+      "IncidentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "IncidentList",
+        "type": "object"
+      },
+      "IncidentPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Critical",
+                  "High",
+                  "Medium"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "investigating",
+                  "resolved",
+                  "ignored"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "IncidentPatch",
+        "type": "object"
+      },
+      "IncidentSummary": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "classification": {
+            "enum": [
+              "authorization",
+              "infrastructure",
+              "model",
+              "data",
+              "tool",
+              "unknown"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "error_type": {
+            "title": "Error Type",
+            "type": "string"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "first_seen": {
+            "title": "First Seen",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen": {
+            "title": "Last Seen",
+            "type": "string"
+          },
+          "occurrence_count": {
+            "title": "Occurrence Count",
+            "type": "integer"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "representative_execution_id": {
+            "title": "Representative Execution Id",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "Critical",
+              "High",
+              "Medium"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "investigating",
+              "resolved",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "classification",
+          "severity",
+          "status",
+          "owner",
+          "agent",
+          "tool",
+          "error_type",
+          "occurrence_count",
+          "first_seen",
+          "last_seen",
+          "fingerprint",
+          "representative_execution_id"
+        ],
+        "title": "IncidentSummary",
         "type": "object"
       },
       "IngestBatch": {
@@ -1041,7 +1517,8 @@
           "kind": {
             "enum": [
               "scenario_run",
-              "evaluation"
+              "evaluation",
+              "reproduction"
             ],
             "title": "Kind",
             "type": "string"
@@ -1159,7 +1636,8 @@
           "kind": {
             "enum": [
               "scenario_run",
-              "evaluation"
+              "evaluation",
+              "reproduction"
             ],
             "title": "Kind",
             "type": "string"
@@ -1215,6 +1693,60 @@
           "finished_at"
         ],
         "title": "JobView",
+        "type": "object"
+      },
+      "Ready": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadyCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "Ready",
+        "type": "object"
+      },
+      "ReadyCheck": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "fail",
+              "warn"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "detail"
+        ],
+        "title": "ReadyCheck",
         "type": "object"
       },
       "RegisteredRevision": {
@@ -1524,6 +2056,405 @@
           "supported"
         ],
         "title": "ReplayVerification",
+        "type": "object"
+      },
+      "ReproCaseCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "harness_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Id"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ReproCaseCreate",
+        "type": "object"
+      },
+      "ReproCaseVersionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "tool_responses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Tool Responses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool_responses"
+        ],
+        "title": "ReproCaseVersionCreate",
+        "type": "object"
+      },
+      "ReproCaseView": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expected": {
+            "additionalProperties": true,
+            "title": "Expected",
+            "type": "object"
+          },
+          "fixtures_digest": {
+            "title": "Fixtures Digest",
+            "type": "string"
+          },
+          "harness_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run"
+          },
+          "missing_prerequisites": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Prerequisites",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "parent_case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Case Id"
+          },
+          "responses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Responses",
+            "type": "array"
+          },
+          "runnable": {
+            "title": "Runnable",
+            "type": "boolean"
+          },
+          "runner_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Reason"
+          },
+          "source_execution_id": {
+            "title": "Source Execution Id",
+            "type": "string"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By"
+          },
+          "tool_responses": {
+            "title": "Tool Responses",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "incident_id",
+          "name",
+          "harness_id",
+          "fixtures_digest",
+          "tool_responses",
+          "expected",
+          "source_execution_id",
+          "created_at",
+          "runnable",
+          "missing_prerequisites",
+          "runner_reason",
+          "last_run",
+          "version",
+          "parent_case_id",
+          "superseded_by",
+          "note",
+          "responses"
+        ],
+        "title": "ReproCaseView",
+        "type": "object"
+      },
+      "ReproRunView": {
+        "additionalProperties": true,
+        "properties": {
+          "attestation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attestation"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "evidence_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Digest"
+          },
+          "fixtures_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixtures Digest"
+          },
+          "harness_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Digest"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "isolation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isolation"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "reproduced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reproduced"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "complete",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "superseded": {
+            "default": false,
+            "title": "Superseded",
+            "type": "boolean"
+          },
+          "trusted": {
+            "title": "Trusted",
+            "type": "boolean"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "id",
+          "case_id",
+          "status",
+          "job_id",
+          "harness_digest",
+          "fixtures_digest",
+          "image",
+          "reproduced",
+          "error_code",
+          "evidence_digest",
+          "created_at",
+          "completed_at",
+          "trusted",
+          "verdict",
+          "isolation"
+        ],
+        "title": "ReproRunView",
         "type": "object"
       },
       "RevisionList": {
@@ -2826,8 +3757,111 @@
         ]
       }
     },
+    "/v1/harnesses": {
+      "get": {
+        "operationId": "list_harnesses_v1_harnesses_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Harnesses",
+        "tags": [
+          "reproduction"
+        ]
+      },
+      "post": {
+        "operationId": "create_harness_v1_harnesses_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarnessCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Harness",
+        "tags": [
+          "reproduction"
+        ]
+      }
+    },
+    "/v1/harnesses/{harness_id}": {
+      "get": {
+        "operationId": "get_harness_v1_harnesses__harness_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Harness",
+        "tags": [
+          "reproduction"
+        ]
+      }
+    },
     "/v1/health": {
       "get": {
+        "description": "Liveness only: the process is up. Use /v1/ready to know whether it can do work.",
         "operationId": "health_v1_health_get",
         "responses": {
           "200": {
@@ -2844,6 +3878,258 @@
         "summary": "Health",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/v1/incidents": {
+      "get": {
+        "operationId": "list_incidents_v1_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "investigating",
+                    "resolved",
+                    "ignored"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classification",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "authorization",
+                    "infrastructure",
+                    "model",
+                    "data",
+                    "tool",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classification"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Incidents",
+        "tags": [
+          "incidents"
+        ]
+      }
+    },
+    "/v1/incidents/{incident_id}": {
+      "get": {
+        "operationId": "get_incident_v1_incidents__incident_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Incident",
+        "tags": [
+          "incidents"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_incident_v1_incidents__incident_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Incident",
+        "tags": [
+          "incidents"
+        ]
+      }
+    },
+    "/v1/incidents/{incident_id}/repro-cases": {
+      "post": {
+        "operationId": "create_repro_case_v1_incidents__incident_id__repro_cases_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReproCaseCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproCaseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Repro Case",
+        "tags": [
+          "reproduction"
         ]
       }
     },
@@ -3116,6 +4402,53 @@
         ]
       }
     },
+    "/v1/otlp/v1/traces": {
+      "post": {
+        "description": "OTLP/HTTP trace ingestion (protobuf or JSON, optionally gzip). Authenticate with an ingest token.",
+        "operationId": "otlp_traces_v1_otlp_v1_traces_post",
+        "responses": {
+          "200": {
+            "description": "Spans accepted (an empty ExportTraceServiceResponse)"
+          }
+        },
+        "summary": "Otlp Traces",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/v1/ready": {
+      "get": {
+        "description": "Readiness: database migrated, storage writable, and whether a worker is alive.",
+        "operationId": "ready_v1_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ready",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
     "/v1/regression-cases": {
       "get": {
         "operationId": "list_cases_v1_regression_cases_get",
@@ -3311,6 +4644,200 @@
         "summary": "Release Verdict",
         "tags": [
           "releases"
+        ]
+      }
+    },
+    "/v1/repro-cases/{case_id}": {
+      "get": {
+        "operationId": "get_repro_case_v1_repro_cases__case_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproCaseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Repro Case",
+        "tags": [
+          "reproduction"
+        ]
+      }
+    },
+    "/v1/repro-cases/{case_id}/runs": {
+      "post": {
+        "operationId": "run_repro_case_v1_repro_cases__case_id__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Repro Case",
+        "tags": [
+          "reproduction"
+        ]
+      }
+    },
+    "/v1/repro-cases/{case_id}/versions": {
+      "post": {
+        "operationId": "new_repro_case_version_v1_repro_cases__case_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReproCaseVersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproCaseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "New Repro Case Version",
+        "tags": [
+          "reproduction"
+        ]
+      }
+    },
+    "/v1/repro-runs/{run_id}": {
+      "get": {
+        "operationId": "get_repro_run_v1_repro_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReproRunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Repro Run",
+        "tags": [
+          "reproduction"
         ]
       }
     },

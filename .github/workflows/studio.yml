@@ -22,11 +22,35 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install the pinned studio dependencies
-        run: pip install -r requirements-studio.lock
-      - name: Core runtime and Studio tests (real worker processes, real SQLite)
-        run: python -m unittest discover -s tests -t . -v
+      - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
+        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock
+      - name: Core runtime tests
+        run: python -m unittest discover -s tests -v
+      - name: Studio tests (real worker processes, real SQLite, real OpenTelemetry exporter, real Docker sandbox)
+        # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL), and
+        # the log is checked so a skipped test can never pass silently.
+        shell: bash
+        env:
+          AGENTFABRIC_REQUIRE_FULL: "1"
+        run: |
+          python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests.log
+          if grep -Eq "skipped|FAILED|Error" studio-tests.log; then echo "unexpected skip or failure"; exit 1; fi
       - name: OpenAPI contract is current
         run: |
           python -m agentfabric.studio openapi --output "$RUNNER_TEMP/openapi.json"
           diff -u docs/openapi.json "$RUNNER_TEMP/openapi.json"
+
+  image:
+    # The production image must keep building; builds only, nothing is published.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: docker build --build-arg BUILD_SHA=${{ github.sha }} -t agentfabric-api:ci .
+      - name: The container refuses an unsafe production configuration
+        run: |
+          set +e
+          docker run --rm -e AGENTFABRIC_ENV=production -e AGENTFABRIC_DATA_DIR=/tmp/x agentfabric-api:ci python -m agentfabric.studio worker
+          test $? -eq 2

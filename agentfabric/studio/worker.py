@@ -18,7 +18,7 @@ import agentfabric as af
 from agentfabric.errors import AgentFabricError, RuntimeBusy
 
 from . import jobs
-from .config import Settings, load_settings
+from .config import Settings, load_settings, production_problems
 from .db import open_db
 from .journal_reader import JournalBusy
 from .revisions import UnknownRevision
@@ -51,6 +51,9 @@ def execute_job(conn, settings, job, worker_id):
         return run_scenario_job(conn, settings, job, request)
     if job["kind"] == "evaluation":
         return run_evaluation_job(conn, settings, job, request, renew)
+    if job["kind"] == "reproduction":
+        from .repro import run_reproduction_job
+        return run_reproduction_job(conn, settings, job, request)
     raise ValueError("unknown job kind")
 
 
@@ -94,7 +97,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     settings = load_settings()
     if args.data_dir:
-        settings = Settings(**{**settings.__dict__, "data_dir": __import__("pathlib").Path(args.data_dir).resolve()})
+        settings = Settings(**{**settings.__dict__, "data_dir": __import__("pathlib").Path(args.data_dir).resolve(),
+                               "data_dir_explicit": True})
+    problems = production_problems(settings)
+    if problems:
+        print("Refusing to start in production: " + "; ".join(problems), file=sys.stderr)
+        return 2
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
