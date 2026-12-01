@@ -4,7 +4,8 @@ COPY requirements-studio.lock ./
 RUN pip install --no-cache-dir -r requirements-studio.lock
 COPY agentfabric ./agentfabric
 COPY examples ./examples
-ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 AGENTFABRIC_DATA_DIR=/data
+ARG BUILD_SHA=dev
+ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 AGENTFABRIC_DATA_DIR=/data AGENTFABRIC_BUILD_SHA=${BUILD_SHA}
 RUN useradd --create-home --uid 10001 app && mkdir -p /data /keys && chown app /data /keys
 USER app
 EXPOSE 8787
