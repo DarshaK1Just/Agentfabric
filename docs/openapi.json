@@ -878,6 +878,18 @@
             "title": "Api Version",
             "type": "string"
           },
+          "build": {
+            "title": "Build",
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "development",
+              "production"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
           "status": {
             "const": "ok",
             "title": "Status",
@@ -886,7 +898,9 @@
         },
         "required": [
           "status",
-          "api_version"
+          "api_version",
+          "build",
+          "environment"
         ],
         "title": "Health",
         "type": "object"
@@ -1215,6 +1229,60 @@
           "finished_at"
         ],
         "title": "JobView",
+        "type": "object"
+      },
+      "Ready": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadyCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "Ready",
+        "type": "object"
+      },
+      "ReadyCheck": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "fail",
+              "warn"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "detail"
+        ],
+        "title": "ReadyCheck",
         "type": "object"
       },
       "RegisteredRevision": {
@@ -2828,6 +2896,7 @@
     },
     "/v1/health": {
       "get": {
+        "description": "Liveness only: the process is up. Use /v1/ready to know whether it can do work.",
         "operationId": "health_v1_health_get",
         "responses": {
           "200": {
@@ -3113,6 +3182,38 @@
         "summary": "Get Job",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/v1/ready": {
+      "get": {
+        "description": "Readiness: database migrated, storage writable, and whether a worker is alive.",
+        "operationId": "ready_v1_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ready",
+        "tags": [
+          "meta"
         ]
       }
     },

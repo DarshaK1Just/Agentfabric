@@ -14,7 +14,8 @@ from .db import open_db
 def _settings(args):
     settings = load_settings()
     if getattr(args, "data_dir", None):
-        settings = Settings(**{**settings.__dict__, "data_dir": Path(args.data_dir).expanduser().resolve()})
+        settings = Settings(**{**settings.__dict__, "data_dir": Path(args.data_dir).expanduser().resolve(),
+                               "data_dir_explicit": True})
     return settings
 
 
@@ -28,7 +29,7 @@ def cmd_serve(args):
 
 def cmd_worker(args):
     from .worker import main as worker_main
-    return worker_main(["--data-dir", str(_settings(args).data_dir)])
+    return worker_main(["--data-dir", str(Path(args.data_dir).resolve())] if args.data_dir else [])
 
 
 def cmd_bootstrap(args):
@@ -48,6 +49,49 @@ def cmd_bootstrap(args):
         handle.write(f"AGENTFABRIC_OPERATOR_KEY={operator}\nAGENTFABRIC_VIEWER_KEY={viewer}\n")
     print(json.dumps({"workspace": ws, "created": True, "env_file": str(out)}))
     return 0
+
+
+def cmd_doctor(args):
+    """First-run diagnostics: everything a new install needs, with an actionable message per failure."""
+    import shutil
+    from . import connections as conns
+    from .config import production_problems
+
+    settings = _settings(args)
+    results = []
+
+    def add(check_id, state, detail):
+        results.append({"id": check_id, "state": state, "detail": detail})
+
+    add("python", "pass" if sys.version_info >= (3, 11) else "fail",
+        f"Python {sys.version_info.major}.{sys.version_info.minor}" + ("" if sys.version_info >= (3, 11)
+                                                                        else " (3.11 or newer required)"))
+    add("environment", "pass", settings.environment)
+    for problem in production_problems(settings):
+        add("production_config", "fail", problem)
+    try:
+        conn = open_db(settings)
+        add("data_dir", "pass", f"{settings.data_dir} writable, control plane migrated")
+    except Exception as exc:
+        add("data_dir", "fail", f"cannot prepare {settings.data_dir}: {type(exc).__name__}")
+        conn = None
+    free_mb = shutil.disk_usage(settings.data_dir if settings.data_dir.exists() else settings.data_dir.parent).free // 2**20
+    add("disk", "pass" if free_mb >= 200 else "fail", f"{free_mb} MiB free (200 MiB minimum)")
+    if conn is not None:
+        _, verification = conns.verify_native(conn, settings)
+        for check in verification["checks"]:
+            state = check["state"]
+            if check["id"] == "worker" and state == "fail":
+                state, check["detail"] = "warn", "no worker running yet: start one with `python -m agentfabric.studio worker`"
+            add(check["id"], state, check["detail"])
+        conn.close()
+    if args.json:
+        print(json.dumps({"ok": not any(r["state"] == "fail" for r in results), "checks": results}, indent=2))
+    else:
+        marks = {"pass": "ok  ", "warn": "warn", "fail": "FAIL"}
+        for r in results:
+            print(f"[{marks[r['state']]}] {r['id']:<18} {r['detail']}")
+    return 1 if any(r["state"] == "fail" for r in results) else 0
 
 
 def cmd_openapi(args):
@@ -76,10 +120,14 @@ def main(argv=None):
     boot.add_argument("--workspace", default="demo")
     boot.add_argument("--env-file", required=True)
     boot.add_argument("--data-dir")
+    doctor = sub.add_parser("doctor")
+    doctor.add_argument("--data-dir")
+    doctor.add_argument("--json", action="store_true")
     spec = sub.add_parser("openapi")
     spec.add_argument("--output")
     args = parser.parse_args(argv)
-    return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "openapi": cmd_openapi}[args.cmd](args)
+    return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "doctor": cmd_doctor,
+            "openapi": cmd_openapi}[args.cmd](args)
 
 
 if __name__ == "__main__":

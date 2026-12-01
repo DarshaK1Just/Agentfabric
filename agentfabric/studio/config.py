@@ -1,8 +1,16 @@
-"""Environment-driven settings. No secret has a default value."""
+"""Environment-driven settings. No secret has a default value.
+
+``AGENTFABRIC_ENV`` selects ``development`` (default) or ``production``. Production refuses to start
+with settings that are only acceptable on a laptop, so a misconfigured deployment fails at boot
+instead of running quietly with weak defaults.
+"""
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+ENVIRONMENTS = ("development", "production")
 
 
 @dataclass(frozen=True)
@@ -13,6 +21,9 @@ class Settings:
     max_attempts: int = 3
     max_body_bytes: int = 262144
     worker_stale_seconds: float = 15.0
+    environment: str = "development"
+    build: str = "dev"
+    data_dir_explicit: bool = False
 
     @property
     def control_db(self):
@@ -22,9 +33,17 @@ class Settings:
     def runs_dir(self):
         return self.data_dir / "runs"
 
+    @property
+    def production(self):
+        return self.environment == "production"
+
 
 def load_settings(env=None):
     env = os.environ if env is None else env
+    environment = env.get("AGENTFABRIC_ENV", "development").strip().lower()
+    if environment not in ENVIRONMENTS:
+        raise ValueError(f"AGENTFABRIC_ENV must be one of {ENVIRONMENTS}, got {environment!r}")
+    explicit = "AGENTFABRIC_DATA_DIR" in env and bool(env["AGENTFABRIC_DATA_DIR"].strip())
     data_dir = Path(env.get("AGENTFABRIC_DATA_DIR", "./.agentfabric-data")).expanduser().resolve()
     return Settings(
         data_dir=data_dir,
@@ -32,4 +51,27 @@ def load_settings(env=None):
         poll_interval=float(env.get("AGENTFABRIC_POLL_INTERVAL", "0.25")),
         max_attempts=int(env.get("AGENTFABRIC_MAX_ATTEMPTS", "3")),
         max_body_bytes=int(env.get("AGENTFABRIC_MAX_BODY_BYTES", "262144")),
+        environment=environment,
+        build=env.get("AGENTFABRIC_BUILD_SHA", "dev")[:40] or "dev",
+        data_dir_explicit=explicit,
     )
+
+
+def production_problems(settings):
+    """Reasons this configuration is unsafe for production (empty list when acceptable)."""
+    problems = []
+    if not settings.production:
+        return problems
+    if not settings.data_dir_explicit:
+        problems.append("AGENTFABRIC_DATA_DIR must be set explicitly (the default is a working-directory path)")
+    if str(settings.data_dir).startswith(("/tmp", "/var/tmp")):
+        problems.append("the data directory must not be in a temporary location")
+    if settings.max_body_bytes > 1_048_576:
+        problems.append("AGENTFABRIC_MAX_BODY_BYTES must not exceed 1 MiB")
+    if settings.lease_seconds < 10:
+        problems.append("AGENTFABRIC_LEASE_SECONDS must be at least 10 in production")
+    if settings.max_attempts < 1 or settings.max_attempts > 10:
+        problems.append("AGENTFABRIC_MAX_ATTEMPTS must be between 1 and 10")
+    if sys.version_info < (3, 11):
+        problems.append("Python 3.11 or newer is required")
+    return problems

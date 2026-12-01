@@ -78,6 +78,19 @@ class ErrorResponse(BaseModel):
 class Health(BaseModel):
     status: Literal["ok"]
     api_version: str
+    build: str
+    environment: Literal["development", "production"]
+
+
+class ReadyCheck(BaseModel):
+    id: str
+    state: Literal["pass", "fail", "warn"]
+    detail: str
+
+
+class Ready(BaseModel):
+    status: Literal["ready", "degraded", "unavailable"]
+    checks: list[ReadyCheck]
 
 
 class JobView(BaseModel):

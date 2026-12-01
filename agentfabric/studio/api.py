@@ -7,6 +7,7 @@ echo request bodies.
 """
 
 import json
+import os
 import re
 import uuid
 from typing import Optional
@@ -25,8 +26,8 @@ from . import evals, jobs, schemas, verify, views
 from . import evidence as ev
 from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, audit, authenticate, create_key,
                    revoke_key)
-from .config import Settings, load_settings
-from .db import connect, open_db, tx
+from .config import Settings, load_settings, production_problems
+from .db import MIGRATIONS, connect, open_db, tx
 from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
 from .ingest import ingest as ingest_events
 from .journal_reader import JournalBusy, JournalReader
@@ -51,6 +52,9 @@ def _err(request, status, code, message):
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or load_settings()
+    problems = production_problems(settings)
+    if problems:
+        raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
     boot = open_db(settings)  # runs migrations
     boot.close()
     app = FastAPI(title="AgentFabric Studio API", version=API_VERSION, docs_url=None, redoc_url=None,
@@ -135,7 +139,43 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # ------------------------------------------------------------ meta
     @app.get("/v1/health", response_model=schemas.Health, tags=["meta"])
     def health():
-        return {"status": "ok", "api_version": API_VERSION}
+        """Liveness only: the process is up. Use /v1/ready to know whether it can do work."""
+        return {"status": "ok", "api_version": API_VERSION, "build": settings.build,
+                "environment": settings.environment}
+
+    @app.get("/v1/ready", response_model=schemas.Ready, tags=["meta"],
+             responses={503: {"model": schemas.Ready}})
+    def ready():
+        """Readiness: database migrated, storage writable, and whether a worker is alive."""
+        checks, hard_failure = [], False
+        try:
+            conn = connect(settings.control_db)
+            try:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                current = version == len(MIGRATIONS)
+                checks.append({"id": "database", "state": "pass" if current else "fail",
+                               "detail": f"schema v{version}" if current else f"schema v{version}, expected v{len(MIGRATIONS)}"})
+                hard_failure = hard_failure or not current
+                workers = conns.worker_status(conn, settings)
+            finally:
+                conn.close()
+        except Exception:  # never echo driver errors to an unauthenticated caller
+            checks.append({"id": "database", "state": "fail", "detail": "control-plane database unreachable"})
+            hard_failure, workers = True, {"alive": False, "count": 0}
+        try:
+            probe = settings.data_dir / f".ready-{os.getpid()}"
+            probe.write_text("x")
+            probe.unlink()
+            checks.append({"id": "storage", "state": "pass", "detail": "data directory writable"})
+        except OSError:
+            checks.append({"id": "storage", "state": "fail", "detail": "data directory not writable"})
+            hard_failure = True
+        checks.append({"id": "worker", "state": "pass" if workers["alive"] else "warn",
+                       "detail": f"{workers['count']} worker(s) alive" if workers["alive"]
+                       else "no worker heartbeat: jobs will queue"})
+        status = "unavailable" if hard_failure else ("ready" if workers["alive"] else "degraded")
+        return JSONResponse(status_code=503 if hard_failure else 200,
+                            content={"status": status, "checks": checks})
 
     @app.get("/v1/runtime/capabilities", response_model=schemas.Capabilities, tags=["meta"])
     def capabilities(principal=Depends(reader), conn=Depends(get_conn)):
