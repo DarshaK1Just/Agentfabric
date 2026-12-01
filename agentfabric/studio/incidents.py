@@ -289,7 +289,12 @@ def build_fixtures(events, execution):
             if "result" in payload:
                 record["result"] = payload["result"]
             elif "gen_ai.tool.call.result" in attrs:
-                record["result"] = attrs["gen_ai.tool.call.result"]
+                result = attrs["gen_ai.tool.call.result"]
+                try:  # OpenTelemetry attributes are scalars, so structured results arrive as JSON text
+                    result = json.loads(result) if isinstance(result, str) else result
+                except ValueError:
+                    pass
+                record["result"] = result
         elif kind == "error":
             record = by_span.get(span_id) if span_id else None
             if record is None:

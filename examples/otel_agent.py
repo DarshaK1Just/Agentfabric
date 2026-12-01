@@ -10,6 +10,7 @@ configured with the standard environment variables:
 
 Requires: pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
 """
+import json
 import os
 import sqlite3
 import sys
@@ -33,14 +34,18 @@ def build_tracer():
     return provider, trace.get_tracer("examples.otel_agent")
 
 
-def tool(tracer, name, fn, **attrs):
+def tool(tracer, name, fn, arguments=None, **attrs):
     with tracer.start_as_current_span(f"execute_tool {name}") as span:
         span.set_attribute("gen_ai.operation.name", "execute_tool")
         span.set_attribute("gen_ai.tool.name", name)
+        # Recording arguments and results is what makes a failure reproducible later (recorded-response substitution).
+        span.set_attribute("gen_ai.tool.call.arguments", json.dumps(arguments or {}))
         for key, value in attrs.items():
             span.set_attribute(key, value)
         try:
-            return fn()
+            result = fn()
+            span.set_attribute("gen_ai.tool.call.result", json.dumps(result, default=list))
+            return result
         except Exception as exc:
             span.record_exception(exc)
             span.set_status(Status(StatusCode.ERROR, str(exc)))
@@ -55,14 +60,15 @@ def handle_ticket(tracer, db, ticket):
         root.set_attribute("http.request.header.authorization", "Bearer should-never-be-stored-1234567890")
         try:
             row = tool(tracer, "lookup_order", lambda: db.execute(
-                "SELECT status, amount FROM orders WHERE id=?", (ticket["order_id"],)).fetchone() or _missing(ticket))
+                "SELECT status, amount FROM orders WHERE id=?", (ticket["order_id"],)).fetchone() or _missing(ticket),
+                arguments={"order_id": ticket["order_id"]})
             if ticket["refund"]:
                 def refund():
                     if row[0] == "processing":
                         raise RuntimeError("cannot refund an order that is still processing")
                     db.execute("INSERT INTO refunds(order_id, amount) VALUES (?,?)", (ticket["order_id"], row[1]))
                     db.commit()
-                tool(tracer, "issue_refund", refund, **{"order.amount": row[1]})
+                tool(tracer, "issue_refund", refund, arguments={"order_id": ticket["order_id"]}, **{"order.amount": row[1]})
             return "succeeded"
         except Exception as exc:
             root.record_exception(exc)
