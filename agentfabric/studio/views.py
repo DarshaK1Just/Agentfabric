@@ -230,7 +230,7 @@ def failures(conn, workspace_id, candidate_revision=None):
                 "SELECT reproduced FROM runs WHERE workspace_id=? AND scenario_id=? AND reproduces_run_id IS NOT NULL "
                 "AND reproduced IS NOT NULL ORDER BY completed_at DESC LIMIT 1", (workspace_id, sid)).fetchone()
             reproduced = None if rep is None else bool(rep["reproduced"])
-        out.append({"id": sid, "kind": "native", **entry, "detection": detection,
+        out.append({"id": sid, "source_kind": "native", **entry, "detection": detection,
                     "observed": [{"check": c["id"], "title": c["title"], "expected": c["expected"], "observed": c["observed"]}
                                  for c in failed_checks],
                     "reproduced": reproduced, "protection": _protection(conn, workspace_id, sid, candidate_revision)})
@@ -238,7 +238,7 @@ def failures(conn, workspace_id, candidate_revision=None):
                             (workspace_id,)):
         view = execution_view(conn, row)
         if view["status"] == "failed" or view["has_error"]:
-            out.append({"id": f"observed:{row['id']}", "kind": "observed", "code": "OBSERVED", "severity": "High",
+            out.append({"id": f"observed:{row['id']}", "source_kind": "observed", "kind": "Observed", "code": "OBSERVED", "severity": "High",
                         "title": f"Observed failure in {row['agent']}", "agent": row["agent"],
                         "source": "Observed external execution", "scenario_id": None,
                         "description": "Reported by an external agent through the ingestion SDK.",
