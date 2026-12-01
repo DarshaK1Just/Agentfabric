@@ -92,6 +92,58 @@ MIGRATIONS = [
         prev_hash TEXT NOT NULL, hash TEXT NOT NULL,
         PRIMARY KEY(execution_id, seq), UNIQUE(execution_id, event_id));
     """,
+    # --- 2: incidents, harnesses, reproduction. The jobs table is rebuilt to allow kind 'reproduction'
+    # (SQLite cannot alter a CHECK constraint); foreign keys are off only while it is swapped.
+    ("""
+    CREATE TABLE jobs_v2(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        kind TEXT NOT NULL CHECK(kind IN ('scenario_run','evaluation','reproduction')),
+        idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL, request_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','dead')),
+        attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
+        lease_owner TEXT, lease_epoch INTEGER NOT NULL DEFAULT 0, lease_expires_ts REAL,
+        result_json TEXT, error_code TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT,
+        UNIQUE(workspace_id, idempotency_key));
+    INSERT INTO jobs_v2(id,workspace_id,kind,idempotency_key,request_hash,request_json,status,attempts,max_attempts,
+        lease_owner,lease_epoch,lease_expires_ts,result_json,error_code,created_at,updated_at,finished_at)
+        SELECT id,workspace_id,kind,idempotency_key,request_hash,request_json,status,attempts,max_attempts,
+        lease_owner,lease_epoch,lease_expires_ts,result_json,error_code,created_at,updated_at,finished_at FROM jobs;
+    DROP TABLE jobs;
+    ALTER TABLE jobs_v2 RENAME TO jobs;
+    CREATE INDEX jobs_claim ON jobs(status, created_at);
+    CREATE TABLE incidents(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        fingerprint TEXT NOT NULL, title TEXT NOT NULL,
+        classification TEXT NOT NULL, classification_basis_json TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK(severity IN ('Critical','High','Medium')),
+        status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','investigating','resolved','ignored')),
+        owner TEXT, agent TEXT NOT NULL, tool TEXT, error_type TEXT NOT NULL, error_pattern TEXT NOT NULL,
+        occurrence_count INTEGER NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+        representative_execution_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE(workspace_id, fingerprint));
+    CREATE INDEX incidents_ws ON incidents(workspace_id, last_seen);
+    CREATE TABLE incident_executions(
+        incident_id TEXT NOT NULL REFERENCES incidents(id), execution_id TEXT NOT NULL,
+        PRIMARY KEY(incident_id, execution_id));
+    CREATE TABLE harnesses(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        name TEXT NOT NULL, version INTEGER NOT NULL, language TEXT NOT NULL CHECK(language IN ('python')),
+        code TEXT NOT NULL, code_digest TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(workspace_id, name, version), UNIQUE(workspace_id, code_digest));
+    CREATE TABLE repro_cases(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        incident_id TEXT NOT NULL REFERENCES incidents(id), name TEXT NOT NULL,
+        harness_id TEXT REFERENCES harnesses(id), fixtures_json TEXT NOT NULL, fixtures_digest TEXT NOT NULL,
+        expected_json TEXT NOT NULL, source_execution_id TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE repro_runs(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        case_id TEXT NOT NULL REFERENCES repro_cases(id), job_id TEXT REFERENCES jobs(id),
+        status TEXT NOT NULL CHECK(status IN ('running','complete','failed')),
+        harness_digest TEXT, fixtures_digest TEXT, image TEXT, limits_json TEXT,
+        payload_json TEXT, reproduced INTEGER, evidence_digest TEXT, error_code TEXT,
+        created_at TEXT NOT NULL, completed_at TEXT);
+    """, {"foreign_keys_off": True}),
 ]
 
 
@@ -112,16 +164,28 @@ def migrate(conn):
     if version > len(MIGRATIONS):
         raise RuntimeError("Control-plane database is newer than this build")
     for index in range(version, len(MIGRATIONS)):
+        entry = MIGRATIONS[index]
+        sql, options = (entry, {}) if isinstance(entry, str) else entry
+        fk_off = options.get("foreign_keys_off", False)
+        if fk_off:
+            conn.execute("PRAGMA foreign_keys=OFF")  # cannot be changed inside a transaction
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in MIGRATIONS[index].split(";\n"):
+            for statement in sql.split(";\n"):
                 if statement.strip():
                     conn.execute(statement)
+            if fk_off:
+                violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if violations:
+                    raise RuntimeError(f"migration {index + 1} would break {len(violations)} foreign key(s)")
             conn.execute(f"PRAGMA user_version={index + 1}")
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+        finally:
+            if fk_off:
+                conn.execute("PRAGMA foreign_keys=ON")
     return len(MIGRATIONS)
 
 
