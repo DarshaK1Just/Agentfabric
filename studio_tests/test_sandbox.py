@@ -9,8 +9,8 @@ from pathlib import Path
 
 from .helpers import HAVE_STUDIO, ROOT, requires, studio_required
 
-if HAVE_STUDIO:
-    from agentfabric.studio.sandbox import DEFAULT_IMAGE, DockerSandbox, DisabledSandbox, Limits, SandboxUnavailable
+# The sandbox module is standard-library only, so it imports whether or not the Studio extras are installed.
+from agentfabric.studio.sandbox import DEFAULT_IMAGE, DockerSandbox, DisabledSandbox, Limits, SandboxUnavailable
 
 
 def docker_ready():
