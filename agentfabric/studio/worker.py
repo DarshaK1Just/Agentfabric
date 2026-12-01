@@ -75,6 +75,12 @@ def run_worker(settings: Settings, *, worker_id=None, stop: threading.Event | No
             _log("job_succeeded", job=job["id"])
         except jobs.StaleLease:
             _log("job_abandoned_stale_lease", job=job["id"])
+        except jobs.JobCancelled:
+            try:
+                jobs.finish_error(conn, job["id"], worker_id, job["lease_epoch"], "cancelled", retryable=False)
+            except jobs.StaleLease:
+                pass
+            _log("job_cancelled", job=job["id"])
         except Exception as exc:  # classify; never log payloads
             retryable = isinstance(exc, RuntimeBusy) or (
                 isinstance(exc, RETRYABLE) and not isinstance(exc, LOGIC_ERRORS))

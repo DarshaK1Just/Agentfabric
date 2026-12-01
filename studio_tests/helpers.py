@@ -75,6 +75,7 @@ class StudioCase(unittest.TestCase):
     max_attempts = 3
     runner = "disabled"
     runner_timeout = 20.0
+    max_active_jobs = 500
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -82,7 +83,7 @@ class StudioCase(unittest.TestCase):
         self.data_dir = Path(tmp.name)
         self.settings = Settings(data_dir=self.data_dir, lease_seconds=self.lease_seconds, poll_interval=0.05,
                                  max_attempts=self.max_attempts, runner=self.runner,
-                                 runner_timeout=self.runner_timeout)
+                                 runner_timeout=self.runner_timeout, max_active_jobs=self.max_active_jobs)
         self.conn = open_db(self.settings)
         self.addCleanup(self.conn.close)
         self.workspace, self.op_key, self.viewer_key = self.make_workspace("demo")

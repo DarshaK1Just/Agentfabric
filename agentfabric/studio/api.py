@@ -26,7 +26,9 @@ from agentfabric.storage import SCHEMA_VERSION
 from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
 from . import connections as conns
 from . import contract_service as cs
+from . import actions as act
 from . import contracts as ctr
+from . import reconcile as rec
 from . import release as rel
 from .provider_adapters import load_providers
 from . import incidents as inc
@@ -137,6 +139,13 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             raise ApiError("idempotency_key_required", 400, "Provide an Idempotency-Key header (8-128 chars)")
         return key
 
+    def submit_job(conn, principal, kind, request, key, attempts=3):
+        return jobs.submit(conn, principal.workspace_id, kind, request, key, attempts, max_active=settings.max_active_jobs)
+
+    @app.exception_handler(jobs.QueueFull)
+    async def _queue_full(request, exc):
+        return _err(request, 429, "queue_full", "Too many queued or running jobs; wait for some to finish or cancel them")
+
     def run_or_404(conn, principal, run_id):
         row = conn.execute("SELECT * FROM runs WHERE id=? AND workspace_id=?", (run_id, principal.workspace_id)).fetchone()
         if row is None:
@@ -203,12 +212,11 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             "features": {"native_scenarios": True, "paired_evaluations": True, "regression_suites": True,
                          "external_ingestion": True, "otlp_traces": True, "incidents": True,
                          "isolated_reproduction": get_sandbox(settings).available()[0], "replay_verification": True, "evidence_export": True,
-                         "job_cancellation": False, "manual_reconciliation": False, "approvals": False,
+                         "job_cancellation": True, "manual_reconciliation": True, "approvals": True,
                          "postgres_execution": False, "server_sent_events": False},
             "unsupported_reasons": {
-                "job_cancellation": "Cancellation needs authorized, auditable handling of in-flight external effects; not implemented in this MVP.",
-                "manual_reconciliation": "Operator-supplied reconciliation evidence needs an authorization model; native scenarios reconcile only from independent provider ledgers.",
-                "approvals": "Release approval needs human sign-off on non-synthetic evidence; this build only reports eligibility for review.",
+                "release_approval": "Release approval needs human sign-off on non-synthetic evidence; this build only reports eligibility for review.",
+                "enforcement": "Action approvals bind only calls routed through the control boundary; passive observation cannot prevent an external action.",
                 "postgres_execution": "Distributed PostgreSQL execution is verified separately and not enabled for Studio jobs.",
                 "server_sent_events": "State is polled; SSE is deferred until polling is a measured bottleneck.",
                 "external_replay": "Externally observed executions are recorded, not replayable or controllable.",
@@ -325,6 +333,21 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         view["replayed"] = not created
         return JSONResponse(status_code=202 if created else 200, content=view)
 
+    @app.post("/v1/jobs/{job_id}/cancel", response_model=schemas.JobView, tags=["jobs"])
+    def cancel_job(job_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """Cancel a job. A queued job never starts. A running job stops at its next safe boundary (before the next
+        run of an evaluation); a single scenario run that has already started cannot be interrupted, and effects
+        already dispatched are never rolled back."""
+        try:
+            outcome, row = jobs.cancel(conn, principal.workspace_id, job_id)
+        except LookupError:
+            raise ApiError("not_found", 404, "Job not found") from None
+        except jobs.NotCancellable as exc:
+            raise ApiError("job_not_cancellable", 409, f"The job already finished ({exc})") from None
+        with tx(conn):
+            audit(conn, principal, "job.cancel", job_id, detail={"outcome": outcome})
+        return jobs.public(row)
+
     @app.post("/v1/jobs/scenario-runs", response_model=schemas.JobAccepted, status_code=202, tags=["jobs"])
     def submit_scenario_run(body: schemas.ScenarioRunRequest, principal=Depends(operator), key=Depends(idem),
                             conn=Depends(get_conn)):
@@ -334,7 +357,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             if original["scenario_id"] != body.scenario_id:
                 raise ApiError("scenario_mismatch", 422, "The run to reproduce belongs to another scenario")
         try:
-            job, created = jobs.submit(conn, principal.workspace_id, "scenario_run", body.model_dump(), key,
+            job, created = submit_job(conn, principal, "scenario_run", body.model_dump(), key,
                                        settings.max_attempts)
         except jobs.IdempotencyConflict:
             raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
@@ -353,7 +376,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             raise ApiError("empty_suite", 409, "Add at least one regression case before evaluating a release")
         request = {**body.model_dump(), "scenario_ids": suite}
         try:
-            job, created = jobs.submit(conn, principal.workspace_id, "evaluation", request, key, settings.max_attempts)
+            job, created = submit_job(conn, principal, "evaluation", request, key, settings.max_attempts)
         except jobs.IdempotencyConflict:
             raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
         if created:
@@ -484,7 +507,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         request = {"scenario_id": scenario_id, "revision": run["revision"], "role": "baseline",
                    "reproduces_run_id": run["id"]}
         try:
-            job, created = jobs.submit(conn, principal.workspace_id, "scenario_run", request, key, settings.max_attempts)
+            job, created = submit_job(conn, principal, "scenario_run", request, key, settings.max_attempts)
         except jobs.IdempotencyConflict:
             raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
         if created:
@@ -851,6 +874,119 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             raise ApiError("not_found", 404, "Release check not found")
         return rel.check_view(conn, row)
 
+    # ------------------------------------------------------------ runtime governance (Phase F)
+    actor = require("ingest", "operator")
+
+    def action_error(exc):
+        return ApiError(exc.code, exc.status, exc.message)
+
+    @app.post("/v1/action-policies", response_model=schemas.ActionPolicyView, status_code=201, tags=["governance"])
+    def create_action_policy(body: schemas.ActionPolicyCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row, created = act.register_policy(conn, principal.workspace_id, body.name, body.spec)
+        except act.ActionError as exc:
+            raise action_error(exc) from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "action_policy.register", row["id"], detail={"name": row["name"], "version": row["version"]})
+        return JSONResponse(status_code=201 if created else 200, content=act.policy_view(row))
+
+    @app.get("/v1/action-policies", response_model=schemas.ActionPolicyList, tags=["governance"])
+    def list_action_policies(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM action_policies WHERE workspace_id=? ORDER BY name, version DESC", (principal.workspace_id,)).fetchall()
+        return {"items": [act.policy_view(r, with_spec=False) for r in rows]}
+
+    @app.get("/v1/action-policies/{policy_id}", response_model=schemas.ActionPolicyView, tags=["governance"])
+    def get_action_policy(policy_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM action_policies WHERE id=? AND workspace_id=?", (policy_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Policy not found")
+        return act.policy_view(row)
+
+    @app.post("/v1/action-requests", response_model=schemas.ActionRequestView, status_code=201, tags=["governance"])
+    def create_action_request(body: schemas.ActionRequestCreate, principal=Depends(actor), key=Depends(idem), conn=Depends(get_conn)):
+        """Ask whether an action may be performed. The answer is allowed, denied or pending (needs a human)."""
+        policy = conn.execute("SELECT * FROM action_policies WHERE id=? AND workspace_id=?", (body.policy_id, principal.workspace_id)).fetchone()
+        if policy is None:
+            raise ApiError("not_found", 404, "Policy not found")
+        try:
+            row, created = act.create_request(conn, principal, policy, body.tool, body.environment, body.args, body.execution_ref, key)
+        except act.ActionError as exc:
+            raise action_error(exc) from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "action.request", row["id"], detail={"tool": row["tool"], "environment": row["environment"],
+                                                                           "status": row["status"], "rule": row["rule_id"]})
+        return JSONResponse(status_code=201 if created else 200, content=act.view(row))
+
+    @app.get("/v1/action-requests", response_model=schemas.ActionRequestList, tags=["governance"])
+    def list_action_requests(status: Optional[str] = Query(None, pattern="^(allowed|denied|pending|approved|rejected|expired|consumed)$"),
+                             limit: int = Query(50, ge=1, le=200), principal=Depends(reader), conn=Depends(get_conn)):
+        with tx(conn):
+            act._expire(conn, principal.workspace_id)
+        sql, args = "SELECT * FROM action_requests WHERE workspace_id=?", [principal.workspace_id]
+        if status:
+            sql, args = sql + " AND status=?", args + [status]
+        rows = conn.execute(sql + " ORDER BY created_at DESC LIMIT ?", (*args, limit)).fetchall()
+        return {"items": [act.view(r) for r in rows]}
+
+    @app.get("/v1/action-requests/{request_id}", response_model=schemas.ActionRequestView, tags=["governance"])
+    def get_action_request(request_id: str, principal=Depends(require("viewer", "operator", "ingest")), conn=Depends(get_conn)):
+        try:
+            row = act.get(conn, principal.workspace_id, request_id)
+        except act.ActionError as exc:
+            raise action_error(exc) from None
+        if principal.role == "ingest" and row["requested_by"] != principal.key_id:
+            raise ApiError("not_found", 404, "Action request not found")  # an agent sees only its own requests
+        return act.view(row)
+
+    @app.post("/v1/action-requests/{request_id}/decision", response_model=schemas.ActionRequestView, tags=["governance"])
+    def decide_action_request(request_id: str, body: schemas.ActionDecision, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row = act.decide(conn, principal, request_id, body.decision, body.note)
+        except act.ActionError as exc:
+            with tx(conn):
+                audit(conn, principal, "action.decision", request_id, "denied", detail={"code": exc.code})
+            raise action_error(exc) from None
+        with tx(conn):
+            audit(conn, principal, "action.decision", request_id, detail={"decision": body.decision})
+        return act.view(row)
+
+    @app.post("/v1/action-requests/{request_id}/consume", response_model=schemas.ActionRequestView, tags=["governance"])
+    def consume_action_request(request_id: str, body: schemas.ActionConsume, principal=Depends(actor), conn=Depends(get_conn)):
+        """Redeem an authorization once, for exactly the arguments that were authorized."""
+        try:
+            row = act.consume(conn, principal, request_id, body.args)
+        except act.ActionError as exc:
+            with tx(conn):
+                audit(conn, principal, "action.consume", request_id, "denied", detail={"code": exc.code})
+            raise action_error(exc) from None
+        with tx(conn):
+            audit(conn, principal, "action.consume", request_id)
+        return act.view(row)
+
+    @app.get("/v1/runs/{run_id}/uncertain-effects", response_model=schemas.UncertainEffects, tags=["governance"])
+    def run_uncertain_effects(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = run_or_404(conn, principal, run_id)
+        items = rec.uncertain_effects(ev.spec_from_row(row)) if row["journal_path"] and row["completed_at"] else []
+        done = conn.execute("SELECT * FROM reconciliations WHERE run_id=? ORDER BY created_at", (run_id,)).fetchall()
+        return {"items": [{**i, "reconciled": any(d["step_id"] == i["step_id"] and d["effect_key"] == i["effect_key"] for d in done)} for i in items],
+                "reconciled": [rec.view(d) for d in done]}
+
+    @app.post("/v1/runs/{run_id}/reconcile", response_model=schemas.ReconciliationView, status_code=201, tags=["governance"])
+    def reconcile_run(run_id: str, body: schemas.ReconcileCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        row = run_or_404(conn, principal, run_id)
+        try:
+            made = rec.reconcile(conn, principal, row, body.step_id, body.outcome, body.evidence, body.note)
+        except rec.ReconcileError as exc:
+            with tx(conn):
+                audit(conn, principal, "run.reconcile", run_id, "denied", detail={"code": exc.code, "step": body.step_id})
+            raise ApiError(exc.code, exc.status, exc.message) from None
+        with tx(conn):
+            audit(conn, principal, "run.reconcile", run_id, detail={"step": body.step_id, "outcome": body.outcome,
+                                                                    "evidence_source": body.evidence.get("source")})
+        return rec.view(made)
+
     @app.get("/v1/harnesses", response_model=schemas.HarnessList, tags=["reproduction"])
     def list_harnesses(principal=Depends(reader), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM harnesses WHERE workspace_id=? ORDER BY name, version DESC", (principal.workspace_id,)).fetchall()
@@ -906,7 +1042,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         if "isolated_runner" in view["missing_prerequisites"]:
             raise ApiError("runner_unavailable", 409, view["runner_reason"] or "The isolated runner is not available")
         try:
-            job, created = jobs.submit(conn, principal.workspace_id, "reproduction", {"case_id": case["id"]}, key, settings.max_attempts)
+            job, created = submit_job(conn, principal, "reproduction", {"case_id": case["id"]}, key, settings.max_attempts)
         except jobs.IdempotencyConflict:
             raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
         if created:
