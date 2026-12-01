@@ -278,3 +278,15 @@ interrupted effect remains uncertain and carries its runtime-generated key in
 No credentials are required by the fixture. The peer has the host user's
 filesystem and network privileges. Only operator-reviewed executables and
 arguments qualify for this profile. Untrusted execution remains unsupported.
+
+## Studio control plane (optional)
+
+`agentfabric.studio` adds a workspace-scoped HTTP control plane, a durable-job worker, four native
+fault-injected workloads, independent verification and evidence export on top of the unchanged
+standard-library runtime. See [docs/studio/architecture.md](docs/studio/architecture.md).
+
+```bash
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-studio.lock
+.venv/bin/python -m unittest discover -s tests -t .      # core + Studio tests
+make openapi                                              # regenerate docs/openapi.json
+```
