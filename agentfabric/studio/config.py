@@ -27,6 +27,7 @@ class Settings:
     store_content: bool = False
     runner: str = "disabled"
     runner_image: str = "agentfabric-runner:1"
+    runner_timeout: float = 20.0
 
     @property
     def control_db(self):
@@ -60,6 +61,7 @@ def load_settings(env=None):
         store_content=env.get("AGENTFABRIC_STORE_CONTENT", "0") == "1",
         runner=env.get("AGENTFABRIC_RUNNER", "disabled").strip().lower(),
         runner_image=env.get("AGENTFABRIC_RUNNER_IMAGE", "agentfabric-runner:1").strip(),
+        runner_timeout=float(env.get("AGENTFABRIC_RUNNER_TIMEOUT", "20")),
     )
 
 

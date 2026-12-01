@@ -23,7 +23,10 @@ from agentfabric.storage import SCHEMA_VERSION
 
 from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
 from . import connections as conns
+from . import incidents as inc
 from . import otlp
+from . import repro
+from .sandbox import get_sandbox
 from . import evals, jobs, schemas, verify, views
 from . import evidence as ev
 from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, audit, authenticate, create_key,
@@ -31,6 +34,7 @@ from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, 
 from .config import Settings, load_settings, production_problems
 from .db import MIGRATIONS, connect, open_db, tx
 from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
+from .ingest import chain_ok as ingest_chain_ok
 from .ingest import ingest as ingest_events
 from .journal_reader import JournalBusy, JournalReader
 from .revisions import REVISIONS, UnknownRevision, get_revision, list_revisions
@@ -187,8 +191,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                         "definition_schemas": [1, 2], "storage": "sqlite"},
             "scenarios": list(CATALOG), "revisions": list_revisions(),
             "worker": conns.worker_status(conn, settings),
+            "runner": {"mode": get_sandbox(settings).mode, "available": get_sandbox(settings).available()[0],
+                       "reason": None if get_sandbox(settings).available()[0] else get_sandbox(settings).available()[1]},
             "features": {"native_scenarios": True, "paired_evaluations": True, "regression_suites": True,
-                         "external_ingestion": True, "otlp_traces": True, "replay_verification": True, "evidence_export": True,
+                         "external_ingestion": True, "otlp_traces": True, "incidents": True,
+                         "isolated_reproduction": get_sandbox(settings).available()[0], "replay_verification": True, "evidence_export": True,
                          "job_cancellation": False, "manual_reconciliation": False, "approvals": False,
                          "postgres_execution": False, "server_sent_events": False},
             "unsupported_reasons": {
@@ -587,6 +594,160 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if row is None:
             raise ApiError("not_found", 404, "Execution not found")
         return execution_view(conn, row, with_events=True)
+
+    # ------------------------------------------------------------ incidents & reproduction
+    def incident_or_404(conn, principal, incident_id):
+        inc.sync(conn, principal.workspace_id)
+        row = conn.execute("SELECT * FROM incidents WHERE id=? AND workspace_id=?", (incident_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Incident not found")
+        return row
+
+    def incident_summary(row):
+        return {k: row[k] for k in ("id", "title", "classification", "severity", "status", "owner", "agent", "tool",
+                                    "error_type", "occurrence_count", "first_seen", "last_seen", "fingerprint",
+                                    "representative_execution_id")}
+
+    def repro_error(exc):
+        return ApiError(exc.code, exc.status, exc.message)
+
+    @app.get("/v1/incidents", response_model=schemas.IncidentList, tags=["incidents"])
+    def list_incidents(status: Optional[schemas.IncidentStatus] = None, classification: Optional[schemas.IncidentClass] = None,
+                       q: Optional[str] = Query(None, max_length=100), limit: int = Query(50, ge=1, le=200),
+                       principal=Depends(reader), conn=Depends(get_conn)):
+        inc.sync(conn, principal.workspace_id)
+        sql, args = "SELECT * FROM incidents WHERE workspace_id=?", [principal.workspace_id]
+        if status:
+            sql, args = sql + " AND status=?", args + [status]
+        if classification:
+            sql, args = sql + " AND classification=?", args + [classification]
+        if q:
+            like = f"%{q.lower()}%"
+            sql, args = sql + " AND (LOWER(title) LIKE ? OR LOWER(agent) LIKE ? OR LOWER(COALESCE(tool,'')) LIKE ?)", args + [like] * 3
+        rows = conn.execute(sql + " ORDER BY last_seen DESC, id LIMIT ?", args + [limit]).fetchall()
+        return {"items": [incident_summary(r) for r in rows]}
+
+    @app.get("/v1/incidents/{incident_id}", response_model=schemas.IncidentDetail, tags=["incidents"])
+    def get_incident(incident_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = incident_or_404(conn, principal, incident_id)
+        execution = conn.execute("SELECT * FROM external_executions WHERE id=?", (row["representative_execution_id"],)).fetchone()
+        events = inc.load_events(conn, execution["id"])
+        point = inc.failure_point(events)
+        sandbox = get_sandbox(settings)
+        fixtures = inc.build_fixtures(events, execution)
+        has_harness = conn.execute("SELECT 1 FROM harnesses WHERE workspace_id=? LIMIT 1", (principal.workspace_id,)).fetchone() is not None
+        facts = inc.hypotheses(conn, row, point, events, execution) if point else []
+        cases = conn.execute("SELECT * FROM repro_cases WHERE incident_id=? ORDER BY created_at DESC", (row["id"],)).fetchall()
+        runs = conn.execute("SELECT * FROM repro_runs WHERE case_id IN (SELECT id FROM repro_cases WHERE incident_id=?) "
+                            "ORDER BY created_at DESC LIMIT 10", (row["id"],)).fetchall()
+        latest = next((r for r in runs if r["status"] == "complete" and r["reproduced"] is not None), None)
+        if latest is not None:
+            reproduced = bool(latest["reproduced"])
+            facts.append({"id": "obs-reproduction", "kind": "observed", "confidence": None, "status": "observed",
+                          "statement": ("The failure condition was reproduced in an isolated run using the recorded tool responses "
+                                        f"(run {latest['id']}). This shows the condition recurs under those inputs; it does not by itself prove the root cause."
+                                        if reproduced else
+                                        f"The latest isolated run ({latest['id']}) did not reproduce the failure under the recorded tool responses."),
+                          "evidence": []})
+        timeline = inc.causal_timeline(events, point) if point else []
+        return {
+            **incident_summary(row), "classification_basis": json.loads(row["classification_basis_json"]),
+            "timeline": timeline,
+            "expected_vs_actual": {
+                "expected": None,
+                "actual": {"error_type": row["error_type"], "message": point["message"] if point else "", "tool": row["tool"]},
+                "missing_prerequisites": ["A verification contract that states the expected outcome (not yet available): without it the "
+                                          "expected result is unknown, so none is shown."]},
+            "hypotheses": facts,
+            "capabilities": inc.capability_matrix(ingest_chain_ok(conn, execution["id"]), fixtures, has_harness, sandbox.available()),
+            "executions": [{"id": r["id"], "external_id": r["external_id"], "status": r["status"], "started_at": r["started_at"]}
+                           for r in conn.execute("SELECT x.* FROM external_executions x JOIN incident_executions ie ON ie.execution_id=x.id "
+                                                 "WHERE ie.incident_id=? ORDER BY x.started_at DESC LIMIT 25", (row["id"],))],
+            "repro_cases": [repro.case_view(conn, c, settings) for c in cases],
+            "repro_runs": [repro.run_view(r) for r in runs],
+        }
+
+    @app.patch("/v1/incidents/{incident_id}", response_model=schemas.IncidentSummary, tags=["incidents"])
+    def patch_incident(incident_id: str, body: schemas.IncidentPatch, principal=Depends(operator), conn=Depends(get_conn)):
+        row = incident_or_404(conn, principal, incident_id)
+        changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        if not changes:
+            raise ApiError("nothing_to_change", 422, "Provide status, owner or severity")
+        with tx(conn):
+            for column, value in changes.items():
+                conn.execute(f"UPDATE incidents SET {column}=?, updated_at=? WHERE id=?", (value, now_iso(), row["id"]))
+            audit(conn, principal, "incident.update", row["id"], detail={k: v for k, v in changes.items() if k != "owner"})
+        return incident_summary(conn.execute("SELECT * FROM incidents WHERE id=?", (row["id"],)).fetchone())
+
+    @app.post("/v1/harnesses", response_model=schemas.HarnessView, status_code=201, tags=["reproduction"])
+    def create_harness(body: schemas.HarnessCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row, created = repro.register_harness(conn, principal.workspace_id, body.name, body.code)
+        except repro.ReproError as exc:
+            raise repro_error(exc) from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "harness.register", row["id"], detail={"name": row["name"], "version": row["version"]})
+        return JSONResponse(status_code=201 if created else 200, content=repro.harness_view(row))
+
+    @app.get("/v1/harnesses", response_model=schemas.HarnessList, tags=["reproduction"])
+    def list_harnesses(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM harnesses WHERE workspace_id=? ORDER BY name, version DESC", (principal.workspace_id,)).fetchall()
+        return {"items": [repro.harness_view(r) for r in rows]}
+
+    @app.get("/v1/harnesses/{harness_id}", response_model=schemas.HarnessView, tags=["reproduction"])
+    def get_harness(harness_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM harnesses WHERE id=? AND workspace_id=?", (harness_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Harness not found")
+        return repro.harness_view(row, with_code=True)
+
+    @app.post("/v1/incidents/{incident_id}/repro-cases", response_model=schemas.ReproCaseView, status_code=201, tags=["reproduction"])
+    def create_repro_case(incident_id: str, body: schemas.ReproCaseCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        row = incident_or_404(conn, principal, incident_id)
+        try:
+            case = repro.create_case(conn, principal.workspace_id, row, body.name, body.harness_id)
+        except repro.ReproError as exc:
+            raise repro_error(exc) from None
+        with tx(conn):
+            audit(conn, principal, "repro_case.create", case["id"], detail={"incident": row["id"]})
+        return repro.case_view(conn, case, settings)
+
+    def case_or_404(conn, principal, case_id):
+        row = conn.execute("SELECT * FROM repro_cases WHERE id=? AND workspace_id=?", (case_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Reproduction case not found")
+        return row
+
+    @app.get("/v1/repro-cases/{case_id}", response_model=schemas.ReproCaseView, tags=["reproduction"])
+    def get_repro_case(case_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return repro.case_view(conn, case_or_404(conn, principal, case_id), settings)
+
+    @app.post("/v1/repro-cases/{case_id}/runs", response_model=schemas.JobAccepted, status_code=202, tags=["reproduction"])
+    def run_repro_case(case_id: str, principal=Depends(operator), key=Depends(idem), conn=Depends(get_conn)):
+        case = case_or_404(conn, principal, case_id)
+        view = repro.case_view(conn, case, settings)
+        if "harness" in view["missing_prerequisites"]:
+            raise ApiError("harness_required", 409, "Attach a registered harness to this case first")
+        if "recorded_tool_responses" in view["missing_prerequisites"]:
+            raise ApiError("recorded_responses_required", 409, "The failing execution reported no tool responses to substitute")
+        if "isolated_runner" in view["missing_prerequisites"]:
+            raise ApiError("runner_unavailable", 409, view["runner_reason"] or "The isolated runner is not available")
+        try:
+            job, created = jobs.submit(conn, principal.workspace_id, "reproduction", {"case_id": case["id"]}, key, settings.max_attempts)
+        except jobs.IdempotencyConflict:
+            raise ApiError("idempotency_conflict", 409, "Idempotency-Key was already used for a different request") from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "repro_case.run", job["id"], detail={"case": case["id"]})
+        return _accepted(job, created)
+
+    @app.get("/v1/repro-runs/{run_id}", response_model=schemas.ReproRunView, tags=["reproduction"])
+    def get_repro_run(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM repro_runs WHERE id=? AND workspace_id=?", (run_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Reproduction run not found")
+        return repro.run_view(row)
 
     # ------------------------------------------------------------ audit
     @app.get("/v1/audit", response_model=schemas.AuditList, tags=["meta"])

@@ -51,6 +51,9 @@ def execute_job(conn, settings, job, worker_id):
         return run_scenario_job(conn, settings, job, request)
     if job["kind"] == "evaluation":
         return run_evaluation_job(conn, settings, job, request, renew)
+    if job["kind"] == "reproduction":
+        from .repro import run_reproduction_job
+        return run_reproduction_job(conn, settings, job, request)
     raise ValueError("unknown job kind")
 
 
