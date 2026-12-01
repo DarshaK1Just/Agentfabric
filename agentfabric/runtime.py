@@ -7,6 +7,7 @@ import os
 import threading
 from typing import Any, Callable
 
+from .capabilities import LocalCapabilities
 from .codec import clone, identifier
 from .errors import InvalidTransition, RuntimeBusy, ToolUnavailable, ValidationError
 from .state import effect_key, reduce_event
@@ -64,22 +65,25 @@ class ToolRegistry:
 class Runtime:
     """A synchronous local runner. Use a context manager to release ownership."""
 
-    def __init__(self, path, registry=None, *, existing_only=False):
-        self._setup(registry)
+    def __init__(self, path, registry=None, *, existing_only=False, capabilities=None):
+        self._setup(registry, capabilities)
         self._store = Store(path, existing_only=existing_only)
 
     @classmethod
-    def from_store(cls, store, registry=None):
+    def from_store(cls, store, registry=None, *, capabilities=None):
         """Take ownership of an explicitly opened journal, using the same execution loop."""
         runtime = cls.__new__(cls)
-        runtime._setup(registry)
+        runtime._setup(registry, capabilities)
         store._check()
         runtime._store = store
         return runtime
 
-    def _setup(self, registry):
+    def _setup(self, registry, capabilities=None):
         if registry is not None and not isinstance(registry, ToolRegistry):
             raise ValidationError("registry must be a ToolRegistry")
+        if capabilities is not None and not isinstance(capabilities, LocalCapabilities):
+            raise ValidationError("capabilities must be LocalCapabilities")
+        self.capabilities = capabilities
         self.registry = registry if registry is not None else ToolRegistry()
         self._busy = threading.Lock()
         self._pid = os.getpid()
@@ -168,27 +172,40 @@ class Runtime:
             while state["status"] not in TERMINAL and state["status"] != "uncertain":
                 step = next(item for item in state["definition"]["steps"]
                             if state["steps"][item["id"]]["status"] == "pending")
-                tool = self.registry._resolve(step)  # Preflight before durable intent.
+                governed = state["definition"]["schema_version"] == 2
+                if governed:
+                    dispatch = self.capabilities._prepare(namespace, step) if self.capabilities else None
+                    if dispatch is None:
+                        return self._append(state, "CapabilityRejected", {"step_id": step["id"]})
+                else:
+                    tool = self.registry._resolve(step)
                 key = effect_key(state, step["id"]) if step["kind"] == "effect" else None
                 event = "EffectIntent" if key is not None else "PureStarted"
                 payload = {"step_id": step["id"]}
                 if key is not None:
                     payload["effect_key"] = key
                 state = self._append(state, event, payload)
-                context = ToolContext(
-                    namespace=namespace, run_id=run_id, step_id=step["id"],
-                    inputs=deepcopy(state["inputs"]), args=deepcopy(step["args"]),
-                    outputs={name: deepcopy(value["result"]) for name, value in state["steps"].items()
-                             if value["status"] == "succeeded"}, effect_key=key,
-                    attempt=state["steps"][step["id"]]["attempt"],
-                )
+                if not governed:
+                    context = ToolContext(
+                        namespace=namespace, run_id=run_id, step_id=step["id"],
+                        inputs=deepcopy(state["inputs"]), args=deepcopy(step["args"]),
+                        outputs={name: deepcopy(value["result"]) for name, value in state["steps"].items()
+                                 if value["status"] == "succeeded"}, effect_key=key,
+                        attempt=state["steps"][step["id"]]["attempt"],
+                    )
                 # Never catch persistence failures as if they were provider errors.
                 # A crash/commit failure after this call leaves its intent recoverable.
                 try:
-                    result = clone(tool.handler(context))
+                    if not governed:
+                        result = tool.handler(context)
+                    elif key is None:
+                        result = dispatch()
+                    else:
+                        result = dispatch(effect_key=state["steps"][step["id"]]["effect_key"])
+                    result = clone(result)
                 except Exception as exc:
                     event = "EffectUncertain" if key is not None else "StepFailed"
-                    state = self._append(state, event, {"step_id": step["id"], "error": self._error(exc)})
+                    state = self._append(state, event, {"step_id": step["id"], "error": {"type": "AdapterError"} if governed else self._error(exc)})
                     break
                 state = self._append(state, "StepSucceeded", {"step_id": step["id"], "result": result})
                 completed += 1

@@ -113,11 +113,11 @@ def identifier(value, label="identifier"):
 
 
 def validate_definition(value):
-    """Return a detached normalized schema-v1 sequential workflow definition."""
+    """Return a detached normalized sequential workflow definition."""
     canonical(value)
     if type(value) is not dict or set(value) != _DEFINITION_FIELDS:
         raise ValidationError("Definition has invalid fields")
-    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+    if type(value["schema_version"]) is not int or value["schema_version"] not in (1, 2):
         raise ValidationError("Unsupported definition schema version")
     identifier(value["name"], "workflow name")
     identifier(value["version"], "workflow version")
@@ -143,6 +143,6 @@ def validate_definition(value):
             "kind": step["kind"], "args": step.get("args", {}),
         })
     return clone({
-        "schema_version": 1, "name": value["name"], "version": value["version"],
+        "schema_version": value["schema_version"], "name": value["name"], "version": value["version"],
         "steps": normalized_steps,
     })
