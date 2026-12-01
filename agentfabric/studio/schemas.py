@@ -95,7 +95,7 @@ class Ready(BaseModel):
 
 class JobView(BaseModel):
     id: str
-    kind: Literal["scenario_run", "evaluation"]
+    kind: Literal["scenario_run", "evaluation", "reproduction"]
     status: JobStatus
     attempts: int
     max_attempts: int
@@ -352,6 +352,7 @@ class WorkerStatus(BaseModel):
 class Capabilities(BaseModel):
     api_version: str
     fixture_version: str
+    runner: dict[str, Any]
     runtime: dict[str, Any]
     scenarios: list[str]
     revisions: list[RegisteredRevision]
@@ -386,3 +387,107 @@ class EvaluationReport(BaseModel):
     runs: list[dict[str, Any]]
 
     model_config = ConfigDict(populate_by_name=True)
+
+
+# ---- incidents and reproduction
+IncidentClass = Literal["authorization", "infrastructure", "model", "data", "tool", "unknown"]
+IncidentSeverity = Literal["Critical", "High", "Medium"]
+IncidentStatus = Literal["open", "investigating", "resolved", "ignored"]
+
+
+class IncidentSummary(BaseModel):
+    id: str
+    title: str
+    classification: IncidentClass
+    severity: IncidentSeverity
+    status: IncidentStatus
+    owner: Optional[str]
+    agent: str
+    tool: Optional[str]
+    error_type: str
+    occurrence_count: int
+    first_seen: str
+    last_seen: str
+    fingerprint: str
+    representative_execution_id: str
+
+
+class IncidentList(BaseModel):
+    items: list[IncidentSummary]
+
+
+class IncidentPatch(Strict):
+    status: Optional[IncidentStatus] = None
+    owner: Optional[str] = Field(default=None, max_length=80)
+    severity: Optional[IncidentSeverity] = None
+
+
+class HarnessCreate(Strict):
+    name: str = Field(min_length=1, max_length=64)
+    code: str = Field(min_length=1, max_length=70000)
+
+
+class HarnessView(BaseModel):
+    id: str
+    name: str
+    version: int
+    language: Literal["python"]
+    code_digest: str
+    created_at: str
+    immutable: Literal[True]
+    code: Optional[str] = None
+
+
+class HarnessList(BaseModel):
+    items: list[HarnessView]
+
+
+class ReproCaseCreate(Strict):
+    name: str = Field(min_length=1, max_length=64)
+    harness_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class ReproCaseView(BaseModel):
+    id: str
+    incident_id: str
+    name: str
+    harness_id: Optional[str]
+    fixtures_digest: str
+    tool_responses: int
+    expected: dict[str, Any]
+    source_execution_id: str
+    created_at: str
+    runnable: bool
+    missing_prerequisites: list[str]
+    runner_reason: Optional[str]
+    last_run: Optional[dict[str, Any]]
+
+
+class ReproRunView(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    case_id: str
+    status: Literal["running", "complete", "failed"]
+    job_id: Optional[str]
+    harness_digest: Optional[str]
+    fixtures_digest: Optional[str]
+    image: Optional[str]
+    reproduced: Optional[bool]
+    error_code: Optional[str]
+    evidence_digest: Optional[str]
+    created_at: str
+    completed_at: Optional[str]
+    trusted: bool
+    verdict: Optional[dict[str, Any]]
+    isolation: Optional[dict[str, Any]]
+
+
+class IncidentDetail(IncidentSummary):
+    classification_basis: dict[str, Any]
+    timeline: list[dict[str, Any]]
+    expected_vs_actual: dict[str, Any]
+    hypotheses: list[dict[str, Any]]
+    capabilities: dict[str, Any]
+    executions: list[dict[str, Any]]
+    repro_cases: list[ReproCaseView]
+    repro_runs: list[ReproRunView]

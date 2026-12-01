@@ -31,13 +31,16 @@ SCENARIOS = ("refund", "unknown", "scope", "crash")
 class StudioCase(unittest.TestCase):
     lease_seconds = 30.0
     max_attempts = 3
+    runner = "disabled"
+    runner_timeout = 20.0
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data_dir = Path(tmp.name)
         self.settings = Settings(data_dir=self.data_dir, lease_seconds=self.lease_seconds, poll_interval=0.05,
-                                 max_attempts=self.max_attempts)
+                                 max_attempts=self.max_attempts, runner=self.runner,
+                                 runner_timeout=self.runner_timeout)
         self.conn = open_db(self.settings)
         self.addCleanup(self.conn.close)
         self.workspace, self.op_key, self.viewer_key = self.make_workspace("demo")
@@ -55,7 +58,8 @@ class StudioCase(unittest.TestCase):
 
     def start_worker(self, **env):
         proc_env = dict(os.environ, PYTHONPATH=str(ROOT), AGENTFABRIC_LEASE_SECONDS=str(self.lease_seconds),
-                        AGENTFABRIC_POLL_INTERVAL="0.05", AGENTFABRIC_MAX_ATTEMPTS=str(self.max_attempts), **env)
+                        AGENTFABRIC_POLL_INTERVAL="0.05", AGENTFABRIC_MAX_ATTEMPTS=str(self.max_attempts), AGENTFABRIC_RUNNER=self.runner,
+                        AGENTFABRIC_RUNNER_TIMEOUT=str(self.runner_timeout), **env)
         proc = subprocess.Popen([sys.executable, "-m", "agentfabric.studio.worker", "--data-dir", str(self.data_dir)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=proc_env, cwd=ROOT)
         self.workers.append(proc)
