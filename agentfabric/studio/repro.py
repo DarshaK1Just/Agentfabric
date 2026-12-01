@@ -88,6 +88,63 @@ def create_case(conn, workspace_id, incident, name, harness_id):
     return conn.execute("SELECT * FROM repro_cases WHERE id=?", (case_id,)).fetchone()
 
 
+TOOL = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def validate_responses(responses):
+    if not isinstance(responses, list) or not 1 <= len(responses) <= 50:
+        raise ReproError("invalid_fixtures", message="Provide between 1 and 50 recorded tool responses")
+    cleaned = []
+    for index, item in enumerate(responses):
+        if not isinstance(item, dict) or set(item) - {"tool", "args", "result", "error", "order"}:
+            raise ReproError("invalid_fixtures", message=f"Response {index} has unsupported fields")
+        if not isinstance(item.get("tool"), str) or not TOOL.match(item["tool"]):
+            raise ReproError("invalid_fixtures", message=f"Response {index} needs a valid tool name")
+        if not isinstance(item.get("args", {}), dict):
+            raise ReproError("invalid_fixtures", message=f"Response {index}: args must be an object")
+        error = item.get("error")
+        if error is not None and not (isinstance(error, dict) and isinstance(error.get("type"), str)
+                                      and isinstance(error.get("message", ""), str)):
+            raise ReproError("invalid_fixtures", message=f"Response {index}: error needs a type and message")
+        if "result" not in item and error is None:
+            raise ReproError("invalid_fixtures", message=f"Response {index} needs a result or an error")
+        cleaned.append({"tool": item["tool"], "args": item.get("args", {}), "order": index,
+                        **({"result": item["result"]} if "result" in item else {}),
+                        **({"error": {"type": error["type"][:60], "message": error.get("message", "")[:500]}} if error else {})})
+    if len(json.dumps(cleaned)) > 65536:
+        raise ReproError("invalid_fixtures", message="Fixtures are limited to 64 KB")
+    return cleaned
+
+
+def create_version(conn, workspace_id, parent, responses, expected, note):
+    """Fixtures and the expected failure condition are immutable. Editing creates a NEW version; earlier versions and
+    their runs stay exactly as they were, and their results stop counting for the incident."""
+    cleaned = validate_responses(responses)
+    old = json.loads(parent["expected_json"])
+    if expected is not None:
+        if not isinstance(expected, dict) or not isinstance(expected.get("error_type"), str) or not expected["error_type"].strip() \
+                or not isinstance(expected.get("pattern"), str) or not expected["pattern"].strip():
+            raise ReproError("invalid_expected", message="expected needs error_type and pattern")
+        old = {"error_type": expected["error_type"].strip()[:120], "pattern": normalize_message(expected["pattern"]),
+               "tool": expected.get("tool") if isinstance(expected.get("tool"), str) else old.get("tool")}
+    fixtures = json.loads(parent["fixtures_json"])
+    fixtures = {**fixtures, "tool_responses": cleaned, "has_responses": any("result" in r for r in cleaned),
+                "edited_from": parent["id"], "note": "Edited by a user; originally recorded from the failing execution."}
+    version = parent["version"] + 1
+    case_id = new_id("case")
+    with tx(conn):
+        latest = conn.execute("SELECT id FROM repro_cases WHERE parent_case_id=?", (parent["id"],)).fetchone()
+        if latest is not None:
+            raise ReproError("not_latest_version", 409, "Edit the latest version of this case")
+        conn.execute(
+            "INSERT INTO repro_cases(id,workspace_id,incident_id,name,harness_id,fixtures_json,fixtures_digest,expected_json,"
+            "source_execution_id,created_at,version,parent_case_id,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (case_id, workspace_id, parent["incident_id"], parent["name"], parent["harness_id"], json.dumps(fixtures, sort_keys=True),
+             sha256_json(fixtures), json.dumps(old, sort_keys=True), parent["source_execution_id"], now_iso(), version,
+             parent["id"], (note or None)))
+    return conn.execute("SELECT * FROM repro_cases WHERE id=?", (case_id,)).fetchone()
+
+
 def case_view(conn, row, settings):
     fixtures = json.loads(row["fixtures_json"])
     runner_ok, runner_reason = get_sandbox(settings).available()
@@ -105,6 +162,10 @@ def case_view(conn, row, settings):
         "fixtures_digest": row["fixtures_digest"], "tool_responses": len(fixtures["tool_responses"]),
         "expected": json.loads(row["expected_json"]), "source_execution_id": row["source_execution_id"],
         "created_at": row["created_at"], "runnable": not missing, "missing_prerequisites": missing,
+        "version": row["version"], "parent_case_id": row["parent_case_id"], "note": row["note"],
+        "responses": fixtures["tool_responses"],
+        "superseded_by": (lambda r: r["id"] if r else None)(
+            conn.execute("SELECT id FROM repro_cases WHERE parent_case_id=? ORDER BY created_at DESC LIMIT 1", (row["id"],)).fetchone()),
         "runner_reason": None if runner_ok else runner_reason,
         "last_run": None if last is None else {"id": last["id"], "status": last["status"],
                                                 "reproduced": None if last["reproduced"] is None else bool(last["reproduced"]),

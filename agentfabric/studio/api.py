@@ -623,7 +623,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             sql, args = sql + " AND classification=?", args + [classification]
         if q:
             like = f"%{q.lower()}%"
-            sql, args = sql + " AND (LOWER(title) LIKE ? OR LOWER(agent) LIKE ? OR LOWER(COALESCE(tool,'')) LIKE ?)", args + [like] * 3
+            sql, args = (sql + " AND (LOWER(title) LIKE ? OR LOWER(agent) LIKE ? OR LOWER(COALESCE(tool,'')) LIKE ? OR "
+                         "LOWER(error_type) LIKE ? OR LOWER(error_pattern) LIKE ? OR LOWER(classification) LIKE ? OR "
+                         "LOWER(COALESCE(owner,'')) LIKE ?)"), args + [like] * 7
         rows = conn.execute(sql + " ORDER BY last_seen DESC, id LIMIT ?", args + [limit]).fetchall()
         return {"items": [incident_summary(r) for r in rows]}
 
@@ -640,7 +642,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         cases = conn.execute("SELECT * FROM repro_cases WHERE incident_id=? ORDER BY created_at DESC", (row["id"],)).fetchall()
         runs = conn.execute("SELECT * FROM repro_runs WHERE case_id IN (SELECT id FROM repro_cases WHERE incident_id=?) "
                             "ORDER BY created_at DESC LIMIT 10", (row["id"],)).fetchall()
-        latest = next((r for r in runs if r["status"] == "complete" and r["reproduced"] is not None), None)
+        superseded = {c["id"] for c in cases if conn.execute("SELECT 1 FROM repro_cases WHERE parent_case_id=?", (c["id"],)).fetchone()}
+        latest = next((r for r in runs if r["case_id"] not in superseded and r["status"] == "complete" and r["reproduced"] is not None), None)
         if latest is not None:
             reproduced = bool(latest["reproduced"])
             facts.append({"id": "obs-reproduction", "kind": "observed", "confidence": None, "status": "observed",
@@ -664,7 +667,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                            for r in conn.execute("SELECT x.* FROM external_executions x JOIN incident_executions ie ON ie.execution_id=x.id "
                                                  "WHERE ie.incident_id=? ORDER BY x.started_at DESC LIMIT 25", (row["id"],))],
             "repro_cases": [repro.case_view(conn, c, settings) for c in cases],
-            "repro_runs": [repro.run_view(r) for r in runs],
+            "repro_runs": [{**repro.run_view(r), "superseded": r["case_id"] in superseded} for r in runs],
         }
 
     @app.patch("/v1/incidents/{incident_id}", response_model=schemas.IncidentSummary, tags=["incidents"])
@@ -718,6 +721,17 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if row is None:
             raise ApiError("not_found", 404, "Reproduction case not found")
         return row
+
+    @app.post("/v1/repro-cases/{case_id}/versions", response_model=schemas.ReproCaseView, status_code=201, tags=["reproduction"])
+    def new_repro_case_version(case_id: str, body: schemas.ReproCaseVersionCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        parent = case_or_404(conn, principal, case_id)
+        try:
+            made = repro.create_version(conn, principal.workspace_id, parent, body.tool_responses, body.expected, body.note)
+        except repro.ReproError as exc:
+            raise repro_error(exc) from None
+        with tx(conn):
+            audit(conn, principal, "repro_case.new_version", made["id"], detail={"parent": parent["id"], "version": made["version"]})
+        return repro.case_view(conn, made, settings)
 
     @app.get("/v1/repro-cases/{case_id}", response_model=schemas.ReproCaseView, tags=["reproduction"])
     def get_repro_case(case_id: str, principal=Depends(reader), conn=Depends(get_conn)):

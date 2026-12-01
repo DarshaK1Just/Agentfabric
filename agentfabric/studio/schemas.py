@@ -447,6 +447,12 @@ class ReproCaseCreate(Strict):
     harness_id: Optional[str] = Field(default=None, max_length=64)
 
 
+class ReproCaseVersionCreate(Strict):
+    tool_responses: list[dict[str, Any]] = Field(min_length=1, max_length=50)
+    expected: Optional[dict[str, Any]] = None
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
 class ReproCaseView(BaseModel):
     id: str
     incident_id: str
@@ -461,6 +467,11 @@ class ReproCaseView(BaseModel):
     missing_prerequisites: list[str]
     runner_reason: Optional[str]
     last_run: Optional[dict[str, Any]]
+    version: int
+    parent_case_id: Optional[str]
+    superseded_by: Optional[str]
+    note: Optional[str]
+    responses: list[dict[str, Any]]
 
 
 class ReproRunView(BaseModel):
@@ -481,6 +492,7 @@ class ReproRunView(BaseModel):
     verdict: Optional[dict[str, Any]]
     isolation: Optional[dict[str, Any]]
     attestation: Optional[dict[str, Any]] = None
+    superseded: bool = False
 
 
 class IncidentDetail(IncidentSummary):

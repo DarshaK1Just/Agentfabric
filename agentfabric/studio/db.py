@@ -144,6 +144,13 @@ MIGRATIONS = [
         payload_json TEXT, reproduced INTEGER, evidence_digest TEXT, error_code TEXT,
         created_at TEXT NOT NULL, completed_at TEXT);
     """, {"foreign_keys_off": True}),
+    # --- 3: reproduction cases are immutable versions; editing fixtures or the expected condition creates a new one
+    """
+    ALTER TABLE repro_cases ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE repro_cases ADD COLUMN parent_case_id TEXT REFERENCES repro_cases(id);
+    ALTER TABLE repro_cases ADD COLUMN note TEXT;
+    CREATE INDEX repro_cases_incident ON repro_cases(incident_id, created_at);
+    """,
 ]
 
 
