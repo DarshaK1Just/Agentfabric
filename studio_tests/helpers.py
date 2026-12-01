@@ -11,8 +11,49 @@ import unittest
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-HAVE_STUDIO = all(importlib.util.find_spec(m) for m in ("fastapi", "uvicorn", "httpx", "pydantic"))
+ROOT = Path(__file__).resolve().parents[1]
+
+# In the dependency-enabled workflow every optional dependency is REQUIRED: a missing one must fail loudly,
+# never skip. Locally, missing extras skip so a contributor without Docker or OpenTelemetry can still run the rest.
+REQUIRE_FULL = os.environ.get("AGENTFABRIC_REQUIRE_FULL") == "1"
+
+
+def has_module(name):
+    """True if ``name`` imports. (``find_spec`` on a dotted name imports its parent and can raise.)"""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def requires(check, reason):
+    """Class decorator: skip (or, under AGENTFABRIC_REQUIRE_FULL, FAIL) when ``check()`` is false.
+
+    ``check`` is evaluated lazily when the class is set up, never at import time.
+    """
+    def decorate(cls):
+        original = cls.__dict__.get("setUpClass")
+
+        @classmethod
+        def setUpClass(klass):
+            if not check():
+                if REQUIRE_FULL:
+                    raise AssertionError(f"required prerequisite missing: {reason}")
+                raise unittest.SkipTest(reason)
+            if original is not None:
+                original.__func__(klass)
+            else:
+                super(cls, klass).setUpClass()
+        cls.setUpClass = setUpClass
+        return cls
+    return decorate
+
+
+HAVE_STUDIO = all(has_module(m) for m in ("fastapi", "uvicorn", "httpx", "pydantic"))
+HAVE_OTEL = has_module("opentelemetry") and has_module("opentelemetry.sdk") and \
+    has_module("opentelemetry.exporter.otlp.proto.http")
+studio_required = requires(lambda: HAVE_STUDIO, "install requirements-studio.lock")
+otel_required = requires(lambda: HAVE_STUDIO and HAVE_OTEL, "install requirements-otel-test.lock")
 
 if HAVE_STUDIO:
     from fastapi.testclient import TestClient
@@ -27,7 +68,7 @@ WEAK_CANDIDATE = "candidate/governed-v1.1"
 SCENARIOS = ("refund", "unknown", "scope", "crash")
 
 
-@unittest.skipUnless(HAVE_STUDIO, "install the 'studio' extra to run Studio tests")
+@studio_required
 class StudioCase(unittest.TestCase):
     lease_seconds = 30.0
     max_attempts = 3

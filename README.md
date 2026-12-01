@@ -287,6 +287,7 @@ standard-library runtime. See [docs/studio/architecture.md](docs/studio/architec
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-studio.lock
-.venv/bin/python -m unittest discover -s tests -t .      # core + Studio tests
+make verify        # core runtime tests: standard library only, no installs
+make studio-test   # Studio tests; every optional dependency is REQUIRED here (missing => failure, not skip)
 make openapi                                              # regenerate docs/openapi.json
 ```

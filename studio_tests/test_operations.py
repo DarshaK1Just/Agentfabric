@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .helpers import BASELINE, CANDIDATE, HAVE_STUDIO, ROOT, StudioCase
+from .helpers import BASELINE, CANDIDATE, HAVE_STUDIO, ROOT, StudioCase, studio_required
 
 if HAVE_STUDIO:
     from fastapi.testclient import TestClient
@@ -51,7 +51,7 @@ class ReadinessTests(StudioCase):
         self.assertNotIn(str(self.data_dir), response.text)  # no paths leak to unauthenticated callers
 
 
-@unittest.skipUnless(HAVE_STUDIO, "install the 'studio' extra to run Studio tests")
+@studio_required
 class ProductionGuardTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=ROOT))  # not under /tmp
@@ -88,7 +88,7 @@ class ProductionGuardTests(unittest.TestCase):
         self.assertIn("Refusing to start in production", result.stderr)
 
 
-@unittest.skipUnless(HAVE_STUDIO, "install the 'studio' extra to run Studio tests")
+@studio_required
 class DoctorTests(unittest.TestCase):
     def test_doctor_passes_on_a_fresh_install_and_warns_about_the_missing_worker(self):
         with tempfile.TemporaryDirectory() as tmp:

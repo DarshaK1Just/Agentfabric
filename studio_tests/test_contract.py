@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .helpers import HAVE_STUDIO, ROOT
+from .helpers import HAVE_STUDIO, ROOT, studio_required
 
 if HAVE_STUDIO:
     from agentfabric.studio.api import create_app
     from agentfabric.studio.config import Settings
 
 
-@unittest.skipUnless(HAVE_STUDIO, "install the 'studio' extra to run Studio tests")
+@studio_required
 class ContractTests(unittest.TestCase):
     def test_committed_openapi_matches_the_running_app(self):
         with tempfile.TemporaryDirectory() as tmp:
