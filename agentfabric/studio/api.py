@@ -25,6 +25,7 @@ from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
 from . import connections as conns
 from . import contract_service as cs
 from . import contracts as ctr
+from . import release as rel
 from .provider_adapters import load_providers
 from . import incidents as inc
 from . import otlp
@@ -751,6 +752,71 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                                     body.candidate_execution_ids, app.state.providers, body.min_pairs)
         except ctr.ContractError as exc:
             raise contract_error(exc) from None
+
+    # ------------------------------------------------------------ release assurance (Phase E)
+    def release_error(exc):
+        status = {"not_found": 404}.get(exc.code, getattr(exc, "status", 422))
+        return ApiError(exc.code, status, exc.message)
+
+    def version_or_404(conn, principal, version_id):
+        row = conn.execute("SELECT * FROM agent_versions WHERE id=? AND workspace_id=?", (version_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Agent version not found")
+        return row
+
+    @app.post("/v1/agent-versions", response_model=schemas.AgentVersionView, status_code=201, tags=["release"])
+    def create_agent_version(body: schemas.AgentVersionCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row, created = rel.register_version(conn, principal.workspace_id, body.agent, body.revision, body.commit_sha,
+                                                body.config_digest, body.artifact_digest, body.label)
+        except rel.ReleaseError as exc:
+            raise release_error(exc) from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "agent_version.register", row["id"], detail={"agent": row["agent"], "revision": row["revision"]})
+        return JSONResponse(status_code=201 if created else 200, content=rel.version_view(row))
+
+    @app.get("/v1/agent-versions", response_model=schemas.AgentVersionList, tags=["release"])
+    def list_agent_versions(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM agent_versions WHERE workspace_id=? ORDER BY agent, created_at DESC", (principal.workspace_id,)).fetchall()
+        return {"items": [rel.version_view(r) for r in rows]}
+
+    @app.post("/v1/suites", response_model=schemas.SuiteView, status_code=201, tags=["release"])
+    def create_suite(body: schemas.SuiteCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        try:
+            row, created = rel.register_suite(conn, principal.workspace_id, body.name, body.spec)
+        except rel.ReleaseError as exc:
+            raise release_error(exc) from None
+        if created:
+            with tx(conn):
+                audit(conn, principal, "suite.register", row["id"], detail={"name": row["name"], "version": row["version"]})
+        return JSONResponse(status_code=201 if created else 200, content=rel.suite_view(row))
+
+    @app.get("/v1/suites", response_model=schemas.SuiteList, tags=["release"])
+    def list_suites(principal=Depends(reader), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT * FROM suites WHERE workspace_id=? ORDER BY name, version DESC", (principal.workspace_id,)).fetchall()
+        return {"items": [rel.suite_view(r) for r in rows]}
+
+    @app.post("/v1/release-checks", response_model=schemas.ReleaseCheckView, status_code=201, tags=["release"])
+    def create_release_check(body: schemas.ReleaseCheckCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        suite = conn.execute("SELECT * FROM suites WHERE id=? AND workspace_id=?", (body.suite_id, principal.workspace_id)).fetchone()
+        if suite is None:
+            raise ApiError("not_found", 404, "Suite not found")
+        candidate = version_or_404(conn, principal, body.candidate_version_id)
+        baseline = version_or_404(conn, principal, body.baseline_version_id) if body.baseline_version_id else None
+        if baseline is not None and baseline["agent"] != candidate["agent"]:
+            raise ApiError("invalid_pair", 422, "Baseline and candidate must be versions of the same agent")
+        try:
+            return rel.create_check(conn, principal.workspace_id, suite, candidate, baseline, app.state.providers)
+        except (rel.ReleaseError, ctr.ContractError) as exc:
+            raise release_error(exc) from None
+
+    @app.get("/v1/release-checks/{check_id}", response_model=schemas.ReleaseCheckView, tags=["release"])
+    def get_release_check(check_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM release_checks WHERE id=? AND workspace_id=?", (check_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Release check not found")
+        return rel.check_view(conn, row)
 
     @app.get("/v1/harnesses", response_model=schemas.HarnessList, tags=["reproduction"])
     def list_harnesses(principal=Depends(reader), conn=Depends(get_conn)):
