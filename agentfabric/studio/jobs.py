@@ -20,8 +20,13 @@ class StaleLease(Exception):
     """This worker no longer owns the job (lease expired and was reassigned)."""
 
 
-def submit(conn, workspace_id, kind, request, idempotency_key, max_attempts=3):
-    """Insert a job once per ``(workspace, idempotency_key)``. Returns ``(job_row, created)``."""
+class QueueFull(Exception):
+    """Backpressure: the workspace already has the maximum number of queued or running jobs."""
+
+
+def submit(conn, workspace_id, kind, request, idempotency_key, max_attempts=3, max_active=None):
+    """Insert a job once per ``(workspace, idempotency_key)``. Returns ``(job_row, created)``.
+    A replay of an existing job is always answered; only NEW work is refused when the queue is full."""
     request_hash = sha256_json({"kind": kind, "request": request})
     with tx(conn):
         existing = conn.execute("SELECT * FROM jobs WHERE workspace_id=? AND idempotency_key=?",
@@ -30,6 +35,11 @@ def submit(conn, workspace_id, kind, request, idempotency_key, max_attempts=3):
             if existing["request_hash"] != request_hash:
                 raise IdempotencyConflict(idempotency_key)
             return existing, False
+        if max_active is not None:
+            active = conn.execute("SELECT COUNT(*) FROM jobs WHERE workspace_id=? AND status IN ('queued','running')",
+                                  (workspace_id,)).fetchone()[0]
+            if active >= max_active:
+                raise QueueFull(workspace_id)
         job_id = new_id("job")
         stamp = now_iso()
         conn.execute(
@@ -118,6 +128,45 @@ def finish_error(conn, job_id, worker_id, epoch, error_code, *, retryable):
         return status
 
 
+class JobCancelled(Exception):
+    """Raised inside a running job at a safe boundary when cancellation was requested."""
+
+
+class NotCancellable(Exception):
+    pass
+
+
+def cancel(conn, workspace_id, job_id):
+    """Cancel a job. Returns ``(outcome, row)`` with outcome ``cancelled`` (never started), ``cancel_requested``
+    (running: honoured at the next safe boundary; effects already dispatched are NOT rolled back) or
+    ``already_requested``. Raises NotCancellable for a finished job and LookupError when unknown."""
+    with tx(conn):
+        row = get(conn, workspace_id, job_id)
+        if row is None:
+            raise LookupError(job_id)
+        stamp = now_iso()
+        if row["status"] == "queued":
+            conn.execute("UPDATE jobs SET status='failed', error_code='cancelled', cancel_requested_at=?, updated_at=?, "
+                         "finished_at=? WHERE id=? AND status='queued'", (stamp, stamp, stamp, job_id))
+            outcome = "cancelled"
+        elif row["status"] == "running":
+            if row["cancel_requested_at"]:
+                return "already_requested", row
+            conn.execute("UPDATE jobs SET cancel_requested_at=?, updated_at=? WHERE id=? AND status='running'", (stamp, stamp, job_id))
+            outcome = "cancel_requested"
+        else:
+            raise NotCancellable(row["status"])
+        _fail_orphans(conn, stamp)
+    return outcome, get(conn, workspace_id, job_id)
+
+
+def check_cancel(conn, job_id):
+    """Called by runners at safe boundaries (before starting a unit of work)."""
+    flag = conn.execute("SELECT cancel_requested_at FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if flag is not None and flag["cancel_requested_at"]:
+        raise JobCancelled(job_id)
+
+
 def public(row):
     """JSON-safe job view. Never exposes lease internals or idempotency keys."""
     return {
@@ -125,5 +174,6 @@ def public(row):
         "max_attempts": row["max_attempts"], "error_code": row["error_code"],
         "request": json.loads(row["request_json"]),
         "result": json.loads(row["result_json"]) if row["result_json"] else None,
+        "cancel_requested": bool(row["cancel_requested_at"]),
         "created_at": row["created_at"], "updated_at": row["updated_at"], "finished_at": row["finished_at"],
     }

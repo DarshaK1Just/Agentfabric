@@ -57,7 +57,9 @@ def evaluate_execution(conn, workspace_id, contract_row, execution_id, providers
     if execution["status"] == "running":
         raise C.ContractError("execution_not_finished", "The execution has not finished; evaluate after execution_finished")
     events = load_events(conn, execution["id"])
-    bundle = C.build_bundle(execution, events, chain_ok=chain_ok(conn, execution["id"]))
+    from . import actions
+    control = actions.for_execution(conn, workspace_id, [execution["external_id"], execution["id"]])
+    bundle = C.build_bundle(execution, events, chain_ok=chain_ok(conn, execution["id"]), control_plane=control)
     result = C.evaluate(spec, bundle, providers)
     result["contract"] = {"id": contract_row["id"], "name": contract_row["name"], "version": contract_row["version"],
                           "digest": contract_row["digest"]}

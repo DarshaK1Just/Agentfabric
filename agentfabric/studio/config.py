@@ -20,6 +20,7 @@ class Settings:
     poll_interval: float = 0.25
     max_attempts: int = 3
     max_body_bytes: int = 262144
+    max_active_jobs: int = 500
     worker_stale_seconds: float = 15.0
     environment: str = "development"
     build: str = "dev"
@@ -56,6 +57,7 @@ def load_settings(env=None):
         poll_interval=float(env.get("AGENTFABRIC_POLL_INTERVAL", "0.25")),
         max_attempts=int(env.get("AGENTFABRIC_MAX_ATTEMPTS", "3")),
         max_body_bytes=int(env.get("AGENTFABRIC_MAX_BODY_BYTES", "262144")),
+        max_active_jobs=int(env.get("AGENTFABRIC_MAX_ACTIVE_JOBS", "500")),
         environment=environment,
         build=env.get("AGENTFABRIC_BUILD_SHA", "dev")[:40] or "dev",
         data_dir_explicit=explicit,
