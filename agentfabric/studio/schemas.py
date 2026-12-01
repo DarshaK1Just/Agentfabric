@@ -555,3 +555,62 @@ class PairedTrialsView(BaseModel):
 
 class ProviderStatusList(BaseModel):
     items: list[dict]
+
+
+class AgentVersionCreate(Strict):
+    agent: str = Field(min_length=1, max_length=64)
+    revision: str = Field(min_length=1, max_length=80)
+    commit_sha: Optional[str] = Field(default=None, max_length=64)
+    config_digest: Optional[str] = Field(default=None, max_length=71)
+    artifact_digest: Optional[str] = Field(default=None, max_length=71)
+    label: Optional[str] = Field(default=None, max_length=120)
+
+
+class AgentVersionView(BaseModel):
+    id: str
+    agent: str
+    revision: str
+    commit_sha: Optional[str] = None
+    config_digest: Optional[str] = None
+    artifact_digest: Optional[str] = None
+    label: Optional[str] = None
+    created_at: str
+
+
+class AgentVersionList(BaseModel):
+    items: list[AgentVersionView]
+
+
+class SuiteCreate(Strict):
+    name: str = Field(min_length=1, max_length=64)
+    spec: dict
+
+
+class SuiteView(BaseModel):
+    id: str
+    name: str
+    version: int
+    digest: str
+    created_at: str
+    spec: dict
+
+
+class SuiteList(BaseModel):
+    items: list[SuiteView]
+
+
+class ReleaseCheckCreate(Strict):
+    suite_id: str = Field(min_length=1, max_length=64)
+    candidate_version_id: str = Field(min_length=1, max_length=64)
+    baseline_version_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class ReleaseCheckView(BaseModel):
+    id: str
+    outcome: Literal["pass", "fail", "blocked", "insufficient_evidence"]
+    created_at: str
+    stale: bool
+    report_intact: bool
+    valid_for_release: bool
+    report_digest: str
+    report: dict

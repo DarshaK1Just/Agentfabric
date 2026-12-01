@@ -1,0 +1,37 @@
+name: AgentFabric release gate
+description: >
+  Fails the job unless the candidate agent revision has enough current, independently verified evidence.
+  Outcomes: pass (exit 0), fail (1), blocked (2), insufficient_evidence (3), gate error (4).
+inputs:
+  api-url: {description: AgentFabric Studio API base URL, required: true}
+  api-key-env: {description: Name of the env var that holds the API key (set it from a secret), required: false, default: AGENTFABRIC_API_KEY}
+  suite: {description: Registered regression suite name, required: true}
+  agent: {description: Agent name, required: true}
+  candidate: {description: Candidate revision (what the agent reports on its events), required: true}
+  baseline: {description: Baseline revision for regression comparison, required: false, default: ""}
+  report: {description: Path for the machine-readable report, required: false, default: agentfabric-report.json}
+outputs:
+  outcome: {description: pass | fail | blocked | insufficient_evidence, value: "${{ steps.gate.outputs.outcome }}"}
+runs:
+  using: composite
+  steps:
+    - id: gate
+      shell: bash
+      env:
+        AF_API: ${{ inputs.api-url }}
+        AF_KEY_ENV: ${{ inputs.api-key-env }}
+        AF_SUITE: ${{ inputs.suite }}
+        AF_AGENT: ${{ inputs.agent }}
+        AF_CANDIDATE: ${{ inputs.candidate }}
+        AF_BASELINE: ${{ inputs.baseline }}
+        AF_REPORT: ${{ inputs.report }}
+      run: |
+        args=(--api "$AF_API" --key-env "$AF_KEY_ENV" check --suite "$AF_SUITE" --agent "$AF_AGENT" --candidate "$AF_CANDIDATE" --report "$AF_REPORT")
+        if [ -n "$AF_BASELINE" ]; then args+=(--baseline "$AF_BASELINE"); fi
+        set +e
+        python3 "$GITHUB_ACTION_PATH/../../../agentfabric/studio/gate.py" "${args[@]}"
+        code=$?
+        set -e
+        case "$code" in 0) o=pass;; 1) o=fail;; 2) o=blocked;; 3) o=insufficient_evidence;; *) o=error;; esac
+        echo "outcome=$o" >> "$GITHUB_OUTPUT"
+        exit "$code"

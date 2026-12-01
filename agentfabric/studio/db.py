@@ -166,6 +166,25 @@ MIGRATIONS = [
         result_json TEXT NOT NULL, evidence_digest TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE INDEX contract_evals_ws ON contract_evaluations(workspace_id, contract_id, created_at);
     """,
+    # --- 5: registered agent versions, regression suites, release checks (evidence is bound to a revision)
+    """
+    CREATE TABLE agent_versions(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        agent TEXT NOT NULL, revision TEXT NOT NULL, commit_sha TEXT, config_digest TEXT, artifact_digest TEXT,
+        label TEXT, created_at TEXT NOT NULL, UNIQUE(workspace_id, agent, revision));
+    CREATE TABLE suites(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        name TEXT NOT NULL, version INTEGER NOT NULL, spec_json TEXT NOT NULL, digest TEXT NOT NULL,
+        created_at TEXT NOT NULL, UNIQUE(workspace_id, name, version), UNIQUE(workspace_id, digest));
+    CREATE TABLE release_checks(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        suite_id TEXT NOT NULL REFERENCES suites(id), suite_digest TEXT NOT NULL,
+        candidate_version_id TEXT NOT NULL REFERENCES agent_versions(id),
+        baseline_version_id TEXT REFERENCES agent_versions(id),
+        outcome TEXT NOT NULL CHECK(outcome IN ('pass','fail','blocked','insufficient_evidence')),
+        report_json TEXT NOT NULL, report_digest TEXT NOT NULL, evidence_set_digest TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE INDEX release_checks_ws ON release_checks(workspace_id, created_at);
+    """,
 ]
 
 
