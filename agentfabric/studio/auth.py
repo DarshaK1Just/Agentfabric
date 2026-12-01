@@ -39,7 +39,7 @@ def create_workspace(conn, name):
     return ws_id
 
 
-def create_key(conn, workspace_id, role, label):
+def create_key(conn, workspace_id, role, label, connection_id=None):
     """Return the token exactly once; it cannot be recovered later."""
     if role not in ("viewer", "operator", "ingest"):
         raise ValueError("invalid role")
@@ -47,8 +47,8 @@ def create_key(conn, workspace_id, role, label):
     secret = secrets.token_urlsafe(32)
     with tx(conn):
         conn.execute(
-            "INSERT INTO api_keys(id,workspace_id,role,secret_hash,label,created_at) VALUES (?,?,?,?,?,?)",
-            (key_id, workspace_id, role, sha256_text(secret), label, now_iso()),
+            "INSERT INTO api_keys(id,workspace_id,role,secret_hash,label,created_at,connection_id) VALUES (?,?,?,?,?,?,?)",
+            (key_id, workspace_id, role, sha256_text(secret), label, now_iso(), connection_id),
         )
     return key_id, f"afk_{key_id[4:]}.{secret}"
 
@@ -75,6 +75,8 @@ def authenticate(conn, header):
     stored = row["secret_hash"] if row else "0" * 64
     if not hmac.compare_digest(candidate, stored) or row is None or row["revoked_at"] is not None:
         raise AuthError("unauthorized", 401)
+    if row["expires_at"] is not None and row["expires_at"] <= now_iso():
+        raise AuthError("unauthorized", 401)  # a rotated-out key whose grace window has ended
     return Principal(workspace_id=row["workspace_id"], key_id=row["id"], role=row["role"])
 
 
