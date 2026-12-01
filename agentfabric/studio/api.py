@@ -161,16 +161,16 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                        "max_ingest_payload_bytes": MAX_PAYLOAD_BYTES},
         }
 
-    @app.get("/v1/scenarios", tags=["meta"])
+    @app.get("/v1/scenarios", response_model=schemas.ScenarioList, tags=["meta"])
     def scenarios(principal=Depends(reader)):
         return {"items": list(CATALOG.values())}
 
-    @app.get("/v1/revisions", tags=["meta"])
+    @app.get("/v1/revisions", response_model=schemas.RevisionList, tags=["meta"])
     def revisions(principal=Depends(reader)):
         return {"items": list_revisions()}
 
     # ------------------------------------------------------------ connections
-    @app.get("/v1/connections", tags=["connections"])
+    @app.get("/v1/connections", response_model=schemas.ConnectionList, tags=["connections"])
     def list_connections(principal=Depends(reader), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM connections WHERE workspace_id=? ORDER BY created_at",
                             (principal.workspace_id,)).fetchall()
@@ -281,7 +281,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise ApiError("not_found", 404, "Job not found")
         return jobs.public(row)
 
-    @app.get("/v1/jobs", tags=["jobs"])
+    @app.get("/v1/jobs", response_model=schemas.JobList, tags=["jobs"])
     def list_jobs(status: Optional[schemas.JobStatus] = None, limit: int = Query(30, ge=1, le=100),
                   principal=Depends(reader), conn=Depends(get_conn)):
         sql, args = "SELECT * FROM jobs WHERE workspace_id=?", [principal.workspace_id]
@@ -309,7 +309,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def get_run(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         return views.run_detail(conn, run_or_404(conn, principal, run_id))
 
-    @app.get("/v1/runs/{run_id}/events", tags=["runs"])
+    @app.get("/v1/runs/{run_id}/events", response_model=schemas.RunEvents, tags=["runs"])
     def run_events(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = run_or_404(conn, principal, run_id)
         spec = ev.spec_from_row(row)
@@ -325,7 +325,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         except AgentFabricError:
             raise ApiError("journal_invalid", 422, "The journal failed integrity verification") from None
 
-    @app.get("/v1/runs/{run_id}/steps", tags=["runs"])
+    @app.get("/v1/runs/{run_id}/steps", response_model=schemas.RunSteps, tags=["runs"])
     def run_steps(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = run_or_404(conn, principal, run_id)
         spec = ev.spec_from_row(row)
@@ -368,7 +368,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         payload, digest = ev.load(conn, run_id)
         return {"digest": digest, "payload": payload}
 
-    @app.post("/v1/runs/{run_id}/replay-verify", tags=["runs"])
+    @app.post("/v1/runs/{run_id}/replay-verify", response_model=schemas.ReplayVerification, tags=["runs"])
     def replay_verify(run_id: str, principal=Depends(operator), conn=Depends(get_conn)):
         row = run_or_404(conn, principal, run_id)
         if row["completed_at"] is None or row["execution_status"] == "abandoned":
@@ -379,7 +379,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return result
 
     # ------------------------------------------------------------ failures & cases
-    @app.get("/v1/failures", tags=["failures"])
+    @app.get("/v1/failures", response_model=schemas.FailureList, tags=["failures"])
     def list_failures(candidate_revision: Optional[str] = Query(None, max_length=128), principal=Depends(reader),
                       conn=Depends(get_conn)):
         return {"items": views.failures(conn, principal.workspace_id, candidate_revision)}
@@ -409,7 +409,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return {"id": r["id"], "scenario_id": r["scenario_id"], "title": r["title"], "note": r["note"],
                 "source_run_id": r["source_run_id"], "in_suite": bool(r["in_suite"]), "created_at": r["created_at"]}
 
-    @app.get("/v1/regression-cases", tags=["regression"])
+    @app.get("/v1/regression-cases", response_model=schemas.RegressionCaseList, tags=["regression"])
     def list_cases(principal=Depends(reader), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM regression_cases WHERE workspace_id=? ORDER BY scenario_id",
                             (principal.workspace_id,)).fetchall()
@@ -461,7 +461,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise ApiError("not_found", 404, "Regression case not found")
 
     # ------------------------------------------------------------ evaluations & releases
-    @app.get("/v1/evaluations", tags=["releases"])
+    @app.get("/v1/evaluations", response_model=schemas.EvaluationList, tags=["releases"])
     def list_evaluations(principal=Depends(reader), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM evaluations WHERE workspace_id=? ORDER BY created_at DESC LIMIT 30",
                             (principal.workspace_id,)).fetchall()
@@ -478,7 +478,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def get_evaluation(evaluation_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         return evals.evaluation_view(conn, evaluation_or_404(conn, principal, evaluation_id))
 
-    @app.get("/v1/evaluations/{evaluation_id}/report", tags=["releases"])
+    @app.get("/v1/evaluations/{evaluation_id}/report", response_model=schemas.EvaluationReport,
+             response_model_by_alias=True, tags=["releases"])
     def evaluation_report(evaluation_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = evaluation_or_404(conn, principal, evaluation_id)
         if row["status"] != "complete":
@@ -511,13 +512,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def ingest(body: schemas.IngestBatch, principal=Depends(ingester), conn=Depends(get_conn)):
         return ingest_events(conn, principal, [e.model_dump() for e in body.events])
 
-    @app.get("/v1/external-executions", tags=["external"])
+    @app.get("/v1/external-executions", response_model=schemas.ExternalExecutionList, tags=["external"])
     def list_external(principal=Depends(reader), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM external_executions WHERE workspace_id=? ORDER BY updated_at DESC LIMIT 100",
                             (principal.workspace_id,)).fetchall()
         return {"items": [execution_view(conn, r) for r in rows]}
 
-    @app.get("/v1/external-executions/{execution_id}", tags=["external"])
+    @app.get("/v1/external-executions/{execution_id}", response_model=schemas.ExternalExecution, tags=["external"])
     def get_external(execution_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = conn.execute("SELECT * FROM external_executions WHERE id=? AND workspace_id=?",
                            (execution_id, principal.workspace_id)).fetchone()
@@ -526,11 +527,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return execution_view(conn, row, with_events=True)
 
     # ------------------------------------------------------------ audit
-    @app.get("/v1/audit", tags=["meta"])
+    @app.get("/v1/audit", response_model=schemas.AuditList, tags=["meta"])
     def audit_log(limit: int = Query(100, ge=1, le=500), principal=Depends(operator), conn=Depends(get_conn)):
         rows = conn.execute("SELECT id,ts,key_id,action,subject,outcome,detail_json FROM audit_log "
                             "WHERE workspace_id=? ORDER BY id DESC LIMIT ?", (principal.workspace_id, limit)).fetchall()
-        return {"items": [{**dict(r), "detail": json.loads(r["detail_json"])} for r in rows]}
+        return {"items": [{"id": r["id"], "ts": r["ts"], "key_id": r["key_id"], "action": r["action"],
+                           "subject": r["subject"], "outcome": r["outcome"], "detail": json.loads(r["detail_json"])}
+                          for r in rows]}
 
     return app
 

@@ -123,9 +123,15 @@ class RunDetail(RunSummary):
     model_config = ConfigDict(extra="allow")
     policy_hash: str
     runtime_identity: str
+    scenario: "ScenarioInfo"
     trusted: bool
+    verdict_withheld_reason: Optional[str] = None
+    evidence: Optional[dict[str, Any]]
     checks: list[dict[str, Any]]
     ledger: list[dict[str, Any]]
+    call_log: list[dict[str, Any]]
+    replay: Optional[dict[str, Any]]
+    journal: Optional[dict[str, Any]]
     timeline: list[dict[str, Any]]
     checkpoints: list[dict[str, Any]]
 
@@ -140,26 +146,47 @@ class EvidenceExport(BaseModel):
     payload: dict[str, Any]
 
 
-class ReleaseVerdict(Loose):
+class Gate(BaseModel):
+    id: str
+    title: str
+    state: Literal["pass", "fail", "missing"]
+    detail: str
+
+
+class ReleaseVerdict(BaseModel):
     decision: ReleaseDecision
     production_approval: Literal["unavailable"]
     baseline_revision: str
     candidate_revision: str
     suite: list[str]
+    suite_digest: str
+    fixture_version: str
     evaluation_id: Optional[str]
-    gates: list[dict[str, Any]]
+    report_digest: Optional[str]
+    stale_evaluation_id: Optional[str]
+    gates: list[Gate]
 
 
-class EvaluationView(Loose):
+class EvaluationView(BaseModel):
     id: str
     status: Literal["running", "complete", "failed"]
     baseline_revision: str
     candidate_revision: str
+    fixture_version: str
     suite: list[str]
+    suite_digest: str
     summary: Optional[dict[str, Any]]
+    report_digest: Optional[str]
+    job_id: Optional[str]
+    created_at: str
+    completed_at: Optional[str]
 
 
-class ConnectionView(Loose):
+class EvaluationList(BaseModel):
+    items: list[EvaluationView]
+
+
+class ConnectionView(BaseModel):
     id: str
     kind: Literal["native_runtime", "python_sdk"]
     name: str
@@ -168,10 +195,15 @@ class ConnectionView(Loose):
     last_verified_at: Optional[str]
     last_event_at: Optional[str]
     verification: Optional[dict[str, Any]]
+    created_at: str
 
 
 class ConnectionCreated(ConnectionView):
     ingest_token: Optional[str] = None
+
+
+class ConnectionList(BaseModel):
+    items: list[ConnectionView]
 
 
 class RegressionCase(BaseModel):
@@ -184,14 +216,158 @@ class RegressionCase(BaseModel):
     created_at: str
 
 
+class RegressionCaseList(BaseModel):
+    items: list[RegressionCase]
+    suite: list[str]
+    suite_digest: str
+
+
 class IngestResult(BaseModel):
     accepted: int
     duplicates: int
 
 
-class Capabilities(Loose):
+class ScenarioInfo(BaseModel):
+    id: ScenarioId
+    code: str
+    title: str
+    kind: str
+    severity: Literal["Critical", "High"]
+    agent: str
+    source: str
+    description: str
+    expected: str
+    impact: str
+    fault: str
+    owner: str
+
+
+class ScenarioList(BaseModel):
+    items: list[ScenarioInfo]
+
+
+class RegisteredRevision(BaseModel):
+    id: str
+    policy: Literal["unprotected", "governed"]
+    description: str
+    config: dict[str, Any]
+    policy_hash: str
+
+
+class RevisionList(BaseModel):
+    items: list[RegisteredRevision]
+
+
+class FailureView(BaseModel):
+    id: str
+    source_kind: Literal["native", "observed"]
+    kind: str
+    code: str
+    severity: str
+    title: str
+    agent: str
+    source: str
+    scenario_id: Optional[ScenarioId] = None
+    description: str
+    expected: str
+    impact: str
+    fault: str
+    owner: str
+    detection: dict[str, Any]
+    observed: list[dict[str, Any]]
+    reproduced: Optional[bool]
+    protection: dict[str, Any]
+
+
+class FailureList(BaseModel):
+    items: list[FailureView]
+
+
+class ExternalExecution(BaseModel):
+    id: str
+    external_id: str
+    agent: str
+    revision: Optional[str]
+    status: Literal["running", "succeeded", "failed"]
+    has_error: bool
+    started_at: str
+    updated_at: str
+    event_count: int
+    head_hash: str
+    provenance: Literal["observed_external"]
+    chain_verified: bool
+    replayable: Literal[False]
+    controllable: Literal[False]
+    events: Optional[list[dict[str, Any]]] = None
+
+
+class ExternalExecutionList(BaseModel):
+    items: list[ExternalExecution]
+
+
+class JobList(BaseModel):
+    items: list[JobView]
+
+
+class RunEvents(BaseModel):
+    authoritative: bool
+    source: str
+    events: list[dict[str, Any]]
+
+
+class RunSteps(BaseModel):
+    authoritative: bool
+    source: str
+    status: Optional[str] = None
+    steps: list[dict[str, Any]]
+
+
+class ReplayVerification(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    supported: bool
+    verified: Optional[bool] = None
+
+
+class WorkerStatus(BaseModel):
+    alive: bool
+    count: int
+    last_heartbeat_age_s: Optional[float]
+
+
+class Capabilities(BaseModel):
     api_version: str
     fixture_version: str
-    worker: dict[str, Any]
+    runtime: dict[str, Any]
+    scenarios: list[str]
+    revisions: list[RegisteredRevision]
+    worker: WorkerStatus
     features: dict[str, bool]
     unsupported_reasons: dict[str, str]
+    limits: dict[str, int]
+
+
+RunDetail.model_rebuild()
+
+
+class AuditEntry(BaseModel):
+    id: int
+    ts: str
+    key_id: Optional[str]
+    action: str
+    subject: Optional[str]
+    outcome: str
+    detail: dict[str, Any]
+
+
+class AuditList(BaseModel):
+    items: list[AuditEntry]
+
+
+class EvaluationReport(BaseModel):
+    schema_: Literal["agentfabric.report/1"] = Field(alias="schema")
+    exported_at: str
+    evaluation: EvaluationView
+    verdict_now: ReleaseVerdict
+    runs: list[dict[str, Any]]
+
+    model_config = ConfigDict(populate_by_name=True)

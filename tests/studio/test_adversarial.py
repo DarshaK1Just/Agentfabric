@@ -414,7 +414,7 @@ class IngestionTests(StudioCase):
         late = self.post("/v1/ingest/events", {"events": [self.ev(4)]}, key=self.token)
         self.assertEqual(late.status_code, 409)
         self.assertEqual(late.json()["error"]["code"], "execution_closed")
-        observed = [f for f in self.get("/v1/failures").json()["items"] if f["kind"] == "observed"]
+        observed = [f for f in self.get("/v1/failures").json()["items"] if f["source_kind"] == "observed"]
         self.assertEqual(len(observed), 1)
         self.assertEqual(observed[0]["protection"]["state"], "not_applicable")
 
