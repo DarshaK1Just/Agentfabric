@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import socket
 import sys
 
@@ -91,8 +92,17 @@ def main():
     if len(text) > 60000:
         payload["outcome"] = {"status": "error", "error_type": "ResultTooLarge", "error_message": "result exceeded 60 KB"}
         text = json.dumps(payload, default=str)
+    # The harness shares this process and its stdout, so it could try to print a forged result later (atexit hook,
+    # a leftover thread, or a child process). Kill every other process of this user first, write the trusted
+    # result, and exit immediately so nothing can write after it. If the harness manages to kill us instead, there
+    # is no trusted result and the run is reported inconclusive, never successful.
+    try:
+        os.kill(-1, signal.SIGKILL)
+    except OSError:
+        pass
     sys.stdout.write("\n" + MARK + text + "\n")
     sys.stdout.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":

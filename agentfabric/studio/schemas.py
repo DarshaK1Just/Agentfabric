@@ -480,6 +480,7 @@ class ReproRunView(BaseModel):
     trusted: bool
     verdict: Optional[dict[str, Any]]
     isolation: Optional[dict[str, Any]]
+    attestation: Optional[dict[str, Any]] = None
 
 
 class IncidentDetail(IncidentSummary):

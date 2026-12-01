@@ -16,7 +16,9 @@ import re
 from . import jobs
 from .db import tx
 from .incidents import build_fixtures, load_events, normalize_message
-from .sandbox import Limits, SandboxUnavailable, get_sandbox
+import time
+
+from .sandbox import Limits, SandboxBusy, SandboxUnavailable, get_sandbox
 from .util import new_id, now_iso, sha256_json, sha256_text
 
 MAX_CODE = 65536
@@ -122,9 +124,10 @@ def judge(expected, result):
         return None, "out_of_memory", {}
     if result.payload is None:
         return None, "no_trusted_result", {}
-    probes = result.payload.get("probes", {})
-    if probes.get("network_blocked") is not True or probes.get("rootfs_writable") or probes.get("workdir_writable"):
-        return None, "isolation_not_enforced", {"probes": probes}  # never trust a run that was not actually isolated
+    # Isolation is judged from the HOST's view of the container (docker inspect), which the harness cannot influence.
+    # In-container probes are supplementary only: the harness shares their output stream.
+    if not result.attestation.get("attested"):
+        return None, "isolation_not_enforced", {"attestation": result.attestation}
     outcome = result.payload.get("outcome", {})
     if outcome.get("status") == "completed":
         return False, "failure_did_not_occur", {"result": outcome.get("result")}
@@ -135,6 +138,18 @@ def judge(expected, result):
     if etype == expected["error_type"] and normalize_message(message) == expected["pattern"]:
         return True, "same_failure_condition", observed
     return False, "different_failure", observed
+
+
+def _run_when_capacity(sandbox, code, fixtures, limits, wait_s=30.0):
+    """The host-wide cap is transient: wait a bounded time for a slot, then let the job retry."""
+    deadline = time.time() + wait_s
+    while True:
+        try:
+            return sandbox.run(code, fixtures, limits)
+        except SandboxBusy:
+            if time.time() > deadline:
+                raise
+            time.sleep(1.0)
 
 
 def run_reproduction_job(conn, settings, job, request):
@@ -159,9 +174,9 @@ def run_reproduction_job(conn, settings, job, request):
                "source_execution_id": case["source_execution_id"]}
     status, error_code, reproduced = "complete", None, None
     try:
-        result = sandbox.run(harness["code"], fixtures, Limits(timeout_s=min(settings.runner_timeout, 60.0)))
+        result = _run_when_capacity(sandbox, harness["code"], fixtures, Limits(timeout_s=min(settings.runner_timeout, 60.0)))
         reproduced, reason, observed = judge(expected, result)
-        payload.update({"isolation": result.isolation, "sandbox": {"exit_code": result.exit_code, "timed_out": result.timed_out,
+        payload.update({"isolation": result.isolation, "attestation": result.attestation, "sandbox": {"exit_code": result.exit_code, "timed_out": result.timed_out,
                         "oom_killed": result.oom_killed, "output_truncated": result.output_truncated, "duration_ms": result.duration_ms,
                         "stdout_tail": result.stdout_tail[-500:], "stderr_tail": result.stderr_tail[-500:]},
                         "probes": (result.payload or {}).get("probes"), "tool_calls": (result.payload or {}).get("tool_calls", []),
@@ -195,6 +210,7 @@ def run_view(row, with_payload=True):
             view.update({"trusted": False, "reproduced": None, "error_code": "evidence_corrupt"})
         elif with_payload:
             view.update({"verdict": payload.get("verdict"), "isolation": payload.get("isolation"),
+                         "attestation": payload.get("attestation"),
                          "probes": payload.get("probes"), "tool_calls": payload.get("tool_calls"),
                          "sandbox": payload.get("sandbox")})
     return view
