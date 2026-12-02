@@ -14,6 +14,7 @@ import json
 import re
 
 from . import jobs
+from .go_bridge import BridgeUncertain, PublicationIncomplete, AuthorityRejected
 from .db import tx
 from .incidents import build_fixtures, load_events, normalize_message
 import time
@@ -147,7 +148,7 @@ def create_version(conn, workspace_id, parent, responses, expected, note):
 
 def case_view(conn, row, settings):
     fixtures = json.loads(row["fixtures_json"])
-    runner_ok, runner_reason = get_sandbox(settings).available()
+    runner_ok, runner_reason = get_sandbox(settings, row["workspace_id"]).available()
     missing = []
     if not fixtures["has_responses"]:
         missing.append("recorded_tool_responses")
@@ -227,7 +228,10 @@ def run_reproduction_job(conn, settings, job, request):
     existing = conn.execute("SELECT status FROM repro_runs WHERE id=?", (run_id,)).fetchone()
     if existing["status"] != "running":
         return {"repro_run_id": run_id}  # already finalized by an earlier attempt of this job
-    sandbox = get_sandbox(settings)
+    sandbox = get_sandbox(settings, job["workspace_id"])
+    if settings.runner == "go":
+        from .go_bridge import GovernedGoSandbox
+        sandbox = GovernedGoSandbox(settings, job)
     expected = json.loads(case["expected_json"])
     fixtures = json.loads(case["fixtures_json"])
     payload = {"schema": "agentfabric.repro/1", "case_id": case["id"], "harness": {"id": harness["id"], "version": harness["version"],
@@ -246,6 +250,12 @@ def run_reproduction_job(conn, settings, job, request):
         limits = {k: result.isolation.get(k) for k in ("memory_mb", "pids", "cpus", "timeout_s")}
         if reproduced is None:
             status, error_code = "failed", reason
+    except (BridgeUncertain, PublicationIncomplete, AuthorityRejected) as exc:
+        status = "failed"
+        error_code = "artifact_publication_incomplete" if isinstance(exc, PublicationIncomplete) else "execution_requires_reconciliation"
+        image, limits = None, {}
+        reproduced = None
+        payload["verdict"] = {"reproduced": None, "reason": error_code, "observed": {}}
     except SandboxUnavailable as exc:
         status, error_code, image, limits = "failed", "runner_unavailable", None, {}
         payload["verdict"] = {"reproduced": None, "reason": "runner_unavailable", "observed": {"detail": str(exc)}}

@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, FileResponse
 
 import agentfabric as af
 from agentfabric.errors import AgentFabricError
@@ -266,11 +266,11 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                         "definition_schemas": [1, 2], "storage": "sqlite"},
             "scenarios": list(CATALOG), "revisions": list_revisions(),
             "worker": conns.worker_status(conn, settings),
-            "runner": {"mode": get_sandbox(settings).mode, "available": get_sandbox(settings).available()[0],
-                       "reason": None if get_sandbox(settings).available()[0] else get_sandbox(settings).available()[1]},
+            "runner": {"mode": get_sandbox(settings, principal.workspace_id).mode, "available": get_sandbox(settings, principal.workspace_id).available()[0],
+                       "reason": None if get_sandbox(settings, principal.workspace_id).available()[0] else get_sandbox(settings, principal.workspace_id).available()[1]},
             "features": {"native_scenarios": True, "paired_evaluations": True, "regression_suites": True,
                          "external_ingestion": True, "otlp_traces": True, "incidents": True,
-                         "isolated_reproduction": get_sandbox(settings).available()[0], "replay_verification": True, "evidence_export": True,
+                         "isolated_reproduction": get_sandbox(settings, principal.workspace_id).available()[0], "replay_verification": True, "evidence_export": True,
                          "job_cancellation": True, "manual_reconciliation": True, "approvals": True,
                          "postgres_execution": False, "server_sent_events": False},
             "unsupported_reasons": {
@@ -757,7 +757,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         execution = conn.execute("SELECT * FROM external_executions WHERE id=?", (row["representative_execution_id"],)).fetchone()
         events = inc.load_events(conn, execution["id"])
         point = inc.failure_point(events, inc.verification_failure(conn, execution))
-        sandbox = get_sandbox(settings)
+        sandbox = get_sandbox(settings, principal.workspace_id)
         fixtures = inc.build_fixtures(events, execution)
         has_harness = conn.execute("SELECT 1 FROM harnesses WHERE workspace_id=? LIMIT 1", (principal.workspace_id,)).fetchone() is not None
         facts = inc.hypotheses(conn, row, point, events, execution) if point else []
@@ -1034,6 +1034,30 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         if row is None:
             raise ApiError("not_found", 404, "Artifact not found")
         return ex.artifact_view(row)
+
+    @app.get("/v1/artifacts/{artifact_id}/content", tags=["artifacts"], response_class=FileResponse,
+             responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}, "description": "Verified immutable bundle"}})
+    def download_artifact(artifact_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        """Read from the authoritative store and recheck integrity before serving any bytes."""
+        import tempfile
+        from fastapi.responses import FileResponse
+        from starlette.background import BackgroundTask
+        row = conn.execute("SELECT * FROM registered_artifacts WHERE id=? AND workspace_id=?",
+                           (artifact_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Artifact not found")
+        handle = tempfile.NamedTemporaryFile(dir=settings.data_dir, prefix="download-", delete=False)
+        path = handle.name
+        handle.close()
+        try:
+            conn.files.store.get_to(principal.workspace_id, row["sha256"], path)
+            if os.stat(path).st_size != row["size"]:
+                raise ArtifactCorrupt("stored artifact size changed")
+            return FileResponse(path, media_type="application/octet-stream",
+                                filename=f"artifact-{row['sha256']}.tar", background=BackgroundTask(os.unlink, path))
+        except BaseException:
+            os.unlink(path)
+            raise
 
     @app.post("/v1/dispatch/begin", response_model=schemas.DispatchDecision, tags=["dispatch"])
     def dispatch_begin(body: schemas.DispatchBegin, principal=Depends(operator), conn=Depends(get_conn),

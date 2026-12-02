@@ -328,8 +328,11 @@ class DockerSandbox:
 _SANDBOXES = {}
 
 
-def get_sandbox(settings):
+def get_sandbox(settings, workspace_id=None):
     """One sandbox object per configuration, so its availability and self-test results are cached across calls."""
+    if settings.runner == "go":
+        from .go_bridge import GoAvailability
+        return GoAvailability(settings, workspace_id)
     if settings.runner == "docker":
         key = (settings.runner_image, settings.runner_image_id, settings.runner_max_concurrent, str(settings.data_dir))
         if key not in _SANDBOXES:
