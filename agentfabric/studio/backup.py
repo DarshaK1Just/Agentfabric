@@ -93,7 +93,7 @@ def create_backup(conn, settings, dest):
                 "tables": {}, "artifacts": []}
     conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" if is_postgres(conn) else "BEGIN")
     try:
-        refs = []
+        refs = set()
         for table in tables:
             cols = columns(conn, table)
             file = dest / "tables" / f"{table}.ndjson"
@@ -109,13 +109,16 @@ def create_backup(conn, settings, dest):
                 total = count
             if table == "runs":
                 idx = cols.index("bundle_sha256"), cols.index("workspace_id"), cols.index("bundle_size")
-                refs = sorted({(r[idx[1]], r[idx[0]], r[idx[2]]) for r in digest_rows if r[idx[0]]})
+                refs.update((r[idx[1]], r[idx[0]], r[idx[2]]) for r in digest_rows if r[idx[0]])
+            if table == "registered_artifacts":
+                idx = cols.index("sha256"), cols.index("workspace_id"), cols.index("size")
+                refs.update((r[idx[1]], r[idx[0]], r[idx[2]]) for r in digest_rows if r[idx[0]])
             manifest["tables"][table] = {"columns": cols, "rows": total, "digest": _digest(digest_rows),
                                          "file_sha256": sha256_file(file)}
     finally:
         conn.execute("ROLLBACK")
     store = open_store(settings)
-    for workspace, sha, size in refs:
+    for workspace, sha, size in sorted(refs):
         target = dest / "artifacts" / workspace / sha
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -162,6 +165,19 @@ def verify_backup(src):
         rows = list(_rows(file))
         if len(rows) != meta["rows"] or _digest(rows) != meta["digest"]:
             problems.append(f"table content does not match its digest: {table}")
+    covered = {(a["workspace"], a["sha256"]) for a in manifest["artifacts"]}
+    # Earlier snapshots could include registry rows but omit their immutable bytes.
+    # Table hashes alone cannot establish a complete, usable restore.
+    for table, sha_column in (("runs", "bundle_sha256"), ("registered_artifacts", "sha256")):
+        meta = manifest["tables"].get(table)
+        file = src / "tables" / f"{table}.ndjson"
+        if not meta or not file.exists() or sha256_file(file) != meta["file_sha256"]:
+            continue
+        cols = meta["columns"]
+        for row in _rows(file):
+            sha, workspace = row[cols.index(sha_column)], row[cols.index("workspace_id")]
+            if sha and (workspace, sha) not in covered:
+                problems.append(f"backup omits referenced artifact: {workspace}/{sha[:12]}")
     for art in manifest["artifacts"]:
         path = src / "artifacts" / art["workspace"] / art["sha256"]
         if not path.exists():
@@ -183,6 +199,7 @@ def restore_backup(src, settings):
     if manifest["schema_version"] > len(MIGRATIONS):
         raise BackupError("the backup is from a newer build")
     store = open_store(settings)
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(connect(settings.control_db, settings=settings)) as conn:
         migrate(conn)
         if manifest["schema_version"] != schema_version(conn):

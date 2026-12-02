@@ -27,9 +27,12 @@ class ContractTests(unittest.TestCase):
             for method, op in ops.items():
                 for code, resp in op["responses"].items():
                     if code.startswith("2") and code != "204" and "content" in resp:
-                        schema = resp["content"]["application/json"]["schema"]
-                        if schema == {}:
-                            untyped.append(f"{method.upper()} {path}")
+                        for media, description in resp["content"].items():
+                            schema = description.get("schema", {})
+                            if schema == {}:
+                                untyped.append(f"{method.upper()} {path} ({media})")
+                            if media == "application/octet-stream":
+                                self.assertEqual(schema, {"type": "string", "format": "binary"})
         self.assertEqual(untyped, [], "responses without a schema weaken the contract")
 
 
