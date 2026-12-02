@@ -68,7 +68,7 @@ class SecretApiTests(StudioCase):
     def test_the_value_is_never_returned_stored_in_clear_or_written_to_the_audit_log(self):
         response = self.put()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json()), {"name", "kind", "key_id", "created_at", "updated_at"})
+        self.assertEqual(set(response.json()), {"name", "kind", "account_id", "key_id", "created_at", "updated_at"})
         self.assertNotIn(TEST_KEY, response.text)
         listing = self.get("/v1/secrets")
         self.assertNotIn(TEST_KEY, listing.text)
