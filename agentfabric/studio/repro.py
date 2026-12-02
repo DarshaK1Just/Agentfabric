@@ -239,6 +239,10 @@ def run_reproduction_job(conn, settings, job, request):
                "source_execution_id": case["source_execution_id"]}
     status, error_code, reproduced = "complete", None, None
     try:
+        if settings.runner != "go" and conn.execute(
+                "SELECT 1 FROM execution_admissions WHERE job_id=? LIMIT 1", (job["id"],)).fetchone():
+            # A deployment/configuration change must not bypass earlier external intent history.
+            raise BridgeUncertain("external_execution_requires_reconciliation")
         result = _run_when_capacity(sandbox, harness["code"], fixtures, Limits(timeout_s=min(settings.runner_timeout, 60.0)))
         reproduced, reason, observed = judge(expected, result)
         payload.update({"isolation": result.isolation, "attestation": result.attestation, "sandbox": {"exit_code": result.exit_code, "timed_out": result.timed_out,
@@ -292,6 +296,15 @@ def run_view(row, with_payload=True):
             view.update({"trusted": False, "reproduced": None, "error_code": "evidence_corrupt"})
         elif with_payload:
             view["evidence_basis"]["host_observed"]["attested"] = bool((payload.get("attestation") or {}).get("attested"))
+            if (payload.get("isolation") or {}).get("backend") == "go-docker":
+                view["evidence_basis"]["runner_reported"] = {
+                    "source": "go_supervisor", "fields": ["attestation", "isolation", "sandbox"],
+                    "reported_attested": bool((payload.get("attestation") or {}).get("attested")),
+                    "independently_verified": False,
+                    "meaning": "Go reports its Docker host inspection; Python has not independently inspected that host."}
+                view["evidence_basis"]["host_observed"] = {
+                    "fields": [], "attested": False,
+                    "meaning": "No independent Python Docker-host observation for this external runner execution."}
             view.update({"verdict": payload.get("verdict"), "isolation": payload.get("isolation"),
                          "attestation": payload.get("attestation"),
                          "probes": payload.get("probes"), "tool_calls": payload.get("tool_calls"),

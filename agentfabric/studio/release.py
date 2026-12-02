@@ -20,6 +20,7 @@ from .util import new_id, now_iso, sha256_json
 
 EXIT_CODES = {"pass": 0, "fail": 1, "blocked": 2, "insufficient_evidence": 3}
 REPORT_SCHEMA = "agentfabric.release_report/1"
+ASSURANCE_POLICY_REVISION = 2  # Provider identity requirements cannot be opted out.
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,63}$")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 DIGEST = re.compile(r"^(sha256:)?[0-9a-f]{64}$")
@@ -162,17 +163,17 @@ def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
             unbound = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True)
                        and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
                        and getattr((providers or {}).get(a.get("provider")), "kind", None) == "stripe_test" and not a.get("authority")]
-            hi = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True) and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
-                  and getattr((providers or {}).get(a.get("provider")), "workspace_credential", False)
-                  and not (a.get("provider_account") and a.get("environment"))]
-            if hi:
-                outcome_hits["insufficient"].append(
-                    f"{row['name']} v{row['version']}: high-assurance verification with a workspace credential must declare the expected "
-                    f"'provider_account' and 'environment' ({', '.join(hi)})")
             if unbound:
                 outcome_hits["insufficient"].append(
                     f"{row['name']} v{row['version']}: provider objects are not bound to the request ({', '.join(unbound)}); add an "
                     "'authority' binding so a verified object must belong to THIS request")
+        hi = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True) and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
+              and getattr((providers or {}).get(a.get("provider")), "workspace_credential", False)
+              and not (a.get("provider_account") and a.get("environment"))]
+        if hi:
+            outcome_hits["insufficient"].append(
+                f"{row['name']} v{row['version']}: high-assurance verification with a workspace credential must declare the expected "
+                f"'provider_account' and 'environment' ({', '.join(hi)})")
         if not any(a.get("mandatory", True) for a in spec_of["assertions"]):
             outcome_hits["insufficient"].append(f"{row['name']} v{row['version']}: the contract has no mandatory assertion, so it "
                                                 "cannot establish release assurance")
@@ -218,7 +219,7 @@ def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
         outcome, findings = "pass", []
     ev_set = {"candidate": evidence_set(conn, workspace_id, candidate),
               "baseline": evidence_set(conn, workspace_id, baseline) if baseline is not None else None}
-    report = {"schema": REPORT_SCHEMA, "outcome": outcome, "exit_code": EXIT_CODES[outcome], "findings": findings, "notes": notes,
+    report = {"schema": REPORT_SCHEMA, "assurance_policy_revision": ASSURANCE_POLICY_REVISION, "outcome": outcome, "exit_code": EXIT_CODES[outcome], "findings": findings, "notes": notes,
               "suite": {"id": suite_row["id"], "name": suite_row["name"], "version": suite_row["version"], "digest": suite_row["digest"],
                         "thresholds": th},
               "candidate": version_view(candidate), "baseline": version_view(baseline) if baseline is not None else None,
@@ -285,8 +286,10 @@ def check_view(conn, row):
     base = conn.execute("SELECT * FROM agent_versions WHERE id=?", (row["baseline_version_id"],)).fetchone() if row["baseline_version_id"] else None
     now_set = {"candidate": evidence_set(conn, row["workspace_id"], cand),
                "baseline": evidence_set(conn, row["workspace_id"], base) if base is not None else None}
-    stale = sha256_json(now_set) != row["evidence_set_digest"]
+    policy_current = report.get("assurance_policy_revision") == ASSURANCE_POLICY_REVISION
+    stale = sha256_json(now_set) != row["evidence_set_digest"] or not policy_current
     return {"id": row["id"], "outcome": row["outcome"], "created_at": row["created_at"], "stale": stale,
             "report_intact": intact, "integrity_problems": problems,
+            "policy_current": policy_current, "stale_reason": None if policy_current else "assurance_policy_changed",
             "valid_for_release": row["outcome"] == "pass" and report.get("outcome") == "pass" and intact and not stale,
             "report_digest": row["report_digest"], "report": report}
