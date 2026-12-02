@@ -237,6 +237,19 @@ MIGRATIONS = [
         kind TEXT NOT NULL, key_id TEXT NOT NULL, ciphertext TEXT NOT NULL,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(workspace_id, name));
     """,
+    # --- 10: durable effect intents (the mediated dispatch contract): intent committed BEFORE a provider call
+    """
+    CREATE TABLE effect_intents(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), op_id TEXT NOT NULL,
+        job_id TEXT NOT NULL REFERENCES jobs(id), worker_id TEXT NOT NULL, lease_epoch INTEGER NOT NULL,
+        tool TEXT NOT NULL, provider TEXT NOT NULL, environment TEXT NOT NULL,
+        request_digest TEXT NOT NULL, idempotency_key TEXT NOT NULL, authorization_id TEXT,
+        status TEXT NOT NULL CHECK(status IN ('intent','succeeded','failed','not_applied','uncertain')),
+        attempts INTEGER NOT NULL DEFAULT 1, stale_completion INTEGER NOT NULL DEFAULT 0,
+        receipt_json TEXT, resolution_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
+        UNIQUE(workspace_id, op_id));
+    CREATE INDEX effect_intents_status ON effect_intents(workspace_id, status);
+    """,
 ]
 
 
