@@ -169,6 +169,19 @@
             "title": "Policy Id",
             "type": "string"
           },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 48,
+                "pattern": "^[a-z][a-z0-9_\\-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
           "tool": {
             "maxLength": 80,
             "minLength": 1,
@@ -286,6 +299,17 @@
           "policy_id": {
             "title": "Policy Id",
             "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "reason": {
             "anyOf": [
@@ -1110,6 +1134,18 @@
             "title": "Environment",
             "type": "string"
           },
+          "incarnation": {
+            "anyOf": [
+              {
+                "maxLength": 96,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incarnation"
+          },
           "job_id": {
             "maxLength": 64,
             "title": "Job Id",
@@ -1161,6 +1197,30 @@
       "DispatchComplete": {
         "additionalProperties": false,
         "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
+          "incarnation": {
+            "anyOf": [
+              {
+                "maxLength": 96,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incarnation"
+          },
           "lease_epoch": {
             "minimum": 1.0,
             "title": "Lease Epoch",
@@ -1276,6 +1336,32 @@
       },
       "EffectIntentView": {
         "properties": {
+          "attempt_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt History"
+          },
+          "attempt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
           "attempts": {
             "title": "Attempts",
             "type": "integer"
@@ -1350,6 +1436,11 @@
               }
             ],
             "title": "Resolution"
+          },
+          "review_required": {
+            "default": false,
+            "title": "Review Required",
+            "type": "boolean"
           },
           "stale_completion": {
             "title": "Stale Completion",
@@ -3241,6 +3332,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "integrity_problems": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrity Problems",
+            "type": "array"
           },
           "outcome": {
             "enum": [

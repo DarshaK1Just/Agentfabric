@@ -14,6 +14,7 @@ import re
 
 from . import contract_service as cs
 from . import contracts as C
+from . import ingest
 from .db import tx
 from .util import new_id, now_iso, sha256_json
 
@@ -24,7 +25,8 @@ SHA = re.compile(r"^[0-9a-f]{7,64}$")
 DIGEST = re.compile(r"^(sha256:)?[0-9a-f]{64}$")
 MAX_TRIALS = 25
 BLOCKING_REASONS = {"provider_blocked", "provider_not_configured", "provider_auth_rejected"}
-DEFAULTS = {"min_trials": 3, "min_pass_rate": 1.0, "max_regression": 0.0, "max_inconclusive": 0}
+DEFAULTS = {"min_trials": 3, "min_pass_rate": 1.0, "max_regression": 0.0, "max_inconclusive": 0,
+            "require_object_authority": True}
 
 
 class ReleaseError(ValueError):
@@ -83,6 +85,8 @@ def validate_suite(conn, workspace_id, spec):
     for key in ("min_pass_rate", "max_regression"):
         if isinstance(th[key], bool) or not isinstance(th[key], (int, float)) or not 0 <= th[key] <= 1:
             raise ReleaseError("invalid_suite", f"{key} must be between 0 and 1")
+    if not isinstance(th["require_object_authority"], bool):
+        raise ReleaseError("invalid_suite", "require_object_authority is a boolean")
     if not isinstance(th["max_inconclusive"], int) or th["max_inconclusive"] < 0:
         raise ReleaseError("invalid_suite", "max_inconclusive must be a non-negative integer")
     # pin each contract by digest: a suite means the same thing forever
@@ -154,6 +158,14 @@ def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
         if row["digest"] != pinned["digest"]:
             raise ReleaseError("suite_contract_drift", "A pinned contract no longer matches its digest", 409)
         spec_of = json.loads(row["spec_json"])
+        if th.get("require_object_authority", True):
+            unbound = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True)
+                       and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
+                       and getattr((providers or {}).get(a.get("provider")), "kind", None) == "stripe_test" and not a.get("authority")]
+            if unbound:
+                outcome_hits["insufficient"].append(
+                    f"{row['name']} v{row['version']}: provider objects are not bound to the request ({', '.join(unbound)}); add an "
+                    "'authority' binding so a verified object must belong to THIS request")
         if not any(a.get("mandatory", True) for a in spec_of["assertions"]):
             outcome_hits["insufficient"].append(f"{row['name']} v{row['version']}: the contract has no mandatory assertion, so it "
                                                 "cannot establish release assurance")
@@ -222,24 +234,52 @@ def create_check(conn, workspace_id, suite_row, candidate, baseline, providers):
     return check_view(conn, conn.execute("SELECT * FROM release_checks WHERE id=?", (cid,)).fetchone())
 
 
-def check_view(conn, row):
-    """Adds freshness: a check is stale when evidence for either revision changed after it ran, and tampered when its
-    stored report no longer matches its digest."""
-    report = json.loads(row["report_json"])
-    intact = sha256_json({k: v for k, v in report.items() if k != "report_digest"}) == row["report_digest"]
-    if intact:  # the report names the exact evaluations it was built from; each must still match its own digest
-        for entry in report.get("contracts", []):
+def transitive_integrity(conn, row, report):
+    """Everything the stored release decision rests on, re-verified NOW. Any malformed or missing piece fails closed.
+
+    The release row and the committed report must agree; the suite and every pinned contract must still match their digests;
+    every evaluation the report names must be intact (complete-result digest) and must still describe the execution as it is
+    stored: the telemetry chain re-verifies and its head and size are the ones the evaluation was computed from."""
+    problems = []
+    try:
+        if row["outcome"] != report.get("outcome"):
+            problems.append("release_row_disagrees_with_report")
+        suite = conn.execute("SELECT * FROM suites WHERE id=? AND workspace_id=?", (row["suite_id"], row["workspace_id"])).fetchone()
+        if suite is None or sha256_json(json.loads(suite["spec_json"])) != suite["digest"] or suite["digest"] != row["suite_digest"]:
+            problems.append("suite_changed")
+        for entry in report["contracts"]:
+            contract = conn.execute("SELECT * FROM contracts WHERE id=? AND workspace_id=?", (entry["contract"]["id"], row["workspace_id"])).fetchone()
+            if contract is None or C.digest(json.loads(contract["spec_json"])) != contract["digest"] or contract["digest"] != entry["contract"]["digest"]:
+                problems.append("contract_definition_changed")
             for side in ("candidate", "baseline"):
                 for ref in ((entry.get(side) or {}).get("evaluations") or []):
-                    stored = conn.execute("SELECT * FROM contract_evaluations WHERE id=? AND workspace_id=?",
-                                          (ref["id"], row["workspace_id"])).fetchone()
+                    stored = conn.execute("SELECT * FROM contract_evaluations WHERE id=? AND workspace_id=?", (ref["id"], row["workspace_id"])).fetchone()
                     if stored is None or not cs.evaluation_intact(stored) or stored["result_digest"] != ref["result_digest"]:
-                        intact = False
+                        problems.append("evaluation_changed")
+                        continue
+                    execution = conn.execute("SELECT * FROM external_executions WHERE id=? AND workspace_id=?", (stored["execution_id"], row["workspace_id"])).fetchone()
+                    seen = json.loads(stored["result_json"])["execution"]
+                    if (execution is None or not ingest.verify_execution(conn, execution["id"])["ok"]
+                            or execution["head_hash"] != seen.get("head_hash") or execution["event_count"] != seen.get("event_count")):
+                        problems.append("telemetry_changed")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        problems.append("malformed_evidence")
+    return sorted(set(problems))
+
+
+def check_view(conn, row):
+    """Adds freshness: a check is stale when evidence for either revision changed after it ran, and tampered when its
+    stored report no longer matches its digest OR anything it transitively rests on no longer verifies."""
+    report = json.loads(row["report_json"])
+    intact = sha256_json({k: v for k, v in report.items() if k != "report_digest"}) == row["report_digest"]
+    problems = transitive_integrity(conn, row, report) if intact else ["report_digest_mismatch"]
+    intact = intact and not problems
     cand = conn.execute("SELECT * FROM agent_versions WHERE id=?", (row["candidate_version_id"],)).fetchone()
     base = conn.execute("SELECT * FROM agent_versions WHERE id=?", (row["baseline_version_id"],)).fetchone() if row["baseline_version_id"] else None
     now_set = {"candidate": evidence_set(conn, row["workspace_id"], cand),
                "baseline": evidence_set(conn, row["workspace_id"], base) if base is not None else None}
     stale = sha256_json(now_set) != row["evidence_set_digest"]
     return {"id": row["id"], "outcome": row["outcome"], "created_at": row["created_at"], "stale": stale,
-            "report_intact": intact, "valid_for_release": row["outcome"] == "pass" and intact and not stale,
+            "report_intact": intact, "integrity_problems": problems,
+            "valid_for_release": row["outcome"] == "pass" and report.get("outcome") == "pass" and intact and not stale,
             "report_digest": row["report_digest"], "report": report}
