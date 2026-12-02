@@ -177,7 +177,7 @@ def begin(conn, workspace_id, *, op_id, job_id, worker_id, lease_epoch, tool, pr
     return {"decision": "dispatch", "intent": conn.execute("SELECT * FROM effect_intents WHERE id=?", (intent_id,)).fetchone()}
 
 
-def complete(conn, workspace_id, intent_id, outcome, receipt, *, worker_id, lease_epoch, attempt_id=None, incarnation=None):
+def complete(conn, workspace_id, intent_id, outcome, receipt, *, worker_id, lease_epoch, attempt_id, incarnation=None):
     """Record what actually happened for ONE attempt.
 
     * The current attempt, from the worker/epoch (and incarnation, if one was given) that began it: recorded, flagged
@@ -194,12 +194,13 @@ def complete(conn, workspace_id, intent_id, outcome, receipt, *, worker_id, leas
         row = conn.execute("SELECT * FROM effect_intents WHERE id=? AND workspace_id=?" + for_update(conn), (intent_id, workspace_id)).fetchone()
         if row is None:
             raise DispatchError("not_found", "effect intent not found", 404)
+        # The attempt identity is mandatory: there is no "whichever attempt is current" fallback that a delayed report could use.
         attempt = conn.execute("SELECT * FROM effect_attempts WHERE intent_id=? AND id=?" + for_update(conn),
-                               (intent_id, attempt_id or row["current_attempt_id"] or "")).fetchone()
+                               (intent_id, attempt_id or "")).fetchone()
         if attempt is None:
             raise DispatchError("unknown_attempt", "no such attempt of this operation", 404)
         if attempt["worker_id"] != worker_id or attempt["lease_epoch"] != lease_epoch or (
-                incarnation is not None and attempt["incarnation"] not in (None, incarnation)):
+                attempt["incarnation"] is not None and attempt["incarnation"] != incarnation):
             raise DispatchError("not_the_dispatcher", "only the attempt that began this dispatch may complete it", 403)
         owned = conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn), (attempt["job_id"], worker_id, lease_epoch)).fetchone() is not None
         stamp = now_iso()
@@ -247,19 +248,29 @@ def independent_check(providers, provider, key):
         return {"source": "provider_lookup", "applied": None, "reason": got["reason"]}
     if got["data"]:
         return {"source": "provider_lookup", "applied": True, "matches": len(got["data"])}
-    if getattr(adapter, "absence_conclusive", False):
-        return {"source": "provider_lookup", "applied": False, "conclusive": True}
-    return {"source": "provider_lookup", "applied": None, "reason": "absence_is_not_conclusive_for_this_provider"}
+    proves = getattr(adapter, "proves_non_application", None)
+    if callable(proves) and proves(key) is True:
+        # The provider itself guarantees this key can never commit (e.g. a tombstone its write path honours).
+        return {"source": "provider_lookup", "applied": False, "conclusive": True, "non_application_proven": True}
+    # Mere absence, even from a synchronous ledger, is NOT proof: a request already on the wire may still commit.
+    return {"source": "provider_lookup", "applied": None, "reason": "absence_is_not_proof_of_non_application"}
 
 
-def resolve(conn, principal, intent_id, outcome, evidence, note, providers, quiescence_s=300.0):
+def resolve(conn, principal, intent_id, outcome, evidence, note, providers, quiescence_s=300.0, risk_acceptance=None):
     """An authorised, attributed decision about an UNRESOLVED effect.
 
     ``applied`` needs the provider not to contradict it. ``not_applied`` is the dangerous direction and is refused unless
     (1) the dispatching attempt can no longer be running (its job lease is gone or the job finished), (2) at least
     ``quiescence_s`` seconds have passed since that attempt began (a request already on the wire may still commit; beyond the
-    window that risk is NOT covered and is documented), and (3) the provider does not show the effect. When the provider cannot
-    conclusively show absence the decision is recorded as ``operator_attested``, never ``provider_verified``."""
+    window that risk is NOT covered and is documented), and (3) the provider does not show the effect.
+
+    Those are PRECONDITIONS, not authorization: lease expiry, a missing receipt and elapsed time never allow a redispatch by
+    themselves. ``not_applied`` (which reopens the operation for another attempt) additionally needs ONE of
+      * conclusive provider evidence of non-application: the provider can PROVE that this key can no longer commit (a
+        tombstone / voided key that its own write path honours) -> ``provider_verified``; or
+      * an explicit risk acceptance by a key holding ``accept_risk`` (a restricted permission, separate from ``reconcile``):
+        a recorded statement accepting that a duplicate effect is still possible -> ``risk_accepted``, audited with its actor.
+    Without either, the operation stays unresolved and nothing is dispatched."""
     if "reconcile" not in principal.permissions:
         raise DispatchError("forbidden", "this key lacks the reconcile permission", 403)
     if outcome not in ("applied", "not_applied"):
@@ -286,9 +297,29 @@ def resolve(conn, principal, intent_id, outcome, evidence, note, providers, quie
             if age < quiescence_s:
                 raise DispatchError("quiescence_window_open", f"the attempt began {age:.0f}s ago; a request already sent may still commit "
                                     f"(wait {quiescence_s - age:.0f}s more)", 409)
-        resolution = {"provenance": "provider_verified" if check["applied"] is not None else "operator_attested",
+        provenance = "provider_verified" if check["applied"] is not None else "operator_attested"
+        risk = None
+        if outcome == "not_applied":
+            proof = check.get("non_application_proven") is True
+            if proof:
+                provenance = "provider_verified"
+            else:
+                if (not isinstance(risk_acceptance, dict) or set(risk_acceptance) != {"statement", "accepts"}
+                        or risk_acceptance.get("accepts") != "duplicate_effect_possible"
+                        or not isinstance(risk_acceptance.get("statement"), str) or len(risk_acceptance["statement"].strip()) < 20):
+                    raise DispatchError("risk_decision_required",
+                                        "no conclusive provider evidence that this request can no longer commit: reopening the operation needs an "
+                                        "explicit risk acceptance {statement (>=20 chars), accepts: 'duplicate_effect_possible'} from a key "
+                                        "holding accept_risk", 409)
+                if "accept_risk" not in principal.permissions:
+                    raise DispatchError("forbidden", "this key lacks the accept_risk permission", 403)
+                provenance = "risk_accepted"
+                risk = {"statement": risk_acceptance["statement"].strip(), "accepts": "duplicate_effect_possible",
+                        "accepted_by": principal.key_id, "accepted_at": now_iso()}
+        resolution = {"provenance": provenance,
                       "outcome": outcome, "evidence": evidence, "evidence_digest": sha256_json(evidence), "note": note,
-                      "independent_check": check, "quiescence_s": quiescence_s, "actor_key_id": principal.key_id, "at": now_iso()}
+                      "independent_check": check, "quiescence_s": quiescence_s, "actor_key_id": principal.key_id, "at": now_iso(),
+                      **({"risk_acceptance": risk} if risk else {})}
         conn.execute("UPDATE effect_intents SET status=?, resolution_json=?, completed_at=?, updated_at=? WHERE id=?",
                      ("succeeded" if outcome == "applied" else "not_applied", json.dumps(resolution, sort_keys=True),
                       now_iso(), now_iso(), intent_id))

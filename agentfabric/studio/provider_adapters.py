@@ -43,7 +43,6 @@ class LedgerProvider:
     """An effect ledger opened read-only. ``object`` is always ``effect``."""
 
     kind = "ledger"
-    absence_conclusive = True  # a local, synchronously committed ledger indexed by effect key
 
     def __init__(self, path, grants=None):
         self.path = str(path)
@@ -96,14 +95,15 @@ class StripeTestProvider:
 
     kind = "stripe_test"
 
-    def __init__(self, api_key=None, base_url=STRIPE_BASE, timeout=8.0, no_key_reason=None):
+    def __init__(self, api_key=None, base_url=STRIPE_BASE, timeout=8.0, no_key_reason=None, account_id=None):
         self.api_key, self.base_url, self.timeout = api_key, base_url.rstrip("/"), timeout
         self.no_key_reason = no_key_reason
+        self.account_id = account_id  # the provider account this credential belongs to, as recorded when it was stored
 
     def identity(self):
         """Which credential and environment produced a read. Recorded in the evidence, so a verdict says whose key saw what."""
         key = self.api_key or ""
-        return {"kind": self.kind, "mode": "test",
+        return {"kind": self.kind, "mode": "test", "account": self.account_id,
                 "credential": hashlib.sha256(("agentfabric.cred|" + key).encode()).hexdigest()[:16] if key else None}
 
     def status(self):

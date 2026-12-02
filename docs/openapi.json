@@ -365,6 +365,60 @@
         "title": "ActionRequestView",
         "type": "object"
       },
+      "AdmissionView": {
+        "properties": {
+          "admitted_at": {
+            "title": "Admitted At",
+            "type": "string"
+          },
+          "deadline_ts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Ts"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_attempt": {
+            "title": "Job Attempt",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "worker_id": {
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "job_attempt",
+          "worker_id",
+          "lease_epoch",
+          "incarnation",
+          "admitted_at"
+        ],
+        "title": "AdmissionView",
+        "type": "object"
+      },
       "AgentVersionCreate": {
         "additionalProperties": false,
         "properties": {
@@ -522,6 +576,334 @@
           "created_at"
         ],
         "title": "AgentVersionView",
+        "type": "object"
+      },
+      "ArtifactIntentCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "incarnation": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "run_bundle",
+              "reproduction_bundle",
+              "runner_output"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "minimum": 1.0,
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ArtifactManifest"
+          },
+          "sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 1.0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "worker_id": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "worker_id",
+          "lease_epoch",
+          "incarnation",
+          "kind",
+          "sha256",
+          "size",
+          "manifest"
+        ],
+        "title": "ArtifactIntentCreate",
+        "type": "object"
+      },
+      "ArtifactIntentView": {
+        "properties": {
+          "admission_id": {
+            "title": "Admission Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_attempt": {
+            "title": "Job Attempt",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "title": "Manifest",
+            "type": "object"
+          },
+          "registered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered At"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reject Reason"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "registered",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "store_key": {
+            "title": "Store Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "admission_id",
+          "job_attempt",
+          "lease_epoch",
+          "incarnation",
+          "kind",
+          "sha256",
+          "size",
+          "manifest",
+          "status",
+          "created_at",
+          "store_key"
+        ],
+        "title": "ArtifactIntentView",
+        "type": "object"
+      },
+      "ArtifactList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ArtifactList",
+        "type": "object"
+      },
+      "ArtifactManifest": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactManifestFile"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "ArtifactManifest",
+        "type": "object"
+      },
+      "ArtifactManifestFile": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "title": "ArtifactManifestFile",
+        "type": "object"
+      },
+      "ArtifactRegister": {
+        "additionalProperties": false,
+        "properties": {
+          "incarnation": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "minimum": 1.0,
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "worker_id": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "worker_id",
+          "lease_epoch",
+          "incarnation"
+        ],
+        "title": "ArtifactRegister",
+        "type": "object"
+      },
+      "ArtifactView": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "intent_id": {
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "job_attempt": {
+            "title": "Job Attempt",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "title": "Manifest",
+            "type": "object"
+          },
+          "registered_at": {
+            "title": "Registered At",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "intent_id",
+          "job_id",
+          "job_attempt",
+          "lease_epoch",
+          "incarnation",
+          "kind",
+          "sha256",
+          "size",
+          "manifest",
+          "registered_at"
+        ],
+        "title": "ArtifactView",
         "type": "object"
       },
       "AuditEntry": {
@@ -1135,16 +1517,10 @@
             "type": "string"
           },
           "incarnation": {
-            "anyOf": [
-              {
-                "maxLength": 96,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Incarnation"
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Incarnation",
+            "type": "string"
           },
           "job_id": {
             "maxLength": 64,
@@ -1181,6 +1557,7 @@
           }
         },
         "required": [
+          "incarnation",
           "op_id",
           "job_id",
           "worker_id",
@@ -1198,28 +1575,22 @@
         "additionalProperties": false,
         "properties": {
           "attempt_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Attempt Id"
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Attempt Id",
+            "type": "string"
           },
           "incarnation": {
-            "anyOf": [
-              {
-                "maxLength": 96,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Incarnation"
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Job Id",
+            "type": "string"
           },
           "lease_epoch": {
             "minimum": 1.0,
@@ -1254,6 +1625,9 @@
           }
         },
         "required": [
+          "job_id",
+          "attempt_id",
+          "incarnation",
           "outcome",
           "worker_id",
           "lease_epoch"
@@ -1309,6 +1683,16 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "risk_acceptance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1679,6 +2063,130 @@
         "title": "EvidenceExport",
         "type": "object"
       },
+      "ExecutionAdmit": {
+        "additionalProperties": false,
+        "properties": {
+          "deadline_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Seconds"
+          },
+          "incarnation": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "minimum": 1.0,
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "worker_id": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "worker_id",
+          "lease_epoch",
+          "incarnation"
+        ],
+        "title": "ExecutionAdmit",
+        "type": "object"
+      },
+      "ExecutionState": {
+        "properties": {
+          "admission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdmissionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "deadline_exceeded": {
+            "title": "Deadline Exceeded",
+            "type": "boolean"
+          },
+          "deadline_ts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Ts"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "lease_valid": {
+            "title": "Lease Valid",
+            "type": "boolean"
+          },
+          "proceed": {
+            "title": "Proceed",
+            "type": "boolean"
+          },
+          "seconds_to_deadline": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds To Deadline"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "lease_epoch",
+          "lease_valid",
+          "cancel_requested",
+          "deadline_exceeded",
+          "proceed"
+        ],
+        "title": "ExecutionState",
+        "type": "object"
+      },
       "ExternalExecution": {
         "properties": {
           "agent": {
@@ -1830,6 +2338,109 @@
           "items"
         ],
         "title": "ExternalExecutionList",
+        "type": "object"
+      },
+      "FactsCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "facts": {
+            "additionalProperties": true,
+            "title": "Facts",
+            "type": "object"
+          },
+          "incarnation": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "exit",
+              "resource",
+              "attestation",
+              "progress",
+              "log_summary"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "minimum": 1.0,
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "worker_id": {
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "worker_id",
+          "lease_epoch",
+          "incarnation",
+          "kind",
+          "facts"
+        ],
+        "title": "FactsCreate",
+        "type": "object"
+      },
+      "FactsView": {
+        "properties": {
+          "admission_id": {
+            "title": "Admission Id",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "title": "Facts",
+            "type": "object"
+          },
+          "facts_digest": {
+            "title": "Facts Digest",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "recorded_at": {
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "admission_id",
+          "incarnation",
+          "kind",
+          "facts",
+          "facts_digest",
+          "recorded_at"
+        ],
+        "title": "FactsView",
         "type": "object"
       },
       "FailureList": {
@@ -3922,6 +4533,28 @@
         "title": "RevisionList",
         "type": "object"
       },
+      "RiskAcceptance": {
+        "additionalProperties": false,
+        "properties": {
+          "accepts": {
+            "const": "duplicate_effect_possible",
+            "title": "Accepts",
+            "type": "string"
+          },
+          "statement": {
+            "maxLength": 1000,
+            "minLength": 20,
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "accepts"
+        ],
+        "title": "RiskAcceptance",
+        "type": "object"
+      },
       "RunDetail": {
         "additionalProperties": true,
         "properties": {
@@ -4688,6 +5321,18 @@
       "SecretPut": {
         "additionalProperties": false,
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "pattern": "^acct_[A-Za-z0-9]{6,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "kind": {
             "const": "stripe_test_key",
             "title": "Kind",
@@ -4709,6 +5354,17 @@
       },
       "SecretView": {
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -5349,6 +6005,326 @@
         ]
       }
     },
+    "/v1/artifacts": {
+      "get": {
+        "operationId": "list_artifacts_v1_artifacts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifacts",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/v1/artifacts/intents": {
+      "post": {
+        "description": "Announce an artifact (sha256, size, manifest) bound to this execution BEFORE uploading it.",
+        "operationId": "create_artifact_intent_v1_artifacts_intents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactIntentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactIntentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Artifact Intent",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/v1/artifacts/intents/{intent_id}/content": {
+      "put": {
+        "description": "Upload the bytes (application/octet-stream). They are streamed to a temporary file, checked against the announced\nsize and SHA-256, and only then published atomically under their content address. Registration is a separate step.",
+        "operationId": "upload_artifact_content_v1_artifacts_intents__intent_id__content_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "intent_id",
+            "required": true,
+            "schema": {
+              "title": "Intent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "maxLength": 96,
+              "title": "Worker Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lease_epoch",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Lease Epoch",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "incarnation",
+            "required": true,
+            "schema": {
+              "maxLength": 96,
+              "title": "Incarnation",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactIntentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Artifact Content",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/v1/artifacts/intents/{intent_id}/register": {
+      "post": {
+        "description": "Verify the STORED bytes (hash, size, manifest, safe extraction), then register in one transaction fenced by the claim.\nIdempotent. Missing bytes: 409 artifact_missing (retry after publishing). Corrupt bytes: 422 and the intent is rejected.",
+        "operationId": "register_artifact_v1_artifacts_intents__intent_id__register_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "intent_id",
+            "required": true,
+            "schema": {
+              "title": "Intent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactRegister"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/v1/artifacts/{artifact_id}": {
+      "get": {
+        "operationId": "get_artifact_v1_artifacts__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/v1/audit": {
       "get": {
         "operationId": "audit_log_v1_audit_get",
@@ -5835,8 +6811,26 @@
     },
     "/v1/dispatch/begin": {
       "post": {
-        "description": "Durable intent BEFORE a provider call. One transaction re-validates the lease on the database clock, refuses a\ncancelled job, redeems a single-use authorization for exactly these arguments and commits the intent. Dispatch only\nwhen ``decision`` is ``dispatch``; ``replay`` returns the recorded receipt. An unresolved earlier attempt is refused.",
+        "description": "Durable intent BEFORE a provider call. One transaction re-validates the lease on the database clock, refuses a\ncancelled job, redeems a single-use authorization for exactly these arguments and commits the intent. Dispatch only\nwhen ``decision`` is ``dispatch``; ``replay`` returns the recorded receipt. An unresolved earlier attempt is refused.\nThe caller must present the claim's execution token and be the ADMITTED runner incarnation.",
         "operationId": "dispatch_begin_v1_dispatch_begin_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -5927,7 +6921,7 @@
     },
     "/v1/dispatch/{intent_id}/complete": {
       "post": {
-        "description": "Record what actually happened (always recorded, flagged ``stale_completion`` if the lease was lost meanwhile).",
+        "description": "Record what actually happened for ONE attempt (``attempt_id`` is mandatory). Always recorded, flagged\n``stale_completion`` if the lease was lost meanwhile; authenticity (the execution token) is still required.",
         "operationId": "dispatch_complete_v1_dispatch__intent_id__complete_post",
         "parameters": [
           {
@@ -5937,6 +6931,22 @@
             "schema": {
               "title": "Intent Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
             }
           }
         ],
@@ -6133,6 +7143,205 @@
         "summary": "Evaluation Report",
         "tags": [
           "releases"
+        ]
+      }
+    },
+    "/v1/executions/admit": {
+      "post": {
+        "description": "Pin the runner incarnation (and, once, the deadline) for this exact claim. A different incarnation for the same\nclaim is refused. The runner cannot change job state; Python remains the only authority.",
+        "operationId": "admit_execution_v1_executions_admit_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionAdmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admit Execution",
+        "tags": [
+          "executions"
+        ]
+      }
+    },
+    "/v1/executions/facts": {
+      "post": {
+        "description": "Append an immutable observation (exit status, resources, host attestation). Evidence about the execution, never an outcome.",
+        "operationId": "record_execution_facts_v1_executions_facts_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactsCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Execution Facts",
+        "tags": [
+          "executions"
+        ]
+      }
+    },
+    "/v1/executions/{job_id}/state": {
+      "get": {
+        "description": "Authoritative, read-only: lease, cancellation, deadline and admission. Stop when ``proceed`` is false.",
+        "operationId": "execution_state_v1_executions__job_id__state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "maxLength": 96,
+              "title": "Worker Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lease_epoch",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Lease Epoch",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Execution-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Execution-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execution State",
+        "tags": [
+          "executions"
         ]
       }
     },

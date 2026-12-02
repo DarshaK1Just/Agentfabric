@@ -280,6 +280,30 @@ MIGRATIONS = [
         receipt_json TEXT, stale_completion INTEGER NOT NULL DEFAULT 0, late_completion INTEGER NOT NULL DEFAULT 0,
         started_at TEXT NOT NULL, completed_at TEXT, UNIQUE(intent_id, attempt_no));
     """,
+    # --- 15: external-runner protocol: admissions (pinned incarnation and deadline), immutable execution facts, artifact
+    # intents and registrations, and a provider account identity on stored credentials
+    """
+    CREATE TABLE execution_admissions(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), job_id TEXT NOT NULL REFERENCES jobs(id),
+        job_attempt INTEGER NOT NULL, worker_id TEXT NOT NULL, lease_epoch INTEGER NOT NULL, incarnation TEXT NOT NULL,
+        deadline_ts REAL, admitted_at TEXT NOT NULL, UNIQUE(job_id, lease_epoch));
+    CREATE TABLE execution_facts(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), job_id TEXT NOT NULL REFERENCES jobs(id),
+        admission_id TEXT NOT NULL REFERENCES execution_admissions(id), incarnation TEXT NOT NULL, kind TEXT NOT NULL,
+        facts_json TEXT NOT NULL, facts_digest TEXT NOT NULL, recorded_at TEXT NOT NULL, UNIQUE(admission_id, kind, facts_digest));
+    CREATE TABLE artifact_intents(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), job_id TEXT NOT NULL REFERENCES jobs(id),
+        admission_id TEXT NOT NULL REFERENCES execution_admissions(id), job_attempt INTEGER NOT NULL, worker_id TEXT NOT NULL,
+        lease_epoch INTEGER NOT NULL, incarnation TEXT NOT NULL, kind TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+        manifest_json TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','registered','rejected')),
+        reject_reason TEXT, created_at TEXT NOT NULL, registered_at TEXT, UNIQUE(workspace_id, job_id, admission_id, sha256));
+    CREATE TABLE registered_artifacts(
+        id TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE REFERENCES artifact_intents(id), workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        job_id TEXT NOT NULL, admission_id TEXT NOT NULL, job_attempt INTEGER NOT NULL, lease_epoch INTEGER NOT NULL, incarnation TEXT NOT NULL,
+        kind TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest_json TEXT NOT NULL, registered_at TEXT NOT NULL);
+    CREATE INDEX registered_artifacts_ws ON registered_artifacts(workspace_id, job_id);
+    ALTER TABLE workspace_secrets ADD COLUMN account_id TEXT;
+    """,
 ]
 
 

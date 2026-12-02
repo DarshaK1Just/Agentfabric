@@ -46,6 +46,7 @@ from .ingest import chain_ok as ingest_chain_ok
 from .ingest import ingest as ingest_events
 from .artifacts import ArtifactCorrupt, ArtifactMissing
 from . import dispatch as disp
+from . import executions as ex
 from .vault import SecretUnreadable, VaultError, open_vault
 from .limits import DEFAULT_QUOTAS, DEFAULT_RATES, Limiter, SharedLimiter, QuotaExceeded, RateLimited, enforce_quota, parse_pairs
 from .journal_reader import JournalBusy, JournalReader
@@ -89,7 +90,8 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             length = request.headers.get("content-length")
             if length is None:
                 return _err(request, 411, "length_required", "Content-Length is required")
-            if not length.isdigit() or int(length) > settings.max_body_bytes:
+            is_upload = request.method == "PUT" and request.url.path.startswith("/v1/artifacts/intents/") and request.url.path.endswith("/content")
+            if not length.isdigit() or int(length) > (settings.max_artifact_bytes if is_upload else settings.max_body_bytes):
                 return _err(request, 413, "payload_too_large", "Request body is too large")
         response = await call_next(request)
         response.headers["X-Request-Id"] = request.state.request_id
@@ -839,13 +841,13 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                 if vault is None:
                     raise SecretUnreadable("no master key configured")
                 key = vault.decrypt(workspace_id, row["name"], row["key_id"], row["ciphertext"])
-                found["stripe"] = StripeTestProvider(key, base.base_url if base is not None else STRIPE_BASE)
+                found["stripe"] = StripeTestProvider(key, base.base_url if base is not None else STRIPE_BASE, account_id=row["account_id"])
             except SecretUnreadable:
                 found["stripe"] = StripeTestProvider(None, base.base_url if base is not None else STRIPE_BASE)  # blocked, never silent
         return found
 
     def secret_view(row):
-        return {"name": row["name"], "kind": row["kind"], "key_id": row["key_id"],
+        return {"name": row["name"], "kind": row["kind"], "account_id": row["account_id"], "key_id": row["key_id"],
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
     def require_secrets_permission(conn, principal, action, subject):
@@ -876,10 +878,10 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         key_id, blob = vault.encrypt(principal.workspace_id, name, body.value)
         stamp = now_iso()
         with tx(conn):
-            conn.execute("INSERT INTO workspace_secrets(id,workspace_id,name,kind,key_id,ciphertext,created_at,updated_at) "
-                         "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,name) DO UPDATE SET kind=excluded.kind, "
-                         "key_id=excluded.key_id, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at",
-                         (new_id("sec"), principal.workspace_id, name, body.kind, key_id, blob, stamp, stamp))
+            conn.execute("INSERT INTO workspace_secrets(id,workspace_id,name,kind,key_id,ciphertext,created_at,updated_at,account_id) "
+                         "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,name) DO UPDATE SET kind=excluded.kind, "
+                         "key_id=excluded.key_id, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at, account_id=excluded.account_id",
+                         (new_id("sec"), principal.workspace_id, name, body.kind, key_id, blob, stamp, stamp, body.account_id))
             audit(conn, principal, "secret.put", name, detail={"key_id": key_id})
         return secret_view(conn.execute("SELECT * FROM workspace_secrets WHERE workspace_id=? AND name=?",
                                         (principal.workspace_id, name)).fetchone())
@@ -907,11 +909,123 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     async def _job_cancelled(request, exc):
         return _err(request, 409, "job_cancelled", "Cancellation was requested for this job; do not dispatch")
 
+    @app.exception_handler(ex.ExecError)
+    async def _exec_error(request, exc):
+        return _err(request, exc.status, exc.code, exc.message)
+
+    # ------------------------------------------------------------ external-runner protocol
+    def runner_auth(conn, principal, token, claim, require_lease=True):
+        return ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, claim.job_id, claim.worker_id, claim.lease_epoch, require_lease)
+
+    @app.post("/v1/executions/admit", response_model=schemas.AdmissionView, tags=["executions"])
+    def admit_execution(body: schemas.ExecutionAdmit, principal=Depends(operator), conn=Depends(get_conn),
+                        token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Pin the runner incarnation (and, once, the deadline) for this exact claim. A different incarnation for the same
+        claim is refused. The runner cannot change job state; Python remains the only authority."""
+        runner_auth(conn, principal, token, body)
+        row = ex.admit(conn, principal.workspace_id, body.job_id, body.worker_id, body.lease_epoch, body.incarnation, body.deadline_seconds)
+        with tx(conn):
+            audit(conn, principal, "execution.admit", body.job_id, detail={"incarnation": body.incarnation})
+        return ex.admission_view(row)
+
+    @app.get("/v1/executions/{job_id}/state", response_model=schemas.ExecutionState, tags=["executions"])
+    def execution_state(job_id: str, worker_id: str = Query(..., max_length=96), lease_epoch: int = Query(..., ge=1),
+                        principal=Depends(operator), conn=Depends(get_conn),
+                        token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Authoritative, read-only: lease, cancellation, deadline and admission. Stop when ``proceed`` is false."""
+        job = ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, job_id, worker_id, lease_epoch)
+        return ex.state(conn, principal.workspace_id, job)
+
+    @app.post("/v1/executions/facts", response_model=schemas.FactsView, status_code=201, tags=["executions"])
+    def record_execution_facts(body: schemas.FactsCreate, principal=Depends(operator), conn=Depends(get_conn),
+                               token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Append an immutable observation (exit status, resources, host attestation). Evidence about the execution, never an outcome."""
+        runner_auth(conn, principal, token, body, require_lease=False)
+        row, created = ex.record_facts(conn, principal.workspace_id, body.job_id, body.worker_id, body.lease_epoch, body.incarnation, body.kind, body.facts)
+        return JSONResponse(status_code=201 if created else 200, content=ex.facts_view(row))
+
+    @app.post("/v1/artifacts/intents", response_model=schemas.ArtifactIntentView, status_code=201, tags=["artifacts"])
+    def create_artifact_intent(body: schemas.ArtifactIntentCreate, principal=Depends(operator), conn=Depends(get_conn),
+                               token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Announce an artifact (sha256, size, manifest) bound to this execution BEFORE uploading it."""
+        runner_auth(conn, principal, token, body)
+        row = ex.create_intent(conn, principal.workspace_id, body.job_id, body.worker_id, body.lease_epoch, body.incarnation, body.kind,
+                               body.sha256, body.size, body.manifest.model_dump(), settings.max_artifact_bytes)
+        return JSONResponse(status_code=201, content=ex.intent_view(row))
+
+    @app.put("/v1/artifacts/intents/{intent_id}/content", response_model=schemas.ArtifactIntentView, tags=["artifacts"])
+    async def upload_artifact_content(intent_id: str, request: Request, job_id: str = Query(..., max_length=64),
+                                      worker_id: str = Query(..., max_length=96), lease_epoch: int = Query(..., ge=1),
+                                      incarnation: str = Query(..., max_length=96), principal=Depends(operator), conn=Depends(get_conn),
+                                      token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Upload the bytes (application/octet-stream). They are streamed to a temporary file, checked against the announced
+        size and SHA-256, and only then published atomically under their content address. Registration is a separate step."""
+        import tempfile as _tf
+        from starlette.concurrency import run_in_threadpool
+        limit = settings.max_artifact_bytes
+
+        def prepare():
+            ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, job_id, worker_id, lease_epoch)
+            intent = ex.get_intent(conn, principal.workspace_id, intent_id)
+            ex.bind_check(intent, job_id, worker_id, lease_epoch, incarnation)
+            return intent
+        intent = await run_in_threadpool(prepare)
+        if intent["status"] != "pending":
+            raise ex.ExecError("not_pending", f"the artifact intent is {intent['status']}", 409)
+        total = 0
+        with _tf.NamedTemporaryFile(dir=settings.data_dir, delete=False) as handle:
+            path = handle.name
+            try:
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > min(limit, intent["size"]):
+                        raise ex.ExecError("content_mismatch", "more bytes than announced", 422)
+                    handle.write(chunk)
+            except BaseException:
+                handle.close()
+                os.unlink(path)
+                raise
+        try:
+            await run_in_threadpool(ex.store_content, conn.files, intent, path)
+        finally:
+            os.unlink(path)
+        return ex.intent_view(intent)
+
+    @app.post("/v1/artifacts/intents/{intent_id}/register", response_model=schemas.ArtifactView, tags=["artifacts"])
+    def register_artifact(intent_id: str, body: schemas.ArtifactRegister, principal=Depends(operator), conn=Depends(get_conn),
+                          token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Verify the STORED bytes (hash, size, manifest, safe extraction), then register in one transaction fenced by the claim.
+        Idempotent. Missing bytes: 409 artifact_missing (retry after publishing). Corrupt bytes: 422 and the intent is rejected."""
+        runner_auth(conn, principal, token, body)
+        ex.require_admission(conn, body.job_id, body.lease_epoch, body.incarnation)
+        row = ex.register(conn, conn.files, intent_id, principal.workspace_id, body.job_id, body.worker_id, body.lease_epoch, body.incarnation)
+        with tx(conn):
+            audit(conn, principal, "artifact.register", row["id"], detail={"sha256": row["sha256"], "kind": row["kind"]})
+        return ex.artifact_view(row)
+
+    @app.get("/v1/artifacts", response_model=schemas.ArtifactList, tags=["artifacts"])
+    def list_artifacts(job_id: Optional[str] = Query(None, max_length=64), principal=Depends(reader), conn=Depends(get_conn)):
+        sql, args = "SELECT * FROM registered_artifacts WHERE workspace_id=?", [principal.workspace_id]
+        if job_id:
+            sql, args = sql + " AND job_id=?", args + [job_id]
+        return {"items": [ex.artifact_view(r) for r in conn.execute(sql + " ORDER BY registered_at DESC LIMIT 100", args).fetchall()]}
+
+    @app.get("/v1/artifacts/{artifact_id}", response_model=schemas.ArtifactView, tags=["artifacts"])
+    def get_artifact(artifact_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        row = conn.execute("SELECT * FROM registered_artifacts WHERE id=? AND workspace_id=?", (artifact_id, principal.workspace_id)).fetchone()
+        if row is None:
+            raise ApiError("not_found", 404, "Artifact not found")
+        return ex.artifact_view(row)
+
     @app.post("/v1/dispatch/begin", response_model=schemas.DispatchDecision, tags=["dispatch"])
-    def dispatch_begin(body: schemas.DispatchBegin, principal=Depends(operator), conn=Depends(get_conn)):
+    def dispatch_begin(body: schemas.DispatchBegin, principal=Depends(operator), conn=Depends(get_conn),
+                       token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
         """Durable intent BEFORE a provider call. One transaction re-validates the lease on the database clock, refuses a
         cancelled job, redeems a single-use authorization for exactly these arguments and commits the intent. Dispatch only
-        when ``decision`` is ``dispatch``; ``replay`` returns the recorded receipt. An unresolved earlier attempt is refused."""
+        when ``decision`` is ``dispatch``; ``replay`` returns the recorded receipt. An unresolved earlier attempt is refused.
+        The caller must present the claim's execution token and be the ADMITTED runner incarnation."""
+        ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, body.job_id, body.worker_id, body.lease_epoch)
+        ex.require_admission(conn, body.job_id, body.lease_epoch, body.incarnation)
         began = disp.begin(conn, principal.workspace_id, op_id=body.op_id, job_id=body.job_id, worker_id=body.worker_id,
                            lease_epoch=body.lease_epoch, tool=body.tool, provider=body.provider, environment=body.environment,
                            args=body.args, authorization_id=body.authorization_id, incarnation=body.incarnation)
@@ -920,8 +1034,12 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         return {"decision": began["decision"], "intent": disp.view(began["intent"], disp.attempts_of(conn, began["intent"]["id"]))}
 
     @app.post("/v1/dispatch/{intent_id}/complete", response_model=schemas.EffectIntentView, tags=["dispatch"])
-    def dispatch_complete(intent_id: str, body: schemas.DispatchComplete, principal=Depends(operator), conn=Depends(get_conn)):
-        """Record what actually happened (always recorded, flagged ``stale_completion`` if the lease was lost meanwhile)."""
+    def dispatch_complete(intent_id: str, body: schemas.DispatchComplete, principal=Depends(operator), conn=Depends(get_conn),
+                          token: Optional[str] = Header(default=None, alias="X-Execution-Token")):
+        """Record what actually happened for ONE attempt (``attempt_id`` is mandatory). Always recorded, flagged
+        ``stale_completion`` if the lease was lost meanwhile; authenticity (the execution token) is still required."""
+        ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, body.job_id, body.worker_id, body.lease_epoch, require_lease=False)
+        ex.require_admission(conn, body.job_id, body.lease_epoch, body.incarnation)
         row = disp.complete(conn, principal.workspace_id, intent_id, body.outcome, body.receipt,
                             worker_id=body.worker_id, lease_epoch=body.lease_epoch, attempt_id=body.attempt_id,
                             incarnation=body.incarnation)
@@ -944,7 +1062,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         """An authorised (``reconcile`` permission), attributed decision about an unresolved effect, cross-checked against
         the provider's own record when it can be queried. Never overrides an effect that already has an outcome."""
         row = disp.resolve(conn, principal, intent_id, body.outcome, body.evidence, body.note, workspace_providers(conn, principal.workspace_id),
-                            settings.dispatch_quiescence_seconds)
+                            settings.dispatch_quiescence_seconds, body.risk_acceptance.model_dump() if body.risk_acceptance else None)
         with tx(conn):
             audit(conn, principal, "dispatch.resolve", intent_id, detail={"outcome": body.outcome})
         return disp.view(row, disp.attempts_of(conn, intent_id))

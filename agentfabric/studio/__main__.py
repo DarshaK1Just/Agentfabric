@@ -275,7 +275,7 @@ def main(argv=None):
     issue = sub.add_parser("issue-key")
     issue.add_argument("--workspace", default="demo")
     issue.add_argument("--label", required=True)
-    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve", "secrets"])
+    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve", "secrets", "accept_risk"])
     issue.add_argument("--env-file", required=True)
     issue.add_argument("--data-dir")
     mig = sub.add_parser("migrate-to-postgres")

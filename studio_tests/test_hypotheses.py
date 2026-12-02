@@ -117,11 +117,12 @@ class ReconciliationSafetyTests(DispatchCase):
         intent = self.begin()["intent"]
         self.expire_and_reassign(self.job1)
         lag = {"bank": LaggyLedger(self.ledger_path)}
-        resolved = D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "ops", "reference": "ticket-1"}, None, lag, 0)
+        resolved = D.resolve(self.conn, self.risk_officer(), intent["id"], "not_applied", {"source": "ops", "reference": "ticket-1"}, None, lag, 0,
+                             self.RISK)
         resolution = D.view(resolved)["resolution"]
-        self.assertEqual(resolution["provenance"], "operator_attested")
+        self.assertEqual(resolution["provenance"], "risk_accepted")
         self.assertIsNone(resolution["independent_check"]["applied"])
-        self.assertEqual(resolution["independent_check"]["reason"], "absence_is_not_conclusive_for_this_provider")
+        self.assertEqual(resolution["independent_check"]["reason"], "absence_is_not_proof_of_non_application")
 
     def test_an_eventually_consistent_lookup_never_overrules_the_positive_evidence_that_arrives_later(self):
         intent = self.begin()["intent"]
@@ -179,9 +180,13 @@ class AttemptIdentityTests(DispatchCase):
         with self.assertRaises(D.DispatchError) as caught:
             D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, attempt_id="att_nope")
         self.assertEqual(caught.exception.code, "unknown_attempt")
+        with self.assertRaises(D.DispatchError) as caught:
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, attempt_id="")
+        self.assertEqual(caught.exception.code, "unknown_attempt", "an empty attempt id is not the current attempt")
         other = self.begin(op="op-incarnation-01", incarnation="runner-A")["intent"]
         with self.assertRaises(D.DispatchError) as caught:
-            D.complete(self.conn, self.workspace, other["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, incarnation="runner-B")
+            D.complete(self.conn, self.workspace, other["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, incarnation="runner-B",
+                   attempt_id=other["current_attempt_id"])
         self.assertEqual(caught.exception.code, "not_the_dispatcher")
 
     def test_an_immutable_job_deadline_stops_dispatch(self):
@@ -461,3 +466,79 @@ class StripeObjectAuthorityTests(ReleaseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ----------------------------------------------------------------------------------------------------- AF-A03 controls
+from .helpers import secrets_required  # noqa: E402
+
+
+@secrets_required
+class ProviderAccountAuthorityTests(ReleaseCase):
+    """Positive and negative controls: workspace credential + provider ACCOUNT + ENVIRONMENT + OBJECT must all line up."""
+    shared_provider_credentials = False
+    secret_keys = "k1:" + __import__("base64").urlsafe_b64encode(b"1" * 32).decode().rstrip("=")
+    ACCOUNT = "acct_1ABCdefGHI"
+
+    def setUp(self):
+        super().setUp()
+        from agentfabric.studio.auth import create_key
+        _, self.admin = create_key(self.conn, self.workspace, "operator", "secrets", permissions=["secrets"])
+
+    def store_key(self, account=ACCOUNT, key=None):
+        from .test_contracts import TEST_KEY
+        body = {"kind": "stripe_test_key", "value": key or TEST_KEY}
+        if account:
+            body["account_id"] = account
+        r = self.client.put("/v1/secrets/stripe_test_key", json=body, headers={"Authorization": f"Bearer {self.admin}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def evaluate(self, **fields):
+        spec = refund_contract()
+        for a in spec["assertions"]:
+            if a["type"] in ("receipt", "claim_matches_provider"):
+                a.update(fields)
+        self.run_agent("rev-a")
+        contract = self.post("/v1/contracts", {"name": f"c-{uuid.uuid4().hex[:6]}", "spec": spec}).json()
+        execution = self.get("/v1/external-executions").json()["items"][0]
+        return self.post(f"/v1/contracts/{contract['id']}/evaluations", {"execution_id": execution["id"]}).json()
+
+    def reasons(self, ev):
+        return {a["reason"] for a in ev["result"]["assertions"] if a["type"] in ("receipt", "claim_matches_provider")}
+
+    def test_positive_control_matching_account_environment_and_object_verify(self):
+        self.assertEqual(self.store_key()["account_id"], self.ACCOUNT)
+        ev = self.evaluate(provider_account=self.ACCOUNT, environment="test")
+        self.assertEqual(ev["verdict"], "pass", ev["result"]["assertions"])
+        identity = ev["result"]["provider_reads"][0]["provider_identity"]
+        self.assertEqual((identity["account"], identity["mode"]), (self.ACCOUNT, "test"))
+
+    def test_negative_control_a_different_provider_account_cannot_vouch(self):
+        self.store_key()
+        ev = self.evaluate(provider_account="acct_1ZZZotherZ")
+        self.assertEqual(self.reasons(ev), {"provider_account_mismatch"})
+        self.assertEqual(ev["verdict"], "inconclusive")
+
+    def test_negative_control_a_credential_stored_without_an_account_cannot_satisfy_an_account_requirement(self):
+        self.store_key(account=None)
+        ev = self.evaluate(provider_account=self.ACCOUNT)
+        self.assertEqual(self.reasons(ev), {"provider_account_mismatch"})
+
+    def test_negative_control_a_live_environment_requirement_is_not_met_by_a_test_credential(self):
+        self.store_key()
+        ev = self.evaluate(environment="live")
+        self.assertEqual(self.reasons(ev), {"provider_environment_mismatch"})
+
+    def test_negative_control_another_workspace_without_a_credential_is_blocked_even_when_it_names_the_account(self):
+        self.store_key()
+        other, other_op, _ = self.make_workspace("neighbour")
+        status = {i["name"]: i for i in self.get("/v1/providers", key=other_op).json()["items"]}
+        self.assertEqual(status["stripe"]["state"], "blocked")
+
+    def test_negative_control_the_credential_is_never_returned_or_logged(self):
+        from .test_contracts import TEST_KEY
+        body = self.store_key()
+        self.assertNotIn(TEST_KEY, json.dumps(body))
+        ev = self.evaluate(provider_account=self.ACCOUNT)
+        self.assertNotIn(TEST_KEY, json.dumps(ev))
+        self.assertNotIn(TEST_KEY, " ".join(str(tuple(r)) for r in self.db().execute("SELECT * FROM audit_log").fetchall()))

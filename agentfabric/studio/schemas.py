@@ -722,12 +722,14 @@ class UncertainEffects(BaseModel):
 # ---- encrypted secrets (values are write-only: no response ever contains one)
 class SecretPut(Strict):
     kind: Literal["stripe_test_key"]
+    account_id: Optional[str] = Field(default=None, pattern=r"^acct_[A-Za-z0-9]{6,40}$")
     value: str = Field(min_length=8, max_length=512)
 
 
 class SecretView(BaseModel):
     name: str
     kind: str
+    account_id: Optional[str] = None
     key_id: str
     created_at: str
     updated_at: str
@@ -740,7 +742,7 @@ class SecretList(BaseModel):
 
 # ---- mediated effect dispatch
 class DispatchBegin(Strict):
-    incarnation: Optional[str] = Field(default=None, max_length=96)
+    incarnation: str = Field(min_length=1, max_length=96)
     op_id: str = Field(min_length=8, max_length=128)
     job_id: str = Field(max_length=64)
     worker_id: str = Field(max_length=96)
@@ -753,16 +755,23 @@ class DispatchBegin(Strict):
 
 
 class DispatchComplete(Strict):
-    attempt_id: Optional[str] = Field(default=None, max_length=64)
-    incarnation: Optional[str] = Field(default=None, max_length=96)
+    job_id: str = Field(min_length=1, max_length=64)
+    attempt_id: str = Field(min_length=1, max_length=64)
+    incarnation: str = Field(min_length=1, max_length=96)
     outcome: Literal["succeeded", "failed", "uncertain"]
     receipt: Optional[dict] = None
     worker_id: str = Field(max_length=96)
     lease_epoch: int = Field(ge=1)
 
 
+class RiskAcceptance(Strict):
+    statement: str = Field(min_length=20, max_length=1000)
+    accepts: Literal["duplicate_effect_possible"]
+
+
 class DispatchResolve(Strict):
     outcome: Literal["applied", "not_applied"]
+    risk_acceptance: Optional[RiskAcceptance] = None
     evidence: dict
     note: Optional[str] = Field(default=None, max_length=500)
 
@@ -796,3 +805,114 @@ class DispatchDecision(BaseModel):
 
 class EffectIntentList(BaseModel):
     items: list[EffectIntentView]
+
+
+# ---- external-runner protocol (admission, facts, artifacts); Python stays the only authoritative state machine
+class ExecutionClaim(Strict):
+    job_id: str = Field(min_length=1, max_length=64)
+    worker_id: str = Field(min_length=1, max_length=96)
+    lease_epoch: int = Field(ge=1)
+
+
+class ExecutionAdmit(ExecutionClaim):
+    incarnation: str = Field(min_length=1, max_length=96)
+    deadline_seconds: Optional[int] = Field(default=None, ge=1, le=86400)
+
+
+class AdmissionView(BaseModel):
+    id: str
+    job_id: str
+    job_attempt: int
+    worker_id: str
+    lease_epoch: int
+    incarnation: str
+    deadline_ts: Optional[float] = None
+    admitted_at: str
+
+
+class ExecutionState(BaseModel):
+    job_id: str
+    status: str
+    lease_epoch: int
+    lease_valid: bool
+    cancel_requested: bool
+    deadline_ts: Optional[float] = None
+    deadline_exceeded: bool
+    seconds_to_deadline: Optional[float] = None
+    admission: Optional[AdmissionView] = None
+    proceed: bool
+
+
+class FactsCreate(ExecutionClaim):
+    incarnation: str = Field(min_length=1, max_length=96)
+    kind: Literal["exit", "resource", "attestation", "progress", "log_summary"]
+    facts: dict
+
+
+class FactsView(BaseModel):
+    id: str
+    job_id: str
+    admission_id: str
+    incarnation: str
+    kind: str
+    facts: dict
+    facts_digest: str
+    recorded_at: str
+
+
+class ArtifactManifestFile(Strict):
+    path: str = Field(min_length=1, max_length=300)
+    size: int = Field(ge=0)
+    sha256: str = Field(min_length=64, max_length=64)
+
+
+class ArtifactManifest(Strict):
+    files: list[ArtifactManifestFile] = Field(min_length=1, max_length=200)
+
+
+class ArtifactIntentCreate(ExecutionClaim):
+    incarnation: str = Field(min_length=1, max_length=96)
+    kind: Literal["run_bundle", "reproduction_bundle", "runner_output"]
+    sha256: str = Field(min_length=64, max_length=64)
+    size: int = Field(ge=1)
+    manifest: ArtifactManifest
+
+
+class ArtifactIntentView(BaseModel):
+    id: str
+    job_id: str
+    admission_id: str
+    job_attempt: int
+    lease_epoch: int
+    incarnation: str
+    kind: str
+    sha256: str
+    size: int
+    manifest: dict
+    status: Literal["pending", "registered", "rejected"]
+    reject_reason: Optional[str] = None
+    created_at: str
+    registered_at: Optional[str] = None
+    store_key: str
+
+
+class ArtifactRegister(ExecutionClaim):
+    incarnation: str = Field(min_length=1, max_length=96)
+
+
+class ArtifactView(BaseModel):
+    id: str
+    intent_id: str
+    job_id: str
+    job_attempt: int
+    lease_epoch: int
+    incarnation: str
+    kind: str
+    sha256: str
+    size: int
+    manifest: dict
+    registered_at: str
+
+
+class ArtifactList(BaseModel):
+    items: list[ArtifactView]
