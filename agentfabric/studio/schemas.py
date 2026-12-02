@@ -315,6 +315,8 @@ class ExternalExecution(BaseModel):
     head_hash: str
     provenance: Literal["observed_external"]
     chain_verified: bool
+    commitment_version: Optional[int] = None
+    integrity_problems: list[str] = []
     replayable: Literal[False]
     controllable: Literal[False]
     stale: bool
