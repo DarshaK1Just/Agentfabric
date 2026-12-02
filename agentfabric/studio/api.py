@@ -44,6 +44,7 @@ from .db import MIGRATIONS, connect, open_db, schema_version, tx
 from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
 from .ingest import chain_ok as ingest_chain_ok
 from .ingest import ingest as ingest_events
+from .artifacts import ArtifactCorrupt, ArtifactMissing
 from .journal_reader import JournalBusy, JournalReader
 from .revisions import REVISIONS, UnknownRevision, get_revision, list_revisions
 from .scenarios import CATALOG, P, read_jsonl
@@ -115,7 +116,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         return _err(request, 500, "internal_error", "Unexpected server error")
 
     def get_conn():
-        conn = connect(settings.control_db)
+        conn = connect(settings.control_db, settings=settings)
         try:
             yield conn
         finally:
@@ -141,6 +142,14 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     def submit_job(conn, principal, kind, request, key, attempts=3):
         return jobs.submit(conn, principal.workspace_id, kind, request, key, attempts, max_active=settings.max_active_jobs)
+
+    @app.exception_handler(ArtifactMissing)
+    async def _artifact_missing(request, exc):
+        return _err(request, 503, "artifact_missing", "The sealed run files are not available in the artifact store")
+
+    @app.exception_handler(ArtifactCorrupt)
+    async def _artifact_corrupt(request, exc):
+        return _err(request, 422, "artifact_corrupt", "The sealed run files failed integrity verification")
 
     @app.exception_handler(jobs.QueueFull)
     async def _queue_full(request, exc):
@@ -422,7 +431,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     @app.get("/v1/runs/{run_id}/events", response_model=schemas.RunEvents, tags=["runs"])
     def run_events(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = run_or_404(conn, principal, run_id)
-        spec = ev.spec_from_row(row)
+        spec = ev.spec_from_row(conn, row)
         if not spec.governed:
             return {"authoritative": False, "source": "agent_log", "events": read_jsonl(P(spec.run_dir).agent)}
         try:
@@ -438,7 +447,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     @app.get("/v1/runs/{run_id}/steps", response_model=schemas.RunSteps, tags=["runs"])
     def run_steps(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = run_or_404(conn, principal, run_id)
-        spec = ev.spec_from_row(row)
+        spec = ev.spec_from_row(conn, row)
         if not spec.governed:
             steps = {}
             for e in read_jsonl(P(spec.run_dir).agent):
@@ -483,7 +492,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         row = run_or_404(conn, principal, run_id)
         if row["completed_at"] is None or row["execution_status"] == "abandoned":
             raise ApiError("run_not_replayable", 409, "Only completed runs can be replay-verified")
-        result = verify.replay_verify(ev.spec_from_row(row))
+        result = verify.replay_verify(ev.spec_from_row(conn, row))
         with tx(conn):
             audit(conn, principal, "run.replay_verify", run_id, detail={"verified": bool(result.get("verified"))})
         return result
@@ -968,7 +977,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     @app.get("/v1/runs/{run_id}/uncertain-effects", response_model=schemas.UncertainEffects, tags=["governance"])
     def run_uncertain_effects(run_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         row = run_or_404(conn, principal, run_id)
-        items = rec.uncertain_effects(ev.spec_from_row(row)) if row["journal_path"] and row["completed_at"] else []
+        items = rec.uncertain_effects(ev.spec_from_row(conn, row)) if row["journal_path"] and row["completed_at"] else []
         done = conn.execute("SELECT * FROM reconciliations WHERE run_id=? ORDER BY created_at", (run_id,)).fetchall()
         return {"items": [{**i, "reconciled": any(d["step_id"] == i["step_id"] and d["effect_key"] == i["effect_key"] for d in done)} for i in items],
                 "reconciled": [rec.view(d) for d in done]}

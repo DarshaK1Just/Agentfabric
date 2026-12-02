@@ -32,6 +32,7 @@ class Settings:
     runner_timeout: float = 20.0
     runner_max_concurrent: int = 4
     database_url: str = ""
+    artifact_store: str = ""
 
     @property
     def control_db(self):
@@ -71,6 +72,7 @@ def load_settings(env=None):
         runner_timeout=float(env.get("AGENTFABRIC_RUNNER_TIMEOUT", "20")),
         runner_max_concurrent=int(env.get("AGENTFABRIC_RUNNER_MAX_CONCURRENT", "4")),
         database_url=env.get("AGENTFABRIC_DATABASE_URL", "").strip(),
+        artifact_store=env.get("AGENTFABRIC_ARTIFACT_STORE", "").strip(),
     )
 
 

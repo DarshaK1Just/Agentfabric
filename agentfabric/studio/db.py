@@ -222,15 +222,47 @@ MIGRATIONS = [
         actor_key_id TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(run_id, step_id, effect_key));
     """,
+    # --- 8: sealed run bundles. A completed run's files are published once to the artifact store; the run row records the
+    # content identity. Mutable state stays here; the bundle is immutable and addressed by its SHA-256.
+    """
+    ALTER TABLE runs ADD COLUMN bundle_sha256 TEXT;
+    ALTER TABLE runs ADD COLUMN bundle_size INTEGER;
+    ALTER TABLE runs ADD COLUMN bundle_manifest_json TEXT;
+    CREATE INDEX runs_bundle ON runs(workspace_id, bundle_sha256);
+    """,
 ]
 
 
-def connect(target, *, readonly=False):
+class _SqliteConnection(sqlite3.Connection):
+    """sqlite3 connection that can carry the run-file store (``conn.files``), like PgConnection does."""
+    files = None
+
+
+def attach_files(conn, settings):
+    """Give a connection access to this deployment's sealed run files (artifact store + working-copy cache)."""
+    from .artifacts import RunFiles
+    conn.files = _run_files(settings)
+    return conn
+
+
+def _run_files(settings, _cache={}):
+    from .artifacts import RunFiles
+    key = (str(settings.data_dir), settings.artifact_store)
+    if key not in _cache:
+        _cache[key] = RunFiles(settings)
+    return _cache[key]
+
+
+def connect(target, *, readonly=False, settings=None):
     """Open the control-plane database: a PostgreSQL URL (``postgresql://...``) or a SQLite file path."""
     if pgdb.is_url(target):
-        return pgdb.connect(target)
+        conn = pgdb.connect(target)
+        return attach_files(conn, settings) if settings is not None else conn
     # One connection per request or worker, used sequentially; FastAPI may hop threads.
-    conn = sqlite3.connect(str(target), timeout=10.0, isolation_level=None, check_same_thread=False)
+    conn = sqlite3.connect(str(target), timeout=10.0, isolation_level=None, check_same_thread=False,
+                           factory=_SqliteConnection)
+    if settings is not None:
+        attach_files(conn, settings)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=10000")
@@ -358,6 +390,6 @@ def tx(conn, *, row=False, key=None):
 def open_db(settings):
     settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     settings.runs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    conn = connect(settings.control_db)
+    conn = connect(settings.control_db, settings=settings)
     migrate(conn)
     return conn

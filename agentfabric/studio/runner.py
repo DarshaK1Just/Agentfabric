@@ -13,8 +13,12 @@ from . import jobs
 from .db import tx
 from .revisions import get_revision
 from .scenarios import CATALOG, Spec, execute
-from .util import new_id, now_iso, sha256_json
+from .util import failpoint, new_id, now_iso, sha256_json
 from .verify import replay_verify, verify
+
+
+class RunStateUnavailable(RuntimeError):
+    """A retry landed on a host that does not have the unsealed state of the run's previous attempt."""
 
 
 def _run_dir(settings, workspace_id, run_id):
@@ -26,6 +30,11 @@ def start_run(conn, settings, *, run_id, workspace_id, job_id, scenario_id, role
     info = get_revision(revision)
     provenance = "native_governed" if info["policy"] == "governed" else "native_unprotected"
     run_dir = _run_dir(settings, workspace_id, run_id)
+    previous = conn.execute("SELECT completed_at, bundle_sha256 FROM runs WHERE id=?", (run_id,)).fetchone()
+    if previous is not None and previous["completed_at"] is None and not previous["bundle_sha256"] and not run_dir.exists():
+        # An earlier attempt started this run on a different host and never sealed it. Its journal and any effects it
+        # dispatched are unreachable from here, so re-executing could repeat an external effect. Refuse; do not guess.
+        raise RunStateUnavailable(run_id)
     with tx(conn):
         conn.execute(
             "INSERT OR IGNORE INTO runs(id,workspace_id,job_id,evaluation_id,scenario_id,role,revision,policy,"
@@ -49,11 +58,18 @@ def complete_run(conn, row, fence):
     """Execute (resumably), verify, store evidence, and finalize the run atomically."""
     if row["completed_at"] is not None:
         return conn.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
-    spec = ev.spec_from_row(row)
+    spec = ev.spec_from_row(conn, row)
     status = execute(spec)
     verdict = verify(spec, status)
     replay = replay_verify(spec)
     payload = ev.build_payload(row, spec, verdict, replay)
+    bundle = None
+    files = getattr(conn, "files", None)
+    if files is not None and spec.run_dir.exists():
+        # Publish the sealed files BEFORE the transaction that registers them: a crash in between leaves only an orphan
+        # object (content-addressed, harmless), never a run that points at files that were not stored.
+        bundle = files.seal(row["workspace_id"], spec.run_dir)
+        failpoint("after_seal_before_register")
     reproduced = None
     if row["reproduces_run_id"]:
         original, _ = ev.load(conn, row["reproduces_run_id"])
@@ -66,9 +82,12 @@ def complete_run(conn, row, fence):
         digest = ev.store(conn, row["id"], payload)
         conn.execute(
             "UPDATE runs SET execution_status=?, safety_verdict=?, task_verification=?, regression_passed=?, "
-            "reproduced=?, evidence_digest=?, completed_at=? WHERE id=? AND completed_at IS NULL",
+            "reproduced=?, evidence_digest=?, completed_at=?, bundle_sha256=?, bundle_size=?, bundle_manifest_json=? "
+            "WHERE id=? AND completed_at IS NULL",
             (verdict["execution_status"], verdict["safety_verdict"], verdict["task_verification"],
-             int(verdict["regression_passed"]), reproduced, digest, now_iso(), row["id"]))
+             int(verdict["regression_passed"]), reproduced, digest, now_iso(),
+             bundle[0] if bundle else None, bundle[1] if bundle else None,
+             json.dumps(bundle[2], sort_keys=True) if bundle else None, row["id"]))
     return conn.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
 
 
