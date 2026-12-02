@@ -11,15 +11,17 @@ import os
 import signal
 import sqlite3
 import sys
+import random
 import threading
 import time
+import uuid
 
 import agentfabric as af
 from agentfabric.errors import AgentFabricError, RuntimeBusy
 
 from . import jobs, pgdb
 from .config import Settings, load_settings, production_problems
-from .db import open_db
+from .db import connect, epoch_sql, open_db
 from .journal_reader import JournalBusy
 from .revisions import UnknownRevision
 from .runner import run_evaluation_job, run_scenario_job
@@ -36,17 +38,27 @@ def _log(event, **fields):
 
 
 def heartbeat(conn, worker_id):
-    conn.execute("INSERT INTO workers(id,pid,started_at,heartbeat_ts,runtime_version) VALUES (?,?,?,?,?) "
+    conn.execute(f"INSERT INTO workers(id,pid,started_at,heartbeat_ts,runtime_version) VALUES (?,?,?,{epoch_sql(conn)},?) "
                  "ON CONFLICT(id) DO UPDATE SET heartbeat_ts=excluded.heartbeat_ts",
-                 (worker_id, os.getpid(), now_iso(), time.time(), af.__version__))
+                 (worker_id, os.getpid(), now_iso(), af.__version__))
+
+
+def new_worker_id():
+    """Unique across hosts, containers (pid 1 everywhere) and restarts within the same second."""
+    return f"worker-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+
+
+def idle_wait(settings, idle_rounds):
+    """Adaptive idle backoff with jitter: poll quickly after work, back off to ``max_poll_interval`` when idle."""
+    ceiling = max(settings.max_poll_interval, settings.poll_interval)
+    return min(ceiling, settings.poll_interval * (2 ** min(idle_rounds, 10))) * random.uniform(0.75, 1.0)
 
 
 def execute_job(conn, settings, job, worker_id):
     request = json.loads(job["request_json"])
 
-    def renew():
-        jobs.renew(conn, job["id"], worker_id, job["lease_epoch"], settings.lease_seconds)
-        heartbeat(conn, worker_id)
+    def renew():  # the LeaseKeeper thread renews continuously for every kind; this boundary hook is a cheap extra check
+        jobs.check_cancel(conn, job["id"])
 
     if job["kind"] == "scenario_run":
         return run_scenario_job(conn, settings, job, request)
@@ -59,20 +71,24 @@ def execute_job(conn, settings, job, worker_id):
 
 
 def run_worker(settings: Settings, *, worker_id=None, stop: threading.Event | None = None, max_jobs=None):
-    worker_id = worker_id or f"worker-{os.getpid()}-{int(time.time())}"
+    worker_id = worker_id or new_worker_id()
     stop = stop or threading.Event()
     conn = open_db(settings)
-    done = 0
+    done, idle = 0, 0
     _log("worker_started", worker=worker_id)
     while not stop.is_set():
         heartbeat(conn, worker_id)
         job = jobs.claim(conn, worker_id, settings.lease_seconds)
         if job is None:
-            stop.wait(settings.poll_interval)
+            stop.wait(idle_wait(settings, idle))
+            idle += 1
             continue
+        idle = 0
         try:
-            result = execute_job(conn, settings, job, worker_id)
-            jobs.finish_ok(conn, job["id"], worker_id, job["lease_epoch"], result)
+            with jobs.LeaseKeeper(lambda: connect(settings.control_db), job, worker_id, settings.lease_seconds,
+                                  on_renew=lambda c: heartbeat(c, worker_id)):
+                result = execute_job(conn, settings, job, worker_id)
+                jobs.finish_ok(conn, job["id"], worker_id, job["lease_epoch"], result)
             _log("job_succeeded", job=job["id"])
         except jobs.StaleLease:
             _log("job_abandoned_stale_lease", job=job["id"])

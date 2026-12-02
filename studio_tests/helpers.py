@@ -58,6 +58,7 @@ otel_required = requires(lambda: HAVE_STUDIO and HAVE_OTEL, "install requirement
 
 if HAVE_STUDIO:
     from fastapi.testclient import TestClient
+    from agentfabric.studio import pgdb
     from agentfabric.studio.api import create_app
     from agentfabric.studio.auth import create_key, create_workspace
     from agentfabric.studio.config import Settings
@@ -76,6 +77,7 @@ class StudioCase(unittest.TestCase):
     runner = "disabled"
     runner_timeout = 20.0
     max_active_jobs = 500
+    force_postgres = False
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -98,7 +100,7 @@ class StudioCase(unittest.TestCase):
         """SQLite by default. With AGENTFABRIC_STUDIO_TEST_BACKEND=postgres (and AGENTFABRIC_TEST_DATABASE_URL), every
         test gets its own PostgreSQL schema, so the whole suite runs on PostgreSQL."""
         base = os.environ.get("AGENTFABRIC_TEST_DATABASE_URL", "")
-        if not base or os.environ.get("AGENTFABRIC_STUDIO_TEST_BACKEND", "sqlite") != "postgres":
+        if not base or (os.environ.get("AGENTFABRIC_STUDIO_TEST_BACKEND", "sqlite") != "postgres" and not self.force_postgres):
             return ""
         import psycopg
         schema = "t_" + uuid.uuid4().hex[:16]
@@ -109,6 +111,7 @@ class StudioCase(unittest.TestCase):
             with psycopg.connect(base, autocommit=True) as admin:
                 admin.execute(f"DROP SCHEMA {schema} CASCADE")
         self.addCleanup(drop)
+        self.addCleanup(pgdb.close_pool, base + ("&" if "?" in base else "?") + "options=-csearch_path%3D" + schema)
         return base + ("&" if "?" in base else "?") + "options=-csearch_path%3D" + schema
 
     def build_providers(self):
@@ -130,7 +133,7 @@ class StudioCase(unittest.TestCase):
 
     def start_worker(self, **env):
         proc_env = dict(os.environ, PYTHONPATH=str(ROOT), AGENTFABRIC_LEASE_SECONDS=str(self.lease_seconds),
-                        AGENTFABRIC_POLL_INTERVAL="0.05", AGENTFABRIC_MAX_ATTEMPTS=str(self.max_attempts), AGENTFABRIC_RUNNER=self.runner,
+                        AGENTFABRIC_POLL_INTERVAL="0.05", AGENTFABRIC_MAX_POLL_INTERVAL="0.2", AGENTFABRIC_MAX_ATTEMPTS=str(self.max_attempts), AGENTFABRIC_RUNNER=self.runner,
                         AGENTFABRIC_RUNNER_TIMEOUT=str(self.runner_timeout), **env)
         if self.database_url:
             proc_env["AGENTFABRIC_DATABASE_URL"] = self.database_url

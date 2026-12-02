@@ -11,7 +11,7 @@ import agentfabric as af
 from agentfabric.storage import SCHEMA_VERSION, Store
 
 from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
-from .db import schema_version, tx
+from .db import epoch_sql, schema_version, tx
 from .providers import EffectLedger
 from .util import now_iso
 
@@ -21,7 +21,7 @@ SDK_CAPABILITIES = ["Observe"]
 
 def worker_status(conn, settings):
     rows = conn.execute("SELECT id,heartbeat_ts,pid FROM workers").fetchall()
-    now = time.time()
+    now = conn.execute(f"SELECT {epoch_sql(conn)}").fetchone()[0]  # database clock, same as the heartbeats
     alive = [r for r in rows if now - r["heartbeat_ts"] <= settings.worker_stale_seconds]
     age = min((now - r["heartbeat_ts"] for r in rows), default=None)
     return {"alive": bool(alive), "count": len(alive), "last_heartbeat_age_s": None if age is None else round(age, 2)}

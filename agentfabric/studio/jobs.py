@@ -6,9 +6,11 @@ worker whose lease expired and was reassigned can no longer complete the job.
 """
 
 import json
+import logging
+import threading
 import time
 
-from .db import tx
+from .db import epoch_sql, for_update, is_postgres, tx
 from .util import new_id, now_iso, sha256_json
 
 
@@ -26,9 +28,10 @@ class QueueFull(Exception):
 
 def submit(conn, workspace_id, kind, request, idempotency_key, max_attempts=3, max_active=None):
     """Insert a job once per ``(workspace, idempotency_key)``. Returns ``(job_row, created)``.
-    A replay of an existing job is always answered; only NEW work is refused when the queue is full."""
+    A replay of an existing job is always answered; only NEW work is refused when the queue is full.
+    Admission is serialised per workspace (the quota check and the insert must be atomic), not globally."""
     request_hash = sha256_json({"kind": kind, "request": request})
-    with tx(conn):
+    with tx(conn, key="admit:" + workspace_id):
         existing = conn.execute("SELECT * FROM jobs WHERE workspace_id=? AND idempotency_key=?",
                                 (workspace_id, idempotency_key)).fetchone()
         if existing is not None:
@@ -55,16 +58,17 @@ def get(conn, workspace_id, job_id):
 
 
 def expire_leases(conn, now=None):
-    """Requeue (or kill, once attempts are exhausted) jobs whose lease lapsed. Caller holds a tx."""
-    now = time.time() if now is None else now
+    """Requeue (or kill, once attempts are exhausted) jobs whose lease lapsed, judged by the DATABASE clock unless an
+    explicit ``now`` is given (tests). Each statement is conditional, so concurrent callers cannot double-apply it."""
+    now_sql, args = (epoch_sql(conn), ()) if now is None else ("?", (now,))
     stamp = now_iso()
     conn.execute(
         "UPDATE jobs SET status='dead', error_code='lease_expired_attempts_exhausted', lease_owner=NULL, "
-        "updated_at=?, finished_at=? WHERE status='running' AND lease_expires_ts < ? AND attempts >= max_attempts",
-        (stamp, stamp, now))
+        f"updated_at=?, finished_at=? WHERE status='running' AND lease_expires_ts < {now_sql} AND attempts >= max_attempts",
+        (stamp, stamp) + args)
     conn.execute(
         "UPDATE jobs SET status='queued', lease_owner=NULL, updated_at=? "
-        "WHERE status='running' AND lease_expires_ts < ? AND attempts < max_attempts", (stamp, now))
+        f"WHERE status='running' AND lease_expires_ts < {now_sql} AND attempts < max_attempts", (stamp,) + args)
     _fail_orphans(conn, stamp)
 
 
@@ -77,45 +81,75 @@ def _fail_orphans(conn, stamp):
         "(SELECT id FROM jobs WHERE status IN ('dead','failed'))", (stamp,))
 
 
+# Fair admission: the next job comes from the workspace with the fewest running jobs, oldest first, so one tenant's
+# backlog cannot starve another's.
+_NEXT_QUEUED = ("SELECT j.id FROM jobs j WHERE j.status='queued' ORDER BY "
+                "(SELECT COUNT(*) FROM jobs r WHERE r.workspace_id=j.workspace_id AND r.status='running'), "
+                "j.created_at, j.id LIMIT 1")
+
+
 def claim(conn, worker_id, lease_seconds):
-    with tx(conn):
+    """Atomically take one queued job. PostgreSQL: one statement with ``FOR UPDATE SKIP LOCKED`` inside a row
+    transaction, so concurrent workers never block on or double-take a job. SQLite: serialised write transaction."""
+    now_sql = epoch_sql(conn)
+    set_clause = ("status='running', attempts=attempts+1, lease_owner=?, lease_epoch=lease_epoch+1, "
+                  f"lease_expires_ts={now_sql}+?, updated_at=?")
+    with tx(conn, row=True):
         expire_leases(conn)
-        row = conn.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at, id LIMIT 1").fetchone()
-        if row is None:
+        if is_postgres(conn):
+            row = conn.execute(f"UPDATE jobs SET {set_clause} WHERE id=({_NEXT_QUEUED} FOR UPDATE SKIP LOCKED) "
+                               "AND status='queued' RETURNING *", (worker_id, lease_seconds, now_iso())).fetchone()
+            return row
+        picked = conn.execute(_NEXT_QUEUED).fetchone()
+        if picked is None:
             return None
-        conn.execute(
-            "UPDATE jobs SET status='running', attempts=attempts+1, lease_owner=?, lease_epoch=lease_epoch+1, "
-            "lease_expires_ts=?, updated_at=? WHERE id=? AND status='queued'",
-            (worker_id, time.time() + lease_seconds, now_iso(), row["id"]))
-    return conn.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone()
+        conn.execute(f"UPDATE jobs SET {set_clause} WHERE id=? AND status='queued'",
+                     (worker_id, lease_seconds, now_iso(), picked["id"]))
+    return conn.execute("SELECT * FROM jobs WHERE id=?", (picked["id"],)).fetchone()
+
+
+_OWNED = ("id=? AND lease_owner=? AND lease_epoch=? AND status='running' AND lease_expires_ts >= {now}")
+
+
+def _owned_sql(conn):
+    return _OWNED.format(now=epoch_sql(conn))
 
 
 def _owned(conn, job_id, worker_id, epoch):
-    row = conn.execute("SELECT lease_owner,lease_epoch,status FROM jobs WHERE id=?", (job_id,)).fetchone()
-    if row is None or row["lease_owner"] != worker_id or row["lease_epoch"] != epoch or row["status"] != "running":
+    """Fence for writes made on behalf of a job (run completion, evidence). Call inside the writing transaction: on
+    PostgreSQL the job row is locked until it ends, so ownership cannot change between this check and the write."""
+    row = conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn) + for_update(conn), (job_id, worker_id, epoch)).fetchone()
+    if row is None:
         raise StaleLease(job_id)
 
 
 def renew(conn, job_id, worker_id, epoch, lease_seconds):
-    with tx(conn):
-        _owned(conn, job_id, worker_id, epoch)
-        conn.execute("UPDATE jobs SET lease_expires_ts=?, updated_at=? WHERE id=?",
-                     (time.time() + lease_seconds, now_iso(), job_id))
+    """Extend the lease only if this exact claim still owns an UNEXPIRED lease (conditional update, one statement)."""
+    with tx(conn, row=True):
+        changed = conn.execute(f"UPDATE jobs SET lease_expires_ts={epoch_sql(conn)}+?, updated_at=? WHERE " + _owned_sql(conn),
+                               (lease_seconds, now_iso(), job_id, worker_id, epoch)).rowcount
+        if changed != 1:
+            raise StaleLease(job_id)
 
 
 def finish_ok(conn, job_id, worker_id, epoch, result):
-    with tx(conn):
-        _owned(conn, job_id, worker_id, epoch)
+    with tx(conn, row=True):
         stamp = now_iso()
-        conn.execute("UPDATE jobs SET status='succeeded', result_json=?, lease_owner=NULL, updated_at=?, "
-                     "finished_at=? WHERE id=?", (json.dumps(result, sort_keys=True), stamp, stamp, job_id))
+        changed = conn.execute(
+            "UPDATE jobs SET status='succeeded', result_json=?, lease_owner=NULL, updated_at=?, finished_at=? WHERE "
+            + _owned_sql(conn), (json.dumps(result, sort_keys=True), stamp, stamp, job_id, worker_id, epoch)).rowcount
+        if changed != 1:
+            raise StaleLease(job_id)
 
 
 def finish_error(conn, job_id, worker_id, epoch, error_code, *, retryable):
-    """Retryable infra errors requeue until attempts are exhausted; logic errors fail immediately."""
-    with tx(conn):
-        _owned(conn, job_id, worker_id, epoch)
-        row = conn.execute("SELECT attempts,max_attempts FROM jobs WHERE id=?", (job_id,)).fetchone()
+    """Retryable infra errors requeue until attempts are exhausted; logic errors fail immediately.
+    Only the current, unexpired owner may record an outcome."""
+    with tx(conn, row=True):
+        row = conn.execute("SELECT attempts,max_attempts FROM jobs WHERE " + _owned_sql(conn) + for_update(conn),
+                           (job_id, worker_id, epoch)).fetchone()
+        if row is None:
+            raise StaleLease(job_id)
         stamp = now_iso()
         if retryable and row["attempts"] < row["max_attempts"]:
             conn.execute("UPDATE jobs SET status='queued', error_code=?, lease_owner=NULL, updated_at=? WHERE id=?",
@@ -139,9 +173,11 @@ class NotCancellable(Exception):
 def cancel(conn, workspace_id, job_id):
     """Cancel a job. Returns ``(outcome, row)`` with outcome ``cancelled`` (never started), ``cancel_requested``
     (running: honoured at the next safe boundary; effects already dispatched are NOT rolled back) or
-    ``already_requested``. Raises NotCancellable for a finished job and LookupError when unknown."""
-    with tx(conn):
-        row = get(conn, workspace_id, job_id)
+    ``already_requested``. Raises NotCancellable for a finished job and LookupError when unknown.
+    The row is locked for the decision, and the queued->cancelled change is conditional on it still being queued."""
+    with tx(conn, row=True):
+        row = conn.execute("SELECT * FROM jobs WHERE id=? AND workspace_id=?" + for_update(conn),
+                           (job_id, workspace_id)).fetchone()
         if row is None:
             raise LookupError(job_id)
         stamp = now_iso()
@@ -160,11 +196,79 @@ def cancel(conn, workspace_id, job_id):
     return outcome, get(conn, workspace_id, job_id)
 
 
+_LOST = set()  # job ids whose lease this process lost (see LeaseKeeper); read at every safe boundary
+
+
 def check_cancel(conn, job_id):
-    """Called by runners at safe boundaries (before starting a unit of work)."""
+    """Called by runners at safe boundaries (before starting a unit of work). Raises StaleLease when this process
+    has lost the lease (so no further effect is dispatched under it) and JobCancelled on a cancel request."""
+    if job_id in _LOST:
+        raise StaleLease(job_id)
     flag = conn.execute("SELECT cancel_requested_at FROM jobs WHERE id=?", (job_id,)).fetchone()
     if flag is not None and flag["cancel_requested_at"]:
         raise JobCancelled(job_id)
+
+
+class LeaseKeeper:
+    """Keeps a claimed job's lease alive for its whole execution, whatever its kind, on its OWN connection.
+
+    Renewal runs every ``lease_seconds / 3``. A StaleLease (expired or reassigned) marks the job lost at once; so does
+    going a full lease period without one successful renewal (the database would have expired it by then). Lost jobs
+    stop at the next safe boundary via ``check_cancel`` and cannot record an outcome (conditional ownership updates)."""
+
+    def __init__(self, connect, job, worker_id, lease_seconds, on_renew=None):
+        self.connect, self.job_id, self.epoch = connect, job["id"], job["lease_epoch"]
+        self.worker_id, self.lease_seconds, self.on_renew = worker_id, lease_seconds, on_renew
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name=f"lease-{self.job_id}", daemon=True)
+        self.lost = False
+
+    def __enter__(self):
+        _LOST.discard(self.job_id)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(self.lease_seconds)
+        _LOST.discard(self.job_id)
+        return False
+
+    def _mark_lost(self):
+        self.lost = True
+        _LOST.add(self.job_id)
+
+    def _run(self):
+        conn = None
+        last_ok = time.monotonic()
+        try:
+            while not self._stop.wait(self.lease_seconds / 3):
+                try:
+                    conn = conn or self.connect()
+                    renew(conn, self.job_id, self.worker_id, self.epoch, self.lease_seconds)
+                    if self.on_renew:
+                        self.on_renew(conn)
+                    last_ok = time.monotonic()
+                except StaleLease:
+                    self._mark_lost()
+                    return
+                except Exception as exc:  # transient database trouble: retry until the lease would have lapsed
+                    logging.getLogger(__name__).warning("lease renewal failed: %s", type(exc).__name__)
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        conn = None
+                    if time.monotonic() - last_ok >= self.lease_seconds:
+                        self._mark_lost()
+                        return
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 def public(row):

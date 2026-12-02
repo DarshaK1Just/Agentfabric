@@ -11,7 +11,11 @@ PostgreSQL connection, and translates the handful of SQLite-only constructs. It 
 * The execution journals and run directories stay on the local filesystem (they are SQLite files by design).
   A multi-host deployment therefore needs shared storage for ``AGENTFABRIC_DATA_DIR``; this module does not change that.
 """
+import atexit
+import os
 import re
+import threading
+import time
 
 try:  # optional dependency: the stdlib-only core must import without it
     import psycopg
@@ -83,15 +87,116 @@ def translate_ddl(sql):
     return re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql)
 
 
+class PoolExhausted(RuntimeError):
+    """Every pooled connection is in use and none freed up in time (bounded on purpose: no unbounded connection growth)."""
+
+
+class _Pool:
+    """A bounded per-process connection pool. A connection returns to the pool only if it is healthy and idle (any open
+    transaction is rolled back first); pings a connection that sat idle for a while before reusing it."""
+
+    PING_AFTER = 5.0
+
+    def __init__(self, url, size):
+        self.url, self.size = url, size
+        self._slots = threading.BoundedSemaphore(size)
+        self._idle, self._lock = [], threading.Lock()
+
+    def _open(self):
+        return psycopg.connect(self.url, autocommit=True, row_factory=_row_factory, connect_timeout=10)
+
+    def acquire(self, timeout=10.0):
+        if not self._slots.acquire(timeout=timeout):
+            raise PoolExhausted(f"no database connection became free within {timeout:.0f}s (pool size {self.size})")
+        try:
+            while True:
+                with self._lock:
+                    entry = self._idle.pop() if self._idle else None
+                if entry is None:
+                    return self._open()
+                raw, since = entry
+                try:
+                    if raw.closed:
+                        continue
+                    if time.monotonic() - since > self.PING_AFTER:
+                        raw.execute("SELECT 1")
+                    return raw
+                except Exception:
+                    self._discard(raw)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def release(self, raw):
+        try:
+            healthy = not raw.closed and raw.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            if not healthy and not raw.closed:
+                try:
+                    raw.execute("ROLLBACK")
+                    healthy = raw.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                except Exception:
+                    healthy = False
+            if healthy:
+                with self._lock:
+                    self._idle.append((raw, time.monotonic()))
+            else:
+                self._discard(raw)
+        finally:
+            self._slots.release()
+
+    @staticmethod
+    def _discard(raw):
+        try:
+            raw.close()
+        except Exception:
+            pass
+
+    def close(self):
+        with self._lock:
+            idle, self._idle = self._idle, []
+        for raw, _ in idle:
+            self._discard(raw)
+
+
+_POOLS, _POOLS_LOCK = {}, threading.Lock()
+
+
+def _pool(url):
+    with _POOLS_LOCK:
+        if url not in _POOLS:
+            _POOLS[url] = _Pool(url, int(os.environ.get("AGENTFABRIC_DB_POOL_SIZE", "20")))
+        return _POOLS[url]
+
+
+def close_pool(url):
+    """Close the idle connections of one URL's pool (tests, orderly shutdown)."""
+    with _POOLS_LOCK:
+        pool = _POOLS.pop(url, None)
+    if pool is not None:
+        pool.close()
+
+
+def close_all_pools():
+    with _POOLS_LOCK:
+        pools, _POOLS_copy = list(_POOLS.values()), _POOLS.clear()
+    for pool in pools:
+        pool.close()
+
+
+atexit.register(close_all_pools)
+
+
 class PgConnection:
-    """The subset of ``sqlite3.Connection`` the control plane uses, on PostgreSQL."""
+    """The subset of ``sqlite3.Connection`` the control plane uses, on PostgreSQL. ``close()`` returns the connection to
+    a bounded pool; it never leaves a transaction open."""
 
     dialect = "postgres"
 
     def __init__(self, url):
         if psycopg is None:
             raise RuntimeError("PostgreSQL support needs psycopg (pip install -r requirements-postgres.lock)")
-        self._conn = psycopg.connect(url, autocommit=True, row_factory=_row_factory, connect_timeout=10)
+        self._pool = _pool(url)
+        self._conn = self._pool.acquire()
 
     @property
     def in_transaction(self):
@@ -109,7 +214,9 @@ class PgConnection:
         return self._conn.execute(translate(sql), tuple(params))
 
     def close(self):
-        self._conn.close()
+        if self._conn is not None:
+            conn, self._conn = self._conn, None
+            self._pool.release(conn)
 
 
 def connect(url):

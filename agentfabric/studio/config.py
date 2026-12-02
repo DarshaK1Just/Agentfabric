@@ -18,6 +18,7 @@ class Settings:
     data_dir: Path
     lease_seconds: float = 45.0
     poll_interval: float = 0.25
+    max_poll_interval: float = 1.0
     max_attempts: int = 3
     max_body_bytes: int = 262144
     max_active_jobs: int = 500
@@ -57,6 +58,7 @@ def load_settings(env=None):
         data_dir=data_dir,
         lease_seconds=float(env.get("AGENTFABRIC_LEASE_SECONDS", "45")),
         poll_interval=float(env.get("AGENTFABRIC_POLL_INTERVAL", "0.25")),
+        max_poll_interval=float(env.get("AGENTFABRIC_MAX_POLL_INTERVAL", "1.0")),
         max_attempts=int(env.get("AGENTFABRIC_MAX_ATTEMPTS", "3")),
         max_body_bytes=int(env.get("AGENTFABRIC_MAX_BODY_BYTES", "262144")),
         max_active_jobs=int(env.get("AGENTFABRIC_MAX_ACTIVE_JOBS", "500")),
