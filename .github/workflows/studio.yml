@@ -36,6 +36,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
         run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock -r requirements-postgres.lock -r requirements-s3.lock -r requirements-s3-test.lock -r requirements-secrets.lock
+      - name: Pull MinIO (pinned by digest) for the real S3-protocol tests
+        run: |
+          docker pull minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+          docker tag minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e minio/minio:latest
       - name: Core runtime tests
         run: python -m unittest discover -s tests -v
       - name: Studio tests (real worker processes, real SQLite + PostgreSQL concurrency and migration tests, real OpenTelemetry exporter, real Docker sandbox)
@@ -44,6 +48,7 @@ jobs:
         shell: bash
         env:
           AGENTFABRIC_REQUIRE_FULL: "1"
+          AGENTFABRIC_TEST_MINIO: "1"
         run: |
           python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests.log
           if grep -Eq "skipped|FAILED|Error" studio-tests.log; then echo "unexpected skip or failure"; exit 1; fi
