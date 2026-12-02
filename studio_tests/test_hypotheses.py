@@ -145,7 +145,7 @@ class AttemptIdentityTests(DispatchCase):
         second = self.begin()["intent"]  # same worker, same epoch, a NEW attempt with its own authorization
         self.assertNotEqual(second["current_attempt_id"], first_attempt)
         late = D.complete(self.conn, self.workspace, second["id"], "succeeded", {"receipt": "from-attempt-1"},
-                          worker_id="w1", lease_epoch=1, attempt_id=first_attempt)
+                          job_id=self.claim1["id"], worker_id="w1", lease_epoch=1, attempt_id=first_attempt)
         self.assertEqual(late["status"], "uncertain", "the late report says the effect may have happened while attempt 2 is in flight")
         self.assertEqual(late["review_required"], 1)
         history = D.attempts_of(self.conn, second["id"])
@@ -159,7 +159,7 @@ class AttemptIdentityTests(DispatchCase):
         first = self.begin()["intent"]
         self.done(first, "failed", {"error": "declined"})
         second = self.begin()["intent"]
-        done = D.complete(self.conn, self.workspace, second["id"], "succeeded", {"ok": 1}, worker_id="w1", lease_epoch=1,
+        done = D.complete(self.conn, self.workspace, second["id"], "succeeded", {"ok": 1}, job_id=self.claim1["id"], worker_id="w1", lease_epoch=1,
                           attempt_id=second["current_attempt_id"])
         self.assertEqual(done["status"], "succeeded")
         history = D.attempts_of(self.conn, second["id"])
@@ -172,20 +172,20 @@ class AttemptIdentityTests(DispatchCase):
         self.done(first, "failed", {"error": "declined"})
         second = self.begin()["intent"]
         self.done(second, "succeeded", self.dispatch_to_provider(second))
-        late = D.complete(self.conn, self.workspace, second["id"], "succeeded", {"x": 1}, worker_id="w1", lease_epoch=1, attempt_id=first_attempt)
+        late = D.complete(self.conn, self.workspace, second["id"], "succeeded", {"x": 1}, job_id=self.claim1["id"], worker_id="w1", lease_epoch=1, attempt_id=first_attempt)
         self.assertEqual((late["status"], late["review_required"]), ("succeeded", 1))
 
     def test_an_unknown_attempt_and_a_foreign_incarnation_are_rejected(self):
         intent = self.begin()["intent"]
         with self.assertRaises(D.DispatchError) as caught:
-            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, attempt_id="att_nope")
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, job_id=self.claim1["id"], worker_id="w1", lease_epoch=1, attempt_id="att_nope")
         self.assertEqual(caught.exception.code, "unknown_attempt")
         with self.assertRaises(D.DispatchError) as caught:
-            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, attempt_id="")
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, job_id=self.claim1["id"], worker_id="w1", lease_epoch=1, attempt_id="")
         self.assertEqual(caught.exception.code, "unknown_attempt", "an empty attempt id is not the current attempt")
         other = self.begin(op="op-incarnation-01", incarnation="runner-A")["intent"]
         with self.assertRaises(D.DispatchError) as caught:
-            D.complete(self.conn, self.workspace, other["id"], "succeeded", {}, worker_id="w1", lease_epoch=1, incarnation="runner-B",
+            D.complete(self.conn, self.workspace, other["id"], "succeeded", {}, job_id=self.claim1["id"], worker_id="w1", lease_epoch=1, incarnation="runner-B",
                    attempt_id=other["current_attempt_id"])
         self.assertEqual(caught.exception.code, "not_the_dispatcher")
 
@@ -519,10 +519,31 @@ class ProviderAccountAuthorityTests(ReleaseCase):
         self.assertEqual(self.reasons(ev), {"provider_account_mismatch"})
         self.assertEqual(ev["verdict"], "inconclusive")
 
-    def test_negative_control_a_credential_stored_without_an_account_cannot_satisfy_an_account_requirement(self):
-        self.store_key(account=None)
+    def test_the_account_is_established_by_the_provider_not_by_configuration(self):
+        body = self.store_key(account=None)  # no account stated: the provider tells us whose credential this is
+        self.assertEqual((body["account_id"], body["account_verified"]), (self.double.account_id, True))
+        self.assertEqual(self.evaluate(provider_account=self.ACCOUNT, environment="test")["verdict"], "pass")
+
+    def test_negative_control_a_stated_account_that_the_provider_contradicts_is_refused_at_storage(self):
+        from .test_contracts import TEST_KEY
+        r = self.client.put("/v1/secrets/stripe_test_key", json={"kind": "stripe_test_key", "value": TEST_KEY, "account_id": "acct_1ZZZotherZ"},
+                            headers={"Authorization": f"Bearer {self.admin}"})
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "provider_account_mismatch"))
+        self.assertEqual(self.get("/v1/secrets").json()["items"], [])
+
+    def test_negative_control_a_credential_the_provider_rejects_is_not_stored(self):
+        r = self.client.put("/v1/secrets/stripe_test_key", json={"kind": "stripe_test_key", "value": "sk_test_NotAKnownKey1234"},
+                            headers={"Authorization": f"Bearer {self.admin}"})
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "credential_rejected_by_provider"))
+
+    def test_negative_control_an_account_the_provider_could_not_confirm_is_unknown_never_pass(self):
+        self.double.account_down = True  # the provider cannot be asked right now
+        body = self.store_key(account=self.ACCOUNT)
+        self.assertEqual((body["account_id"], body["account_verified"]), (self.ACCOUNT, False), "stored, but flagged unverified")
         ev = self.evaluate(provider_account=self.ACCOUNT)
-        self.assertEqual(self.reasons(ev), {"provider_account_mismatch"})
+        self.assertEqual(self.reasons(ev), {"provider_account_unverified"})
+        self.assertEqual(ev["verdict"], "inconclusive")
+        self.assertEqual(self.evaluate()["verdict"], "pass", "without an account requirement the object and authority bindings still verify")
 
     def test_negative_control_a_live_environment_requirement_is_not_met_by_a_test_credential(self):
         self.store_key()

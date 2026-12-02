@@ -95,15 +95,18 @@ class StripeTestProvider:
 
     kind = "stripe_test"
 
-    def __init__(self, api_key=None, base_url=STRIPE_BASE, timeout=8.0, no_key_reason=None, account_id=None):
+    def __init__(self, api_key=None, base_url=STRIPE_BASE, timeout=8.0, no_key_reason=None, account_id=None,
+                 account_verified=False, workspace_credential=False):
         self.api_key, self.base_url, self.timeout = api_key, base_url.rstrip("/"), timeout
         self.no_key_reason = no_key_reason
-        self.account_id = account_id  # the provider account this credential belongs to, as recorded when it was stored
+        self.account_id = account_id  # the provider account this credential belongs to
+        self.account_verified = bool(account_verified)  # True only if the PROVIDER confirmed it when the credential was stored
+        self.workspace_credential = bool(workspace_credential)  # a credential the workspace stored itself (high-assurance mode)
 
     def identity(self):
         """Which credential and environment produced a read. Recorded in the evidence, so a verdict says whose key saw what."""
         key = self.api_key or ""
-        return {"kind": self.kind, "mode": "test", "account": self.account_id,
+        return {"kind": self.kind, "mode": "test", "account": self.account_id, "account_verified": self.account_verified,
                 "credential": hashlib.sha256(("agentfabric.cred|" + key).encode()).hexdigest()[:16] if key else None}
 
     def status(self):
@@ -139,6 +142,17 @@ class StripeTestProvider:
             return unavailable("provider_auth_rejected" if exc.code in (401, 403) else f"provider_http_{exc.code}")
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return unavailable("provider_unreachable")
+
+    def verify_account(self):
+        """Ask the provider which account this credential belongs to (GET /v1/account, a supported interface). Never trusts
+        configuration: returns ``{"status": "ok", "account": "acct_..."}`` or the provider's refusal/unavailability."""
+        got = self._request("/v1/account")
+        if got["status"] != "ok":
+            return got
+        ident = got["data"].get("id") if isinstance(got["data"], dict) else None
+        if not isinstance(ident, str) or not re.fullmatch(r"acct_[A-Za-z0-9]{6,40}", ident):
+            return unavailable("provider_returned_no_account_identity")
+        return {"status": "ok", "reason": None, "account": ident, "data": None}
 
     def get(self, obj, ident):
         if obj not in STRIPE_OBJECTS or not STRIPE_ID.match(ident):

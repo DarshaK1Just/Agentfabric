@@ -177,7 +177,7 @@ def begin(conn, workspace_id, *, op_id, job_id, worker_id, lease_epoch, tool, pr
     return {"decision": "dispatch", "intent": conn.execute("SELECT * FROM effect_intents WHERE id=?", (intent_id,)).fetchone()}
 
 
-def complete(conn, workspace_id, intent_id, outcome, receipt, *, worker_id, lease_epoch, attempt_id, incarnation=None):
+def complete(conn, workspace_id, intent_id, outcome, receipt, *, job_id, worker_id, lease_epoch, attempt_id, incarnation=None):
     """Record what actually happened for ONE attempt.
 
     * The current attempt, from the worker/epoch (and incarnation, if one was given) that began it: recorded, flagged
@@ -199,7 +199,9 @@ def complete(conn, workspace_id, intent_id, outcome, receipt, *, worker_id, leas
                                (intent_id, attempt_id or "")).fetchone()
         if attempt is None:
             raise DispatchError("unknown_attempt", "no such attempt of this operation", 404)
-        if attempt["worker_id"] != worker_id or attempt["lease_epoch"] != lease_epoch or (
+        # The authenticated job must be the job that OWNS this attempt. Worker id, epoch and incarnation are not unique across jobs, so a
+        # valid token for one job must never complete another job's attempt (same answer as any other wrong-dispatcher case).
+        if attempt["job_id"] != job_id or attempt["worker_id"] != worker_id or attempt["lease_epoch"] != lease_epoch or (
                 attempt["incarnation"] is not None and attempt["incarnation"] != incarnation):
             raise DispatchError("not_the_dispatcher", "only the attempt that began this dispatch may complete it", 403)
         owned = conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn), (attempt["job_id"], worker_id, lease_epoch)).fetchone() is not None
@@ -341,7 +343,7 @@ def run_effect(conn, workspace_id, *, op_id, job, tool, provider, environment, a
     intent = began["intent"]
     if began["decision"] == "replay":
         return (json.loads(intent["receipt_json"]) if intent["receipt_json"] else None), intent
-    owner = dict(worker_id=job["lease_owner"], lease_epoch=job["lease_epoch"], attempt_id=intent["current_attempt_id"])
+    owner = dict(job_id=job["id"], worker_id=job["lease_owner"], lease_epoch=job["lease_epoch"], attempt_id=intent["current_attempt_id"])
     try:
         receipt = call(intent["idempotency_key"])
     except DefiniteFailure as exc:

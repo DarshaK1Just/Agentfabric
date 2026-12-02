@@ -844,6 +844,12 @@
       },
       "ArtifactView": {
         "properties": {
+          "business_outcome_verified": {
+            "const": false,
+            "default": false,
+            "title": "Business Outcome Verified",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -851,6 +857,12 @@
           "incarnation": {
             "title": "Incarnation",
             "type": "string"
+          },
+          "integrity_verified": {
+            "const": true,
+            "default": true,
+            "title": "Integrity Verified",
+            "type": "boolean"
           },
           "intent_id": {
             "title": "Intent Id",
@@ -876,6 +888,12 @@
             "additionalProperties": true,
             "title": "Manifest",
             "type": "object"
+          },
+          "provenance": {
+            "const": "runner_published",
+            "default": "runner_published",
+            "title": "Provenance",
+            "type": "string"
           },
           "registered_at": {
             "title": "Registered At",
@@ -2400,6 +2418,12 @@
             "title": "Admission Id",
             "type": "string"
           },
+          "attested": {
+            "const": false,
+            "default": false,
+            "title": "Attested",
+            "type": "boolean"
+          },
           "facts": {
             "additionalProperties": true,
             "title": "Facts",
@@ -2417,12 +2441,24 @@
             "title": "Incarnation",
             "type": "string"
           },
+          "independently_verified": {
+            "const": false,
+            "default": false,
+            "title": "Independently Verified",
+            "type": "boolean"
+          },
           "job_id": {
             "title": "Job Id",
             "type": "string"
           },
           "kind": {
             "title": "Kind",
+            "type": "string"
+          },
+          "provenance": {
+            "const": "runner_reported",
+            "default": "runner_reported",
+            "title": "Provenance",
             "type": "string"
           },
           "recorded_at": {
@@ -5364,6 +5400,11 @@
               }
             ],
             "title": "Account Id"
+          },
+          "account_verified": {
+            "default": false,
+            "title": "Account Verified",
+            "type": "boolean"
           },
           "created_at": {
             "title": "Created At",
