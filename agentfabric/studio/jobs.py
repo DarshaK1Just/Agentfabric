@@ -162,6 +162,23 @@ def finish_error(conn, job_id, worker_id, epoch, error_code, *, retryable):
         return status
 
 
+class DispatchRefused(BaseException):
+    """The job's lease is lost: a mediated dispatch was refused BEFORE reaching any provider.
+
+    A BaseException on purpose: the runtime's handlers catch ``Exception`` and would record the refusal as a step
+    outcome and carry on; this must unwind the whole execution instead. It never claims to undo anything: effects
+    dispatched before the lease was lost stand and are reconciled from the journal and provider evidence."""
+
+
+def assert_owner(conn, job_id, worker_id, epoch):
+    """Dispatch fence: raise DispatchRefused unless this exact claim still owns an unexpired lease."""
+    if job_id in _LOST:
+        raise DispatchRefused(job_id)
+    row = conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn), (job_id, worker_id, epoch)).fetchone()
+    if row is None:
+        raise DispatchRefused(job_id)
+
+
 class JobCancelled(Exception):
     """Raised inside a running job at a safe boundary when cancellation was requested."""
 

@@ -149,8 +149,9 @@ class Call:
 class World:
     """Providers + call log for one phase of one run."""
 
-    def __init__(self, spec, phase):
-        self.spec, self.phase, self.p = spec, phase, P(spec.run_dir)
+    def __init__(self, spec, phase, fence=None):
+        # ``fence(step, tool)`` is the ownership check run before EVERY mediated dispatch (see jobs.assert_owner).
+        self.spec, self.phase, self.p, self.fence = spec, phase, P(spec.run_dir), fence
         sid = spec.scenario_id
         self.payments = EffectLedger(self.p.payments, name="payments", lookup_supported=(sid != "unknown")) \
             if sid in ("refund", "unknown") else None
@@ -160,6 +161,11 @@ class World:
         self.calls = CallLog(self.p.calls)
 
     def log_call(self, call, tool):
+        # Every adapter calls this first, before touching a provider: the single choke point for the lease fence.
+        # A refusal is raised BEFORE any provider call; the runtime has already journalled the effect intent, so the
+        # step reads as uncertain on resume and cannot be re-dispatched without positive evidence.
+        if self.fence is not None:
+            self.fence(call.step_id, tool)
         self.calls.record(step=call.step_id, tool=tool, attempt=call.attempt, effect_key=call.effect_key,
                           phase=self.phase, policy=self.spec.revision_info["policy"], ts=now_iso())
 
@@ -266,12 +272,12 @@ def workload(spec):
 
 
 # ---------------------------------------------------------------- unprotected executor
-def run_unprotected(spec, phase):
+def run_unprotected(spec, phase, fence=None):
     """Blind-retry reference executor: no journal, no effect identity, no capability checks.
 
     It keeps its working memory in-process, so a restart starts again from step one.
     """
-    world = World(spec, phase)
+    world = World(spec, phase, fence)
     retries = spec.revision_info["config"]["retries"]
     definition, inputs = workload(spec)
     log = P(spec.run_dir).agent
@@ -345,8 +351,8 @@ def _reconcile(spec, runtime, world, state):
     return state
 
 
-def run_governed(spec, phase):
-    world = World(spec, phase)
+def run_governed(spec, phase, fence=None):
+    world = World(spec, phase, fence)
     definition, inputs = workload(spec)
     registry, caps = _build_runtime_bindings(spec, world)
     journal = P(spec.run_dir).journal
@@ -380,8 +386,8 @@ def run_governed(spec, phase):
     return state["status"]
 
 
-def run_phase(spec, phase):
-    return run_governed(spec, phase) if spec.governed else run_unprotected(spec, phase)
+def run_phase(spec, phase, fence=None):
+    return run_governed(spec, phase, fence) if spec.governed else run_unprotected(spec, phase, fence)
 
 
 # ---------------------------------------------------------------- harness
@@ -434,20 +440,25 @@ def _fault_already_injected(spec):
     return False
 
 
-def execute(spec):
-    """Run the scenario end to end. Safe to call again after a worker crash (resumes)."""
+def execute(spec, fence=None):
+    """Run the scenario end to end. Safe to call again after a worker crash (resumes).
+
+    ``fence`` (optional) is called before every mediated dispatch and may raise to refuse it. It cannot reach the
+    fault-injection child process, so it is checked before that child is spawned instead."""
     spec.run_dir.mkdir(parents=True, exist_ok=True)
     kill = KILL_POINTS[spec.scenario_id]
     if kill is None:
-        status = run_phase(spec, "single")
+        status = run_phase(spec, "single", fence)
     else:
         if not _fault_already_injected(spec):
             if os.environ.get("AGENTFABRIC_TEST_INLINE_INJECT") == "1":
                 # Test-only: block *this* process at the fault point so a test can kill the real worker.
-                run_phase(spec, "inject")
+                run_phase(spec, "inject", fence)
             else:
+                if fence is not None:
+                    fence("inject", "spawn_child")
                 _inject_child(spec)
-        status = run_phase(spec, "recover")
+        status = run_phase(spec, "recover", fence)
     harness_event(spec, "execution_finished", f"{spec.revision_info['policy']} executor finished: {status}",
                   "pass" if status == "succeeded" else "hold", status=status)
     return status
