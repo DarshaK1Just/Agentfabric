@@ -47,3 +47,20 @@ and evidence APIs, never from a host path. Evidence integrity is recomputed on r
 
 ## Versioning
 The OpenAPI document (`docs/openapi.json`) is the wire contract; changes to the dispatch endpoints are additive or bump `/v1`.
+
+## Contract revision for external runners (M3.2)
+
+These are the interfaces a runner (the separately developed Go Runner included) must honour. Python stays the only authoritative
+state machine. Nothing here implements a runner.
+
+| Concern | Contract |
+|---|---|
+| Ownership token | `(job_id, worker_id, lease_epoch)` from `jobs.claim`; the runner never claims work itself. Optional `incarnation` (a string naming the runner process/state instance) is recorded on every attempt and must match on completion. |
+| Immutable deadline | `jobs.set_deadline(job_id, ts)` persists a deadline ONCE at admission (database-clock epoch seconds); it can never be changed. `dispatch.begin` refuses with `deadline_exceeded` after it. A runner must enforce the same deadline locally and report `uncertain` for anything it cannot prove finished. |
+| Policy authorization | Every effect needs a single-use authorization requested FOR the job (`execution_ref=<job id>`) and provider, for exactly the tool, environment and arguments. The policy digest and rule are stored on the attempt. A runner may not execute an effect without a `dispatch.begin` that returned `dispatch`. |
+| Attempt identity | `begin` returns an immutable `attempt_id`. `complete` carries it; a report for an earlier attempt can only make the operation more uncertain. A retry of the SAME logical operation uses the same `op_id` and the same provider idempotency key. |
+| Cancellation | `begin` refuses a cancelled job (`job_cancelled`). A runner must stop at its next safe boundary after a cancel and report what it knows; it never claims a cancelled effect was undone. |
+| Ambiguous dispatch | If a request to the runner is lost, timed out, or the runner restarted, the Python side records `uncertain` and does **not** retry the work in Python (or anywhere else). Resolution is by provider evidence or an authorised operator after the quiescence window. There is no automatic fallback. |
+| Results | A runner returns facts (exit status, resource use, host-observed attestation, output frames). Python derives business outcomes; harness-reported output is evidence about the harness only. |
+| Artifacts | **Not yet automatic.** Run bundles are registered by Python when a run completes (`docs/storage.md`). Registering a bundle produced by an external runner (reproduction runs included) is an UPSTREAM GATE: it needs an authenticated, workspace-scoped, content-addressed registration call (sha256 + size + manifest) that verifies the bytes in the store before recording them. It is specified here and deliberately not implemented in this revision. |
+| State compatibility | Runner state is the runner's. The control plane never reads it; a runner that loses state must treat all its in-flight work as uncertain. |
