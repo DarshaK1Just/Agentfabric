@@ -6366,6 +6366,50 @@
         ]
       }
     },
+    "/v1/artifacts/{artifact_id}/content": {
+      "get": {
+        "description": "Read from the authoritative store and recheck integrity before serving any bytes.",
+        "operationId": "download_artifact_v1_artifacts__artifact_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Verified immutable bundle"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/v1/audit": {
       "get": {
         "operationId": "audit_log_v1_audit_get",
