@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import httpx
-from studio_tests.test_customer_workflow import CustomerWorkflowTests
+from studio_tests import test_customer_workflow as native_customer
 from studio_tests.test_runner_protocol import SECRET
 from agentfabric.studio import actions
 from agentfabric.studio.api import create_app
@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from dataclasses import replace
 
 
-class GoCustomerWorkflowTests(CustomerWorkflowTests):
+class GoCustomerWorkflowTests(native_customer.CustomerWorkflowTests):
     def setUp(self):
         super().setUp()
         if not os.environ.get("AF_GO_BINARY") or not os.environ.get("AF_SANDBOX_IMAGE"):
