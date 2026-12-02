@@ -262,7 +262,7 @@ class RealExporterEndToEnd(StudioCase):
             port = s.getsockname()[1]
         server = subprocess.Popen([sys.executable, "-m", "agentfabric.studio", "serve", "--port", str(port),
                                    "--data-dir", str(self.data_dir)], cwd=ROOT,
-                                  env=dict(os.environ, PYTHONPATH=str(ROOT)), stdout=subprocess.DEVNULL,
+                                  env=self.server_env(), stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (server.terminate(), server.wait(10)))
         for _ in range(100):

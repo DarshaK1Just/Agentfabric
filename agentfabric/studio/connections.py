@@ -11,7 +11,7 @@ import agentfabric as af
 from agentfabric.storage import SCHEMA_VERSION, Store
 
 from . import API_VERSION, FIXTURE_VERSION, RUNTIME_IDENTITY
-from .db import tx
+from .db import schema_version, tx
 from .providers import EffectLedger
 from .util import now_iso
 
@@ -38,7 +38,7 @@ def _probe(name, fn):
 
 def verify_native(conn, settings):
     def schema():
-        v = conn.execute("PRAGMA user_version").fetchone()[0]
+        v = schema_version(conn)
         assert v >= 1
         return f"control-plane schema v{v}"
 

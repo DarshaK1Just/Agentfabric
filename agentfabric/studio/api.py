@@ -40,7 +40,7 @@ from . import evidence as ev
 from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, audit, authenticate, create_key,
                    revoke_key)
 from .config import Settings, load_settings, production_problems
-from .db import MIGRATIONS, connect, open_db, tx
+from .db import MIGRATIONS, connect, open_db, schema_version, tx
 from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
 from .ingest import chain_ok as ingest_chain_ok
 from .ingest import ingest as ingest_events
@@ -173,7 +173,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         try:
             conn = connect(settings.control_db)
             try:
-                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                version = schema_version(conn)
                 current = version == len(MIGRATIONS)
                 checks.append({"id": "database", "state": "pass" if current else "fail",
                                "detail": f"schema v{version}" if current else f"schema v{version}, expected v{len(MIGRATIONS)}"})
@@ -217,7 +217,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             "unsupported_reasons": {
                 "approvals": "Deployment approval needs human sign-off on non-synthetic evidence; this build only reports eligibility for review. Agent action approvals are separate (/v1/action-requests).",
                 "enforcement": "Action approvals bind only calls routed through the control boundary; passive observation cannot prevent an external action.",
-                "postgres_execution": "Distributed PostgreSQL execution is verified separately and not enabled for Studio jobs.",
+                "postgres_execution": "The control plane can run on PostgreSQL (AGENTFABRIC_DATABASE_URL). Running governed executions against PostgreSQL ledgers from Studio jobs is not enabled.",
                 "server_sent_events": "State is polled; SSE is deferred until polling is a measured bottleneck.",
                 "external_replay": "Externally observed executions are recorded, not replayable or controllable.",
             },

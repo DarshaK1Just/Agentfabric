@@ -15,6 +15,7 @@ if HAVE_STUDIO:
     from fastapi.testclient import TestClient
     from agentfabric.studio.api import create_app
     from agentfabric.studio.config import Settings, load_settings, production_problems
+    from agentfabric.studio.db import set_schema_version
 
 
 def cli(*args, env=None):
@@ -44,7 +45,7 @@ class ReadinessTests(StudioCase):
         self.assertEqual(self.client.get("/v1/ready").json()["status"], "ready")
 
     def test_ready_fails_closed_when_the_database_schema_is_wrong(self):
-        self.conn.execute("PRAGMA user_version=0")
+        set_schema_version(self.conn, 0)
         response = self.client.get("/v1/ready")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["status"], "unavailable")

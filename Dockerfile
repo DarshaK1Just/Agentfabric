@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 WORKDIR /app
-COPY requirements-studio.lock ./
-RUN pip install --no-cache-dir -r requirements-studio.lock
+COPY requirements-studio.lock requirements-postgres.lock ./
+RUN pip install --no-cache-dir -r requirements-studio.lock -r requirements-postgres.lock
 COPY agentfabric ./agentfabric
 COPY examples ./examples
 ARG BUILD_SHA=dev

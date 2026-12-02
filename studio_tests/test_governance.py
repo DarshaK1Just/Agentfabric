@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import unittest
+from unittest import mock
 
 from agentfabric.studio import __main__ as cli
 from agentfabric.studio.auth import create_key
@@ -45,8 +46,9 @@ class PermissionTests(GovernanceCase):
         with self.assertRaises(ValueError):
             create_key(self.conn, self.workspace, "operator", "x", permissions=["root"])
         env_file = os.path.join(self.data_dir, "k.env")
-        self.assertEqual(cli.main(["issue-key", "--workspace", "demo", "--label", "cli", "--permission", "approve", "--env-file", env_file,
-                                   "--data-dir", str(self.data_dir)]), 0)
+        with mock.patch.dict(os.environ, {"AGENTFABRIC_DATABASE_URL": self.database_url} if self.database_url else {}):
+            self.assertEqual(cli.main(["issue-key", "--workspace", "demo", "--label", "cli", "--permission", "approve", "--env-file", env_file,
+                                       "--data-dir", str(self.data_dir)]), 0)
         self.assertEqual(stat.S_IMODE(os.stat(env_file).st_mode), 0o600)
         with open(env_file) as handle:
             token = handle.read().split("=", 1)[1].strip()

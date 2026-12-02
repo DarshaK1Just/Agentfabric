@@ -7,6 +7,8 @@ rows here index and verify them.
 import sqlite3
 from contextlib import contextmanager
 
+from . import pgdb
+
 MIGRATIONS = [
     # --- 1: initial schema ---
     """
@@ -223,9 +225,12 @@ MIGRATIONS = [
 ]
 
 
-def connect(path, *, readonly=False):
+def connect(target, *, readonly=False):
+    """Open the control-plane database: a PostgreSQL URL (``postgresql://...``) or a SQLite file path."""
+    if pgdb.is_url(target):
+        return pgdb.connect(target)
     # One connection per request or worker, used sequentially; FastAPI may hop threads.
-    conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None, check_same_thread=False)
+    conn = sqlite3.connect(str(target), timeout=10.0, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=10000")
@@ -235,26 +240,75 @@ def connect(path, *, readonly=False):
     return conn
 
 
+def is_postgres(conn):
+    return getattr(conn, "dialect", "sqlite") == "postgres"
+
+
+def schema_version(conn):
+    """Applied migration count. SQLite keeps it in ``user_version``; PostgreSQL in a one-row table."""
+    if not is_postgres(conn):
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+    if conn.execute("SELECT to_regclass('schema_version')").fetchone()[0] is None:
+        return 0
+    row = conn.execute("SELECT version FROM schema_version WHERE id=1").fetchone()
+    return row[0] if row else 0
+
+
+def set_schema_version(conn, version):
+    if is_postgres(conn):
+        conn.execute("INSERT INTO schema_version(id,version) VALUES (1,?) "
+                     "ON CONFLICT(id) DO UPDATE SET version=excluded.version", (version,))
+    else:
+        conn.execute(f"PRAGMA user_version={version}")
+
+
+def _postgres_sql(index, sql):
+    """PostgreSQL form of a migration. SQLite rebuilds ``jobs`` to widen a CHECK; PostgreSQL alters the constraint."""
+    if index == 1:
+        start = sql.index("CREATE TABLE jobs_v2(")
+        marker = "CREATE INDEX jobs_claim ON jobs(status, created_at);"
+        end = sql.index(marker) + len(marker)
+        sql = (sql[:start]
+               + "ALTER TABLE jobs DROP CONSTRAINT jobs_kind_check;\n"
+               + "ALTER TABLE jobs ADD CONSTRAINT jobs_kind_check CHECK(kind IN ('scenario_run','evaluation','reproduction'));"
+               + sql[end:])
+    return pgdb.translate_ddl(sql)
+
+
 def migrate(conn):
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version > len(MIGRATIONS):
+    postgres = is_postgres(conn)
+    if postgres:  # under the write lock: concurrent CREATE ... IF NOT EXISTS can still collide in the catalog
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("CREATE TABLE IF NOT EXISTS schema_version("
+                         "id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL)")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    if schema_version(conn) > len(MIGRATIONS):
         raise RuntimeError("Control-plane database is newer than this build")
-    for index in range(version, len(MIGRATIONS)):
+    for index in range(len(MIGRATIONS)):
+        if schema_version(conn) > index:
+            continue
         entry = MIGRATIONS[index]
         sql, options = (entry, {}) if isinstance(entry, str) else entry
-        fk_off = options.get("foreign_keys_off", False)
+        fk_off = options.get("foreign_keys_off", False) and not postgres
         if fk_off:
             conn.execute("PRAGMA foreign_keys=OFF")  # cannot be changed inside a transaction
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in sql.split(";\n"):
+            if schema_version(conn) > index:  # another process migrated while we waited for the write lock
+                conn.execute("COMMIT")
+                continue
+            for statement in (_postgres_sql(index, sql) if postgres else sql).split(";\n"):
                 if statement.strip():
                     conn.execute(statement)
             if fk_off:
                 violations = conn.execute("PRAGMA foreign_key_check").fetchall()
                 if violations:
                     raise RuntimeError(f"migration {index + 1} would break {len(violations)} foreign key(s)")
-            conn.execute(f"PRAGMA user_version={index + 1}")
+            set_schema_version(conn, index + 1)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
