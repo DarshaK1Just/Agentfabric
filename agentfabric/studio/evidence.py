@@ -42,7 +42,8 @@ def build_payload(row, spec, verdict, replay):
 
 def store(conn, run_id, payload):
     digest = sha256_json(payload)
-    conn.execute("INSERT OR REPLACE INTO evidence(run_id,payload_json,digest,created_at) VALUES (?,?,?,?)",
+    conn.execute("INSERT INTO evidence(run_id,payload_json,digest,created_at) VALUES (?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET "
+                 "payload_json=excluded.payload_json, digest=excluded.digest, created_at=excluded.created_at",
                  (run_id, json.dumps(payload, sort_keys=True), digest, now_iso()))
     return digest
 

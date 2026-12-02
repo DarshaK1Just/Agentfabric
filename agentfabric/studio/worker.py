@@ -17,7 +17,7 @@ import time
 import agentfabric as af
 from agentfabric.errors import AgentFabricError, RuntimeBusy
 
-from . import jobs
+from . import jobs, pgdb
 from .config import Settings, load_settings, production_problems
 from .db import open_db
 from .journal_reader import JournalBusy
@@ -26,7 +26,8 @@ from .runner import run_evaluation_job, run_scenario_job
 from .scenarios import ExecutionError
 from .util import now_iso
 
-RETRYABLE = (OSError, sqlite3.OperationalError, ExecutionError, JournalBusy, TimeoutError)
+RETRYABLE = (OSError, sqlite3.OperationalError, ExecutionError, JournalBusy, TimeoutError) + (
+    (pgdb.psycopg.OperationalError,) if pgdb.psycopg is not None else ())
 LOGIC_ERRORS = (AgentFabricError, ValueError, KeyError, UnknownRevision, AssertionError, TypeError)
 
 

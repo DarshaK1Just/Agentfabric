@@ -120,12 +120,11 @@ class ReproductionAcceptanceTests(IncidentCase):
 
     def test_tampered_reproduction_evidence_is_detected(self):
         run = self.repro(self.case_for(BUGGY, "tamper")["id"])
-        with closing(sqlite3.connect(self.settings.control_db)) as db:
+        with closing(self.db()) as db:
             payload = json.loads(db.execute("SELECT payload_json FROM repro_runs WHERE id=?", (run["id"],)).fetchone()[0])
             payload["verdict"]["reproduced"] = True
             payload["verdict"]["reason"] = "forged"
             db.execute("UPDATE repro_runs SET payload_json=? WHERE id=?", (json.dumps(payload), run["id"]))
-            db.commit()
         seen = self.get(f"/v1/repro-runs/{run['id']}").json()
         self.assertFalse(seen["trusted"])
         self.assertIsNone(seen["reproduced"])

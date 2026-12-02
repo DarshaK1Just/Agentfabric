@@ -10,7 +10,19 @@ permissions:
 jobs:
   studio:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    services:
+      postgres:
+        # A throwaway CI database (no real data, never exposed): the PostgreSQL backend is tested against a real server.
+        image: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d # postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: agentfabric_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      AGENTFABRIC_TEST_DATABASE_URL: postgresql://postgres:ci-only-password@127.0.0.1:5432/agentfabric_ci
     strategy:
       fail-fast: false
       matrix:
@@ -23,10 +35,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
-        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock
+        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock -r requirements-postgres.lock
       - name: Core runtime tests
         run: python -m unittest discover -s tests -v
-      - name: Studio tests (real worker processes, real SQLite, real OpenTelemetry exporter, real Docker sandbox)
+      - name: Studio tests (real worker processes, real SQLite + PostgreSQL concurrency and migration tests, real OpenTelemetry exporter, real Docker sandbox)
         # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL), and
         # the log is checked so a skipped test can never pass silently.
         shell: bash
@@ -35,6 +47,14 @@ jobs:
         run: |
           python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests.log
           if grep -Eq "skipped|FAILED|Error" studio-tests.log; then echo "unexpected skip or failure"; exit 1; fi
+      - name: Studio tests on PostgreSQL (the whole suite, every test in its own schema)
+        shell: bash
+        env:
+          AGENTFABRIC_REQUIRE_FULL: "1"
+          AGENTFABRIC_STUDIO_TEST_BACKEND: postgres
+        run: |
+          python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests-pg.log
+          if grep -Eq "skipped|FAILED|Error" studio-tests-pg.log; then echo "unexpected skip or failure"; exit 1; fi
       - name: OpenAPI contract is current
         run: |
           python -m agentfabric.studio openapi --output "$RUNNER_TEMP/openapi.json"

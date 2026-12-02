@@ -1,4 +1,4 @@
-"""``python -m agentfabric.studio {serve,worker,bootstrap,openapi}``."""
+"""``python -m agentfabric.studio {serve,worker,bootstrap,issue-key,migrate-to-postgres,doctor,openapi}``."""
 
 import argparse
 import json
@@ -56,20 +56,44 @@ def cmd_issue_key(args):
     there is deliberately no HTTP endpoint for it, so a compromised API key cannot mint a reconciler or approver."""
     settings = _settings(args)
     conn = open_db(settings)
-    ws = conn.execute("SELECT id FROM workspaces WHERE name=?", (args.workspace,)).fetchone()
-    if ws is None:
-        print("unknown workspace", file=sys.stderr)
-        return 2
     try:
-        key_id, token = create_key(conn, ws["id"], "operator", args.label, permissions=args.permission)
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
+        ws = conn.execute("SELECT id FROM workspaces WHERE name=?", (args.workspace,)).fetchone()
+        if ws is None:
+            print("unknown workspace", file=sys.stderr)
+            return 2
+        try:
+            key_id, token = create_key(conn, ws["id"], "operator", args.label, permissions=args.permission)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+    finally:
+        conn.close()
     out = Path(args.env_file)
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(f"AGENTFABRIC_KEY={token}\n")
     print(json.dumps({"key_id": key_id, "permissions": sorted(set(args.permission)), "env_file": str(out)}))
+    return 0
+
+
+def cmd_migrate_to_postgres(args):
+    """Copy this data directory's SQLite control plane into an EMPTY PostgreSQL database (URL from the environment)."""
+    from .migrate_data import MigrationError, copy_sqlite_to_postgres
+    url = os.environ.get("AGENTFABRIC_DATABASE_URL", "").strip()
+    source = (Path(args.data_dir).expanduser().resolve() if args.data_dir else load_settings().data_dir) / "studio.db"
+    if not url:
+        print("set AGENTFABRIC_DATABASE_URL to the target postgresql:// URL", file=sys.stderr)
+        return 2
+    if not source.exists():
+        print(f"no SQLite control plane at {source}", file=sys.stderr)
+        return 2
+    try:
+        report = copy_sqlite_to_postgres(source, url)
+    except MigrationError as exc:
+        print(f"migration refused or failed (target left unchanged): {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps({"migrated_rows": report["rows"], "tables": {t: v["rows"] for t, v in report["tables"].items()},
+                      "note": "execution journals and run directories are not copied; move AGENTFABRIC_DATA_DIR separately"}))
     return 0
 
 
@@ -148,6 +172,8 @@ def main(argv=None):
     issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve"])
     issue.add_argument("--env-file", required=True)
     issue.add_argument("--data-dir")
+    mig = sub.add_parser("migrate-to-postgres")
+    mig.add_argument("--data-dir")
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--data-dir")
     doctor.add_argument("--json", action="store_true")
@@ -155,7 +181,7 @@ def main(argv=None):
     spec.add_argument("--output")
     args = parser.parse_args(argv)
     return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "issue-key": cmd_issue_key, "doctor": cmd_doctor,
-            "openapi": cmd_openapi}[args.cmd](args)
+            "migrate-to-postgres": cmd_migrate_to_postgres, "openapi": cmd_openapi}[args.cmd](args)
 
 
 if __name__ == "__main__":

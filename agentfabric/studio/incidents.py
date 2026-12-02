@@ -142,8 +142,10 @@ def sync(conn, workspace_id):
                 reopened = "'open'" if incident["status"] == "resolved" else "status"
                 conn.execute(
                     f"UPDATE incidents SET occurrence_count=occurrence_count+1, status={reopened}, updated_at=?, "
-                    "last_seen=MAX(last_seen,?), first_seen=MIN(first_seen,?) WHERE id=?",
-                    (stamp, execution["updated_at"], execution["started_at"], incident_id))
+                    "last_seen=CASE WHEN ?>last_seen THEN ? ELSE last_seen END, "
+                    "first_seen=CASE WHEN ?<first_seen THEN ? ELSE first_seen END WHERE id=?",
+                    (stamp, execution["updated_at"], execution["updated_at"], execution["started_at"],
+                     execution["started_at"], incident_id))
             conn.execute("INSERT OR IGNORE INTO incident_executions(incident_id,execution_id) VALUES (?,?)",
                          (incident_id, execution["id"]))
 
