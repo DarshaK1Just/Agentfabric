@@ -27,3 +27,11 @@ compatibility:** the independent kit must add the `@<workspace>` grant to its le
 Stripe: a test-mode credential never accepts a live-mode object; the credential identity is recorded in the evidence digest; provider
 objects can be bound to the request with `authority` bindings, and suites require them for Stripe objects unless
 `require_object_authority` is explicitly false.
+
+
+## Final source-level review (against 369ef65)
+Reproduced BEFORE the fix (raw observations): `H1 B register: 422 artifact_corrupt` then `H1 object still in store (A's artifact): False` (a
+rejection for a wrong MANIFEST deleted the content-addressed object another execution had registered); `H3 job2 token completes job1's
+attempt: 200 succeeded`. Confirmed by reading the source: the Stripe `account_id` was operator-supplied metadata never checked with the provider;
+`admit` without `deadline_seconds` left the deadline NULL (no bound); facts/artifact views carried no provenance. All five corrected; tests in
+`studio_tests/test_review_corrections.py` (+ account-identity controls in `test_hypotheses.py`) on SQLite and PostgreSQL.

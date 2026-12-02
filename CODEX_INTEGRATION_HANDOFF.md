@@ -1,4 +1,4 @@
-# Codex integration handoff — backend `dev/phase-h-final`
+# Codex integration handoff — backend `dev/phase-h-review` (stacked on PR #12 `369ef65`)
 
 Base: PR #11 `737054cd8b8b9d28a76acb750b6bc5abfec9036b`. This branch adds the authoritative external-runner protocol. Python is the
 ONLY state machine; a runner is a client. **Never retry ambiguous Go work in Python, and never fall back to Python after an uncertain
@@ -56,6 +56,7 @@ AGENTFABRIC_REQUIRE_FULL=1 python -m unittest studio_tests.test_runner_protocol 
 AGENTFABRIC_REQUIRE_FULL=1 AGENTFABRIC_TEST_DATABASE_URL=postgresql://... AGENTFABRIC_STUDIO_TEST_BACKEND=postgres \
     python -m unittest discover -s studio_tests -t .          # whole suite on PostgreSQL
 python -m agentfabric.studio openapi --output /tmp/o.json && diff docs/openapi.json /tmp/o.json   # contract is current
+AGENTFABRIC_REQUIRE_FULL=1 python -m unittest studio_tests.test_review_corrections -v     # the five review hypotheses
 ```
 
 ## Migration / rollback
@@ -63,7 +64,19 @@ Migration 15 is ADDITIVE (4 tables, 1 column); applied automatically by `serve`/
 older build refuses a newer schema ("database is newer"). Rollback = stop writers, `python -m agentfabric.studio backup` BEFORE
 upgrading, and restore that backup with the older build; or keep the new build and leave the protocol disabled (unset the secret).
 
+## Contract changes in the review correction (read these first)
+| Area | Change |
+|---|---|
+| Completion | `dispatch.complete` is bound to the attempt's OWN job: the authenticated `job_id` must equal the job that began the attempt, else `403 not_the_dispatcher` (previously a token for another job with the same worker id, epoch and incarnation could complete it). Python signature gains required `job_id`. |
+| Artifacts | A wrong manifest on valid bytes is `422 manifest_mismatch` and NEVER deletes the object (content-addressed objects are shared). Corrupt bytes are deleted only if no registered artifact or other live intent references them, under the same lock registration takes. Announcing, uploading or registering after the job deadline is `409 deadline_exceeded`. |
+| Deadlines | Execution is bounded. `admit` without `deadline_seconds` gets `AGENTFABRIC_DEFAULT_DEADLINE_SECONDS` (3600); above `AGENTFABRIC_MAX_DEADLINE_SECONDS` (86400) is `422 invalid_deadline`; an existing job deadline is immutable. `AGENTFABRIC_ALLOW_UNBOUNDED_EXECUTION=1` is the only way to run without one (local development; refused in production). A runner that renews its lease forever is still stopped by the deadline. |
+| Provider account | Storing a Stripe credential calls the provider's `GET /v1/account` and records the account the PROVIDER reports (`account_verified: true`). A stated `account_id` the provider contradicts is `422 provider_account_mismatch`; a credential the provider rejects is `422 credential_rejected_by_provider`; if the provider cannot be asked the credential is stored UNVERIFIED. A contract's `provider_account` requirement on an unverified account is UNKNOWN (`provider_account_unverified`), never PASS. |
+| High assurance | A suite verified with a WORKSPACE credential (not the shared dev provider) must declare `provider_account` and `environment` on every mandatory Stripe-object assertion, plus an `authority` binding; otherwise `insufficient_evidence`. |
+| Provenance | Facts carry `provenance: runner_reported, independently_verified: false, attested: false`; registered artifacts carry `provenance: runner_published, integrity_verified: true, business_outcome_verified: false`. Nothing that decides assurance reads runner facts (asserted by a test). |
+| Migration | 16 (additive): `workspace_secrets.account_verified`, `account_verified_at`. |
+
 ## Unresolved / not claimed
+* Verified results for this revision (local): studio suite 389 tests OK on SQLite and on PostgreSQL 16, core suite OK, OpenAPI current.
 * AF-A01..A06: the independent acceptance kit (`afaccept`) was NOT available, so the original reproducers were NOT run: **BLOCKED**.
 * Real Stripe, GitHub Actions, AWS S3: not exercised. Financial/amount quotas: not implemented.
 * Fencing never retracts a dispatched effect; a delayed request beyond the quiescence window is a documented, risk-accepted gap.
