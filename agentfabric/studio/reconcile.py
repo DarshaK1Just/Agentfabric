@@ -47,7 +47,7 @@ def reconcile(conn, principal, run_row, step_id, outcome, evidence, note):
         raise ReconcileError("invalid_evidence", "evidence is {source, reference}: non-blank strings of at most 300 characters", 422)
     if run_row["completed_at"] is None or not run_row["journal_path"]:
         raise ReconcileError("not_reconcilable", "Only finished governed runs have a journal to reconcile")
-    spec = ev.spec_from_row(run_row)
+    spec = ev.spec_from_row(conn, run_row)
     pending = {u["step_id"]: u for u in uncertain_effects(spec)}
     if step_id not in pending:
         raise ReconcileError("not_uncertain", "That step has no uncertain effect")

@@ -191,6 +191,7 @@ class PgConnection:
     a bounded pool; it never leaves a transaction open."""
 
     dialect = "postgres"
+    files = None  # set by db.attach_files
 
     def __init__(self, url):
         if psycopg is None:
@@ -209,6 +210,8 @@ class PgConnection:
             if head != "BEGIN":
                 self._conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK_KEY,))
             return None
+        if head.startswith("BEGIN ") and head not in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
+            return self._conn.execute(head)  # e.g. BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY (snapshot reads)
         if head in ("COMMIT", "ROLLBACK"):
             return self._conn.execute(head)
         return self._conn.execute(translate(sql), tuple(params))

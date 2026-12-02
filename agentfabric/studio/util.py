@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import secrets
+import os
 import time
 from datetime import datetime, timezone
 
@@ -62,3 +63,10 @@ def redact(value, _depth=0):
     if isinstance(value, str) and _SECRET_VALUE.search(value):
         return _SECRET_VALUE.sub(REDACTED, value), True
     return value, False
+
+
+def failpoint(name):
+    """Fault-injection hook for crash tests: hard-exits the process when AGENTFABRIC_FAILPOINT equals ``name``.
+    Inert (a dict lookup) unless that environment variable is set, which only the test harness does."""
+    if os.environ.get("AGENTFABRIC_FAILPOINT") == name:
+        os._exit(137)

@@ -112,7 +112,7 @@ class ConcurrencyTests(SchemaCase):
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(5)]
         results = [p.communicate(timeout=60) + (p.returncode,) for p in procs]
         for out, err, rc in results:
-            self.assertEqual((rc, out.strip()), (0, "7"), err[-400:])
+            self.assertEqual((rc, out.strip()), (0, str(len(__import__("agentfabric.studio.db", fromlist=["x"]).MIGRATIONS))), err[-400:])
 
     def test_a_job_is_claimed_by_exactly_one_of_many_competing_workers(self):
         from agentfabric.studio import jobs
