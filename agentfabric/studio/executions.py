@@ -189,6 +189,14 @@ def _deadline_passed(conn, job_id):
     return bool(row and row["deadline_ts"] is not None and conn.execute(f"SELECT {epoch_sql(conn)} > ?", (row["deadline_ts"],)).fetchone()[0])
 
 
+def require_publication_open(conn, job_id):
+    row = conn.execute("SELECT cancel_requested_at FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if row and row["cancel_requested_at"]:
+        raise ExecError("job_cancelled", "publication is closed after cancellation", 409)
+    if _deadline_passed(conn, job_id):
+        raise ExecError("deadline_exceeded", "the immutable execution deadline has passed; publication is incomplete", 409)
+
+
 def _check_manifest(manifest, size, max_bytes):
     files = manifest.get("files") if isinstance(manifest, dict) else None
     if not isinstance(files, list) or not 1 <= len(files) <= art.MAX_FILES:
@@ -314,6 +322,7 @@ def register(conn, files, intent_id, workspace_id, job_id, worker_id, lease_epoc
             raise StaleLease(job_id)  # an owner that lost the claim cannot make its output authoritative
         if not files.store.exists(workspace_id, intent["sha256"]):
             raise ExecError("artifact_missing", "the bytes disappeared before registration; publish again", 409)
+        require_publication_open(conn, job_id)  # Last check after all storage I/O, under the job-row fence.
         existing = conn.execute("SELECT * FROM registered_artifacts WHERE intent_id=?", (intent_id,)).fetchone()
         if existing is None:
             aid = new_id("art")
