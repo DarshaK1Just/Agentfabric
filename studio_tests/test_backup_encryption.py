@@ -108,7 +108,8 @@ class EnvelopeTests(unittest.TestCase):
 class EndToEndCliTests(StudioCase):
     def run_cli(self, *argv, env=None):
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"AGENTFABRIC_BACKUP_KEYS": K1, **(env or {})}), redirect_stdout(out):
+        source = {"AGENTFABRIC_DATABASE_URL": self.database_url, "AGENTFABRIC_ARTIFACT_STORE": self.artifact_store_url}
+        with mock.patch.dict(os.environ, {"AGENTFABRIC_BACKUP_KEYS": K1, **source, **(env or {})}), redirect_stdout(out):
             code = cli.main(list(argv))
         return code, out.getvalue()
 
@@ -129,7 +130,7 @@ class EndToEndCliTests(StudioCase):
         fresh = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(fresh, ignore_errors=True))
         (fresh / "runs").mkdir()
-        code, text = self.run_cli("restore", str(target), "--data-dir", str(fresh), env={"AGENTFABRIC_ARTIFACT_STORE": f"file://{fresh}/store"})
+        code, text = self.run_cli("restore", str(target), "--data-dir", str(fresh), env={"AGENTFABRIC_DATABASE_URL": "", "AGENTFABRIC_ARTIFACT_STORE": f"file://{fresh}/store"})
         self.assertEqual(code, 0, text)
         restored = Settings(data_dir=fresh, artifact_store=f"file://{fresh}/store")
         client = TestClient(create_app(restored), raise_server_exceptions=False)
