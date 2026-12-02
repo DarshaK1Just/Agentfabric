@@ -38,8 +38,11 @@ Every API and worker process must see the same database and the same store. They
   retry lands on a host that lacks that state, the run is refused (`RunStateUnavailable`, job `failed`, run `abandoned`) instead
   of re-executing and risking a repeated external effect. A retry on the same host resumes as before. Effect-intent persistence
   that would allow safe cross-host resume is Milestone 3.
-* The S3 server is trusted to store what it acknowledges; we re-hash on read. Real S3 enforces `ChecksumSHA256` on PUT; the
-  test server (moto) does not, so that enforcement is **not** exercised by tests.
+* The S3 server is trusted to store what it acknowledges; we re-hash on read. Against a REAL S3-compatible server (MinIO in a
+  disposable container, `studio_tests/optional_minio.py`, opt-in because MinIO no longer publishes its image on Docker Hub so CI
+  cannot pull it reproducibly) the store contract passes, the service rejects a PUT whose bytes do not match `ChecksumSHA256`
+  (`XAmzContentChecksumMismatch`), and two environments with no shared files serve and verify one run through a real bucket.
+  The default suite uses moto, which does not enforce checksums. Not verified: AWS S3 itself, IAM policies, multi-region.
 * Orphans are listed (`RunFiles.orphans`) but there is no automatic garbage collection yet.
 
 ## Backup and restore

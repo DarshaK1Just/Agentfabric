@@ -621,6 +621,7 @@ class ReleaseCheckView(BaseModel):
     created_at: str
     stale: bool
     report_intact: bool
+    integrity_problems: list[str] = []
     valid_for_release: bool
     report_digest: str
     report: dict
@@ -651,6 +652,7 @@ class ActionRequestCreate(Strict):
     environment: Literal["development", "staging", "production"]
     args: dict
     execution_ref: Optional[str] = Field(default=None, max_length=128)
+    provider: Optional[str] = Field(default=None, max_length=48, pattern=r"^[a-z][a-z0-9_\-]*$")
 
 
 class ActionRequestView(BaseModel):
@@ -661,6 +663,7 @@ class ActionRequestView(BaseModel):
     args: dict
     args_digest: str
     execution_ref: Optional[str] = None
+    provider: Optional[str] = None
     policy_id: str
     rule_id: Optional[str] = None
     destructive: bool
@@ -737,6 +740,7 @@ class SecretList(BaseModel):
 
 # ---- mediated effect dispatch
 class DispatchBegin(Strict):
+    incarnation: Optional[str] = Field(default=None, max_length=96)
     op_id: str = Field(min_length=8, max_length=128)
     job_id: str = Field(max_length=64)
     worker_id: str = Field(max_length=96)
@@ -749,6 +753,8 @@ class DispatchBegin(Strict):
 
 
 class DispatchComplete(Strict):
+    attempt_id: Optional[str] = Field(default=None, max_length=64)
+    incarnation: Optional[str] = Field(default=None, max_length=96)
     outcome: Literal["succeeded", "failed", "uncertain"]
     receipt: Optional[dict] = None
     worker_id: str = Field(max_length=96)
@@ -773,6 +779,9 @@ class EffectIntentView(BaseModel):
     job_id: str
     lease_epoch: int
     attempts: int
+    attempt_id: Optional[str] = None
+    review_required: bool = False
+    attempt_history: Optional[list[dict]] = None
     stale_completion: bool
     receipt: Optional[dict] = None
     resolution: Optional[dict] = None

@@ -229,9 +229,11 @@ class S3Store:
                 from botocore.config import Config
             except ImportError as exc:
                 raise ArtifactError("S3 storage needs boto3 (pip install -r requirements-s3.lock)") from exc
-            client = boto3.client("s3", endpoint_url=endpoint_url or None, region_name=region or None,
-                                  config=Config(retries={"max_attempts": 4, "mode": "standard"},
-                                                connect_timeout=5, read_timeout=30))
+            # A session of its own: boto3's process-wide default session caches the first credentials it resolves, which would
+            # silently bind every later store in the process to them.
+            client = boto3.session.Session().client("s3", endpoint_url=endpoint_url or None, region_name=region or None,
+                                                    config=Config(retries={"max_attempts": 4, "mode": "standard"},
+                                                                  connect_timeout=5, read_timeout=30))
         self.client = client
 
     def _key(self, workspace, sha):

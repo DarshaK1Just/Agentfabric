@@ -162,6 +162,13 @@ def finish_error(conn, job_id, worker_id, epoch, error_code, *, retryable):
         return status
 
 
+def set_deadline(conn, job_id, deadline_ts):
+    """Persist the job's execution deadline ONCE (epoch seconds, database clock units). It can never be changed or extended:
+    returns False when one is already set. Executors cannot hand themselves more time."""
+    with tx(conn, row=True):
+        return conn.execute("UPDATE jobs SET deadline_ts=? WHERE id=? AND deadline_ts IS NULL", (deadline_ts, job_id)).rowcount == 1
+
+
 class DispatchRefused(BaseException):
     """The job's lease is lost: a mediated dispatch was refused BEFORE reaching any provider.
 

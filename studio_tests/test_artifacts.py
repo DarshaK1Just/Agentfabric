@@ -7,6 +7,7 @@ import signal
 import socket
 import tarfile
 import tempfile
+import subprocess
 import time
 import unittest
 import uuid

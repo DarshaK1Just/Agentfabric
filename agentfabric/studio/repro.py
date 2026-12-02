@@ -264,12 +264,24 @@ def run_view(row, with_payload=True):
             "harness_digest": row["harness_digest"], "fixtures_digest": row["fixtures_digest"], "image": row["image"],
             "reproduced": None if row["reproduced"] is None else bool(row["reproduced"]), "error_code": row["error_code"],
             "evidence_digest": row["evidence_digest"], "created_at": row["created_at"], "completed_at": row["completed_at"],
-            "trusted": True, "verdict": None, "isolation": None}
+            "trusted": True, "verdict": None, "isolation": None,
+            # Three DIFFERENT kinds of evidence, never merged. ``trusted`` above only says the stored record is intact.
+            "evidence_basis": {
+                "harness_reported": {"fields": ["verdict", "tool_calls", "probes"],
+                                     "meaning": "what customer-supplied code printed; it shares a process with the runner, so it can be forged"},
+                "host_observed": {"fields": ["attestation", "isolation"],
+                                  "meaning": "facts the controller read from the Docker daemon about the container, not from the harness",
+                                  "attested": None},
+                "independent_witness": None,
+                "verified_business_outcome": False,
+                "statement": "A reproduction shows what the harness code does with recorded inputs. It is never independent proof of a "
+                             "business outcome and is not used by release assurance."}}
     if row["payload_json"]:
         payload = json.loads(row["payload_json"])
         if sha256_json(payload) != row["evidence_digest"]:
             view.update({"trusted": False, "reproduced": None, "error_code": "evidence_corrupt"})
         elif with_payload:
+            view["evidence_basis"]["host_observed"]["attested"] = bool((payload.get("attestation") or {}).get("attested"))
             view.update({"verdict": payload.get("verdict"), "isolation": payload.get("isolation"),
                          "attestation": payload.get("attestation"),
                          "probes": payload.get("probes"), "tool_calls": payload.get("tool_calls"),
