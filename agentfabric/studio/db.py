@@ -250,6 +250,13 @@ MIGRATIONS = [
         UNIQUE(workspace_id, op_id));
     CREATE INDEX effect_intents_status ON effect_intents(workspace_id, status);
     """,
+    # --- 11: telemetry commitments v2. Events commit to their immutable metadata (time, redaction, lateness) and the
+    # execution's identity; rows written before this migration stay at version 1 and are reported as legacy, never trusted.
+    """
+    ALTER TABLE external_events ADD COLUMN commitment_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE external_events ADD COLUMN late INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE external_executions ADD COLUMN commitment_version INTEGER NOT NULL DEFAULT 1;
+    """,
 ]
 
 

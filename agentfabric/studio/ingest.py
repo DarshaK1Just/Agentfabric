@@ -43,8 +43,31 @@ def connection_for_key(conn, principal):
 
 
 def _event_hash(execution_id, seq, event_id, kind, payload_hash, prev):
+    """Version 1 commitment (legacy): does NOT cover timestamps, redaction, lateness or the execution's identity."""
     return sha256_json({"execution": execution_id, "seq": seq, "event_id": event_id, "kind": kind,
                         "payload_hash": payload_hash, "prev": prev})
+
+
+def header_hash(execution):
+    """Version 2: the execution's immutable identity, the genesis of its chain. Changing the agent, revision, connection or
+    external id of an execution after the fact therefore breaks verification of every event."""
+    return sha256_json({"v": 2, "type": "execution_header", "workspace": execution["workspace_id"],
+                        "connection": execution["connection_id"], "external_id": execution["external_id"],
+                        "agent": execution["agent"], "revision": execution["revision"]})
+
+
+def event_hash_v2(execution_id, seq, event_id, kind, payload_hash, occurred_at, redacted, late, prev):
+    return sha256_json({"v": 2, "execution": execution_id, "seq": seq, "event_id": event_id, "kind": kind,
+                        "payload_hash": payload_hash, "occurred_at": occurred_at, "redacted": int(redacted),
+                        "late": int(late), "prev": prev})
+
+
+def _payload_of(row):
+    """The canonical payload as originally committed: stored JSON minus the lateness marker added for display."""
+    payload = json.loads(row["payload_json"])
+    if row["late"] and isinstance(payload, dict):
+        payload.pop("late", None)
+    return payload
 
 
 def ingest(conn, principal, events):
@@ -58,6 +81,8 @@ def ingest(conn, principal, events):
                 raise IngestError("invalid_kind", 422)
             occurred = _parse_time(ev["occurred_at"])
             payload, was_redacted = redact(ev.get("payload") or {})
+            if isinstance(payload, dict) and "late" in payload:
+                raise IngestError("reserved_key", 422)  # "late" is the server's own marker; a client value would be ambiguous
             if len(canonical_json(payload)) > MAX_PAYLOAD_BYTES:
                 raise IngestError("payload_too_large", 413)
             payload_hash = sha256_json({"kind": ev["kind"], "payload": payload})
@@ -67,16 +92,23 @@ def ingest(conn, principal, events):
                 if not ev.get("agent"):
                     raise IngestError("unknown_execution", 422)
                 execution_id = new_id("ext")
+                identity = {"workspace_id": principal.workspace_id, "connection_id": connection["id"],
+                            "external_id": ev["execution_id"], "agent": ev["agent"], "revision": ev.get("revision")}
                 conn.execute(
                     "INSERT INTO external_executions(id,workspace_id,connection_id,external_id,agent,revision,status,"
-                    "started_at,updated_at,event_count,head_hash) VALUES (?,?,?,?,?,?, 'running', ?,?,0,?)",
+                    "started_at,updated_at,event_count,head_hash,commitment_version) VALUES (?,?,?,?,?,?, 'running', ?,?,0,?,2)",
                     (execution_id, principal.workspace_id, connection["id"], ev["execution_id"], ev["agent"],
-                     ev.get("revision"), occurred, now_iso(), ZERO))
+                     ev.get("revision"), occurred, now_iso(), header_hash(identity)))
                 execution = conn.execute("SELECT * FROM external_executions WHERE id=?", (execution_id,)).fetchone()
-            existing = conn.execute("SELECT payload_hash FROM external_events WHERE execution_id=? AND event_id=?",
+            else:
+                # Immutable metadata: a later event may omit agent/revision but may never contradict what was recorded.
+                if (ev.get("agent") not in (None, execution["agent"])) or (ev.get("revision") not in (None, execution["revision"])):
+                    raise IngestError("execution_metadata_conflict", 409)
+            existing = conn.execute("SELECT payload_hash, occurred_at FROM external_events WHERE execution_id=? AND event_id=?",
                                     (execution["id"], ev["event_id"])).fetchone()
             if existing is not None:
-                if existing["payload_hash"] != payload_hash:
+                # An exact retry is a duplicate. The SAME event id with a different payload, kind or time is a conflict.
+                if existing["payload_hash"] != payload_hash or existing["occurred_at"] != occurred:
                     raise IngestError("event_conflict", 409)
                 duplicates += 1
                 continue
@@ -85,12 +117,15 @@ def ingest(conn, principal, events):
             late = execution["status"] != "running"
             stored = {**payload, "late": True} if late else payload
             seq = execution["event_count"] + 1
-            digest = _event_hash(execution["id"], seq, ev["event_id"], ev["kind"], payload_hash, execution["head_hash"])
+            v2 = execution["commitment_version"] == 2
+            digest = (event_hash_v2(execution["id"], seq, ev["event_id"], ev["kind"], payload_hash, occurred, was_redacted, late,
+                                    execution["head_hash"]) if v2 else
+                      _event_hash(execution["id"], seq, ev["event_id"], ev["kind"], payload_hash, execution["head_hash"]))
             conn.execute(
                 "INSERT INTO external_events(execution_id,seq,event_id,kind,payload_json,payload_hash,redacted,"
-                "occurred_at,received_at,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "occurred_at,received_at,prev_hash,hash,commitment_version,late) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (execution["id"], seq, ev["event_id"], ev["kind"], json.dumps(stored, sort_keys=True), payload_hash,
-                 int(was_redacted), occurred, now_iso(), execution["head_hash"], digest))
+                 int(was_redacted), occurred, now_iso(), execution["head_hash"], digest, 2 if v2 else 1, int(late and v2)))
             status = execution["status"]
             if not late and ev["kind"] == "execution_finished":
                 status = "failed" if payload.get("status") == "failed" else "succeeded"
@@ -102,18 +137,66 @@ def ingest(conn, principal, events):
     return {"accepted": accepted, "duplicates": duplicates}
 
 
-def chain_ok(conn, execution_id):
-    prev = ZERO
+def verify_execution(conn, execution_id):
+    """Recompute every commitment from what is STORED and report exactly what does not hold.
+
+    Nothing is taken from a stored hash column on trust: payload hashes are recomputed from the stored canonical payload,
+    event hashes from that and the immutable metadata, the genesis from the execution's identity, and the projections
+    (event count, head, status, start time) from the events. Version-1 rows cannot bind their metadata, so they are
+    reported as ``legacy_commitment`` and are never ``ok``: historical evidence is not upgraded into trusted evidence."""
+    execution = conn.execute("SELECT * FROM external_executions WHERE id=?", (execution_id,)).fetchone()
+    if execution is None:
+        return {"ok": False, "problems": ["execution_missing"], "commitment_version": None}
+    version = execution["commitment_version"]
+    problems = []
     rows = conn.execute("SELECT * FROM external_events WHERE execution_id=? ORDER BY seq", (execution_id,)).fetchall()
+    prev = header_hash(execution) if version == 2 else ZERO
+    status = "running"
     for expected_seq, row in enumerate(rows, start=1):
-        if row["seq"] != expected_seq or row["prev_hash"] != prev:
-            return False
-        if row["hash"] != _event_hash(execution_id, row["seq"], row["event_id"], row["kind"],
-                                      row["payload_hash"], prev):
-            return False
+        if row["seq"] != expected_seq:
+            problems.append("sequence_gap")
+            break
+        try:
+            payload = _payload_of(row)
+        except ValueError:
+            problems.append("payload_unreadable")
+            break
+        if sha256_json({"kind": row["kind"], "payload": payload}) != row["payload_hash"]:
+            problems.append("payload_does_not_match_commitment")
+            break
+        if row["prev_hash"] != prev:
+            problems.append("chain_link_broken")
+            break
+        if version == 2:
+            if row["commitment_version"] != 2:
+                problems.append("mixed_commitment_versions")
+                break
+            expected = event_hash_v2(execution_id, row["seq"], row["event_id"], row["kind"], row["payload_hash"],
+                                     row["occurred_at"], row["redacted"], row["late"], prev)
+        else:
+            expected = _event_hash(execution_id, row["seq"], row["event_id"], row["kind"], row["payload_hash"], prev)
+        if row["hash"] != expected:
+            problems.append("event_commitment_mismatch")
+            break
+        if not row["late"] and row["kind"] == "execution_finished" and status == "running":
+            status = "failed" if payload.get("status") == "failed" else "succeeded"
         prev = row["hash"]
-    head = conn.execute("SELECT head_hash FROM external_executions WHERE id=?", (execution_id,)).fetchone()
-    return bool(head) and head["head_hash"] == prev
+    if not problems:
+        if execution["event_count"] != len(rows):
+            problems.append("event_count_mismatch")
+        if execution["head_hash"] != prev:
+            problems.append("head_mismatch")
+        if execution["status"] != status:
+            problems.append("status_projection_mismatch")
+        if rows and execution["started_at"] != rows[0]["occurred_at"]:
+            problems.append("started_at_projection_mismatch")
+    if version != 2:
+        problems.append("legacy_commitment")
+    return {"ok": not problems, "problems": problems, "commitment_version": version}
+
+
+def chain_ok(conn, execution_id):
+    return verify_execution(conn, execution_id)["ok"]
 
 
 STALE_AFTER_SECONDS = 900
@@ -128,13 +211,15 @@ def _age_seconds(iso):
 
 
 def execution_view(conn, row, with_events=False):
+    integrity = verify_execution(conn, row["id"])
     has_error = conn.execute("SELECT 1 FROM external_events WHERE execution_id=? AND kind='error' LIMIT 1",
                              (row["id"],)).fetchone() is not None
     view = {
         "id": row["id"], "external_id": row["external_id"], "agent": row["agent"], "revision": row["revision"],
         "status": row["status"], "has_error": has_error, "started_at": row["started_at"],
         "updated_at": row["updated_at"], "event_count": row["event_count"], "head_hash": row["head_hash"],
-        "provenance": "observed_external", "chain_verified": chain_ok(conn, row["id"]),
+        "provenance": "observed_external", "chain_verified": integrity["ok"],
+        "commitment_version": integrity["commitment_version"], "integrity_problems": integrity["problems"],
         "replayable": False, "controllable": False,
         # Missing data is reported, never papered over: an unfinished execution that has gone quiet
         # is "stale", and events that arrived after the outcome are counted.
