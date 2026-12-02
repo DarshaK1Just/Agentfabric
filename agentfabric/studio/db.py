@@ -262,6 +262,10 @@ MIGRATIONS = [
     ALTER TABLE contract_evaluations ADD COLUMN result_digest TEXT;
     ALTER TABLE contract_evaluations ADD COLUMN digest_version INTEGER NOT NULL DEFAULT 1;
     """,
+    # --- 13: shared token buckets (optional, AGENTFABRIC_RATE_LIMIT_MODE=shared): one budget across every API process
+    """
+    CREATE TABLE rate_buckets(bucket TEXT PRIMARY KEY, tokens REAL NOT NULL, updated_ts REAL NOT NULL);
+    """,
 ]
 
 
