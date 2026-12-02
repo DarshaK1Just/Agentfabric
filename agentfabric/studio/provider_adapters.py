@@ -90,13 +90,14 @@ class StripeTestProvider:
 
     kind = "stripe_test"
 
-    def __init__(self, api_key=None, base_url=STRIPE_BASE, timeout=8.0):
+    def __init__(self, api_key=None, base_url=STRIPE_BASE, timeout=8.0, no_key_reason=None):
         self.api_key, self.base_url, self.timeout = api_key, base_url.rstrip("/"), timeout
+        self.no_key_reason = no_key_reason
 
     def status(self):
         if not self.api_key:
             return {"kind": self.kind, "state": "blocked", "mode": "test",
-                    "reason": "no Stripe test key configured (set AGENTFABRIC_STRIPE_TEST_KEY to an sk_test_ or rk_test_ key)"}
+                    "reason": self.no_key_reason or "no Stripe test key configured (set AGENTFABRIC_STRIPE_TEST_KEY to an sk_test_ or rk_test_ key)"}
         host = urllib.parse.urlparse(self.base_url).hostname
         if host not in ("api.stripe.com", "127.0.0.1", "localhost"):
             return {"kind": self.kind, "state": "blocked", "mode": "test",

@@ -38,6 +38,7 @@ class Settings:
     rate_limits: str = ""
     quotas: str = ""
     secret_keys: str = ""
+    shared_provider_credentials: bool = False
 
     @property
     def control_db(self):
@@ -82,6 +83,7 @@ def load_settings(env=None):
         rate_limits=env.get("AGENTFABRIC_RATE_LIMITS", "").strip(),
         quotas=env.get("AGENTFABRIC_QUOTAS", "").strip(),
         secret_keys=env.get("AGENTFABRIC_SECRET_KEYS", "").strip(),
+        shared_provider_credentials=env.get("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS", "0") == "1",
     )
 
 
@@ -108,6 +110,9 @@ def production_problems(settings):
         problems.append("AGENTFABRIC_MAX_ATTEMPTS must be between 1 and 10")
     if settings.runner not in ("disabled", "docker"):
         problems.append("AGENTFABRIC_RUNNER must be 'disabled' or 'docker'")
+    if settings.shared_provider_credentials:
+        problems.append("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS lets every workspace use one deployment-wide provider key; "
+                        "store a credential per workspace instead")
     if settings.runner == "docker" and not re.fullmatch(r"sha256:[0-9a-f]{64}", settings.runner_image_id):
         problems.append("AGENTFABRIC_RUNNER_IMAGE_ID must pin the runner image as sha256:<64 hex> "
                         "(docker image inspect -f '{{.Id}}' <image>); a mutable tag is not an identity")

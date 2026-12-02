@@ -396,7 +396,9 @@ def evaluate(spec, bundle, providers):
     else:
         verdict = "pass"
     counts = {s: sum(r["status"] == s for r in results) for s in (PASS, FAIL, UNKNOWN)}
-    return {"verdict": verdict, "counts": counts, "assertions": results, "provider_reads": reader.reads,
+    # A contract with no mandatory assertion establishes nothing: it is informational and can never support a release.
+    return {"verdict": verdict, "counts": counts, "mandatory_assertions": len(mandatory),
+            "assurance": "mandatory" if mandatory else "informational", "assertions": results, "provider_reads": reader.reads,
             "evidence": {"chain_ok": bundle["chain_ok"], "bundle_digest": bundle_digest(bundle),
                          "claims_independently_verified": any(
                              r["type"] in ("provider_state", "claim_matches_provider", "receipt", "no_duplicate_effects")

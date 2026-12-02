@@ -63,27 +63,47 @@ def evaluate_execution(conn, workspace_id, contract_row, execution_id, providers
     result = C.evaluate(spec, bundle, providers)
     result["contract"] = {"id": contract_row["id"], "name": contract_row["name"], "version": contract_row["version"],
                           "digest": contract_row["digest"]}
-    result["execution"] = {"id": execution["id"], "agent": execution["agent"], "revision": execution["revision"]}
+    result["execution"] = {"id": execution["id"], "agent": execution["agent"], "revision": execution["revision"],
+                           "external_id": execution["external_id"], "event_count": execution["event_count"],
+                           "head_hash": execution["head_hash"], "commitment_version": execution["commitment_version"]}
     evidence = sha256_json({"contract": contract_row["digest"], "bundle": result["evidence"]["bundle_digest"],
                             "reads": result["provider_reads"]})
     result["evidence"]["digest"] = evidence
     eid = new_id("cev")
+    digest = result_digest(workspace_id, contract_row["digest"], execution["id"], execution["revision"], result)
     with tx(conn):
         conn.execute("INSERT INTO contract_evaluations(id,workspace_id,contract_id,contract_digest,execution_id,agent_revision,"
-                     "verdict,result_json,evidence_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     "verdict,result_json,evidence_digest,created_at,result_digest,digest_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,2)",
                      (eid, workspace_id, contract_row["id"], contract_row["digest"], execution["id"], execution["revision"],
-                      result["verdict"], json.dumps(result), evidence, now_iso()))
+                      result["verdict"], json.dumps(result), evidence, now_iso(), digest))
     return evaluation_view(conn.execute("SELECT * FROM contract_evaluations WHERE id=?", (eid,)).fetchone())
+
+
+def result_digest(workspace_id, contract_digest, execution_id, agent_revision, result):
+    """Versioned commitment (agentfabric.evaluation/2) to the COMPLETE stored result: every assertion with its status,
+    expected/observed values and reasons, the verdict, the contract and execution identities (including the telemetry chain
+    head the verdict was computed from) and the provider evidence read. Nothing the verdict depends on sits outside it."""
+    return sha256_json({"schema": "agentfabric.evaluation/2", "workspace": workspace_id, "contract_digest": contract_digest,
+                        "execution_id": execution_id, "agent_revision": agent_revision, "result": result})
+
+
+def evaluation_intact(row):
+    """True only for a version-2 evaluation whose stored result, verdict and identities still match its digest.
+    Version-1 rows (digest over the contract, bundle and provider reads only) cannot vouch for their verdict: never intact."""
+    if row["digest_version"] != 2 or not row["result_digest"]:
+        return False
+    result = json.loads(row["result_json"])
+    if row["verdict"] != result.get("verdict"):
+        return False
+    return result_digest(row["workspace_id"], row["contract_digest"], row["execution_id"], row["agent_revision"], result) == row["result_digest"]
 
 
 def evaluation_view(row):
     result = json.loads(row["result_json"])
-    current = sha256_json({"contract": row["contract_digest"], "bundle": result["evidence"]["bundle_digest"],
-                           "reads": result["provider_reads"]})
     return {"id": row["id"], "contract_id": row["contract_id"], "execution_id": row["execution_id"],
             "agent_revision": row["agent_revision"], "verdict": row["verdict"], "created_at": row["created_at"],
-            "evidence_digest": row["evidence_digest"], "evidence_intact": current == row["evidence_digest"],
-            "result": result}
+            "evidence_digest": row["evidence_digest"], "evidence_intact": evaluation_intact(row),
+            "result_digest": row["result_digest"], "digest_version": row["digest_version"], "result": result}
 
 
 def paired_trials(conn, workspace_id, contract_row, baseline_ids, candidate_ids, providers, min_pairs=3):

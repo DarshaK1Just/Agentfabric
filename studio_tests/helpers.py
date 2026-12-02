@@ -82,6 +82,7 @@ class StudioCase(unittest.TestCase):
     rate_limits = ""
     quotas = ""
     secret_keys = ""
+    shared_provider_credentials = False
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -92,7 +93,8 @@ class StudioCase(unittest.TestCase):
         self.settings = Settings(artifact_store=self.artifact_store_url, data_dir=self.data_dir, lease_seconds=self.lease_seconds, poll_interval=0.05,
                                  max_attempts=self.max_attempts, runner=self.runner,
                                  runner_timeout=self.runner_timeout, max_active_jobs=self.max_active_jobs,
-                                 database_url=self.database_url, rate_limits=self.rate_limits, quotas=self.quotas, secret_keys=self.secret_keys)
+                                 database_url=self.database_url, rate_limits=self.rate_limits, quotas=self.quotas, secret_keys=self.secret_keys,
+                                 shared_provider_credentials=self.shared_provider_credentials)
         self.conn = open_db(self.settings)
         self.addCleanup(self.conn.close)
         self.workspace, self.op_key, self.viewer_key = self.make_workspace("demo")
