@@ -30,7 +30,7 @@ from . import actions as act
 from . import contracts as ctr
 from . import reconcile as rec
 from . import release as rel
-from .provider_adapters import load_providers
+from .provider_adapters import STRIPE_BASE, TEST_KEY, StripeTestProvider, load_providers
 from . import incidents as inc
 from . import otlp
 from . import repro
@@ -45,6 +45,8 @@ from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
 from .ingest import chain_ok as ingest_chain_ok
 from .ingest import ingest as ingest_events
 from .artifacts import ArtifactCorrupt, ArtifactMissing
+from .vault import SecretUnreadable, VaultError, open_vault
+from .limits import DEFAULT_QUOTAS, DEFAULT_RATES, Limiter, QuotaExceeded, RateLimited, enforce_quota, parse_pairs
 from .journal_reader import JournalBusy, JournalReader
 from .revisions import REVISIONS, UnknownRevision, get_revision, list_revisions
 from .scenarios import CATALOG, P, read_jsonl
@@ -122,9 +124,47 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         finally:
             conn.close()
 
-    def require(*roles):
+    try:
+        vault = open_vault(settings)
+    except VaultError as exc:
+        raise RuntimeError(f"Refusing to start: {exc}") from None
+    limiter = Limiter(parse_pairs(settings.rate_limits, DEFAULT_RATES, "rate limit"))
+    quotas = parse_pairs(settings.quotas, DEFAULT_QUOTAS, "quota")
+
+    def enforce(conn, principal, resource):
+        try:
+            enforce_quota(conn, principal.workspace_id, resource, quotas)
+        except QuotaExceeded as exc:
+            with tx(conn):
+                audit(conn, principal, "quota.exceeded", resource, "denied")
+            raise exc
+
+    @app.exception_handler(RateLimited)
+    async def _rate_limited(request, exc):
+        response = _err(request, 429, "rate_limited", "Too many requests; retry after the indicated delay")
+        response.headers["Retry-After"] = str(exc.retry_after)
+        return response
+
+    @app.exception_handler(QuotaExceeded)
+    async def _quota(request, exc):
+        return _err(request, 429, "quota_exceeded", f"This workspace has reached its {exc.resource} limit")
+
+    def require(*roles, kind=None):
         def dep(request: Request, conn=Depends(get_conn)) -> Principal:
-            principal = authenticate(conn, request.headers.get("authorization"))
+            client = request.client.host if request.client else "unknown"
+            if limiter.blocked(client, "auth_fail"):  # throttled BEFORE the key is evaluated
+                raise RateLimited(60.0 / limiter.rates["auth_fail"])
+            try:
+                principal = authenticate(conn, request.headers.get("authorization"))
+            except AuthError as exc:
+                if exc.status == 401:
+                    try:
+                        limiter.take(client, "auth_fail")
+                    except RateLimited:
+                        pass
+                raise
+            limiter.take(principal.workspace_id, "workspace")
+            limiter.take(principal.key_id, kind or ("read" if request.method in ("GET", "HEAD") else "write"))
             if principal.role not in roles:
                 audit(conn, principal, "auth.forbidden", request.url.path, "denied")
                 raise AuthError("forbidden", 403)
@@ -133,7 +173,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     reader = require(*READ_ROLES)
     operator = require(*WRITE_ROLES)
-    ingester = require(*INGEST_ROLES)
+    ingester = require(*INGEST_ROLES, kind="ingest")
 
     def idem(key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
         if not key or not IDEMPOTENCY.fullmatch(key):
@@ -141,6 +181,8 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         return key
 
     def submit_job(conn, principal, kind, request, key, attempts=3):
+        if conn.execute("SELECT 1 FROM jobs WHERE workspace_id=? AND idempotency_key=?", (principal.workspace_id, key)).fetchone() is None:
+            enforce(conn, principal, "bundle_bytes")  # new work only: replays of an existing job are always answered
         return jobs.submit(conn, principal.workspace_id, kind, request, key, attempts, max_active=settings.max_active_jobs)
 
     @app.exception_handler(ArtifactMissing)
@@ -251,6 +293,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/connections", status_code=201, response_model=schemas.ConnectionCreated, tags=["connections"])
     def create_connection(body: schemas.ConnectionCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "connections")
         if conn.execute("SELECT 1 FROM connections WHERE workspace_id=? AND name=?",
                         (principal.workspace_id, body.name)).fetchone():
             raise ApiError("connection_exists", 409, "A connection with this name already exists")
@@ -537,6 +580,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/regression-cases", status_code=201, response_model=schemas.RegressionCase, tags=["regression"])
     def add_case(body: schemas.RegressionCaseCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "regression_cases")
         if body.source_run_id:
             run = run_or_404(conn, principal, body.source_run_id)
             if run["scenario_id"] != body.scenario_id or run["completed_at"] is None:
@@ -754,6 +798,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/harnesses", response_model=schemas.HarnessView, status_code=201, tags=["reproduction"])
     def create_harness(body: schemas.HarnessCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "harnesses")
         try:
             row, created = repro.register_harness(conn, principal.workspace_id, body.name, body.code)
         except repro.ReproError as exc:
@@ -767,12 +812,79 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     def contract_error(exc):
         return ApiError(exc.code, 404 if exc.code == "not_found" else 409 if exc.code == "execution_not_finished" else 422, exc.message)
 
+    def workspace_providers(conn, workspace_id):
+        """The deployment's providers, with the workspace's OWN decrypted Stripe test key overlaid when it stored one.
+        The plaintext lives only in the returned object for the duration of the request."""
+        found = dict(app.state.providers)
+        row = conn.execute("SELECT * FROM workspace_secrets WHERE workspace_id=? AND name='stripe_test_key'", (workspace_id,)).fetchone()
+        if row is not None:
+            base = found.get("stripe")
+            try:
+                if vault is None:
+                    raise SecretUnreadable("no master key configured")
+                key = vault.decrypt(workspace_id, row["name"], row["key_id"], row["ciphertext"])
+                found["stripe"] = StripeTestProvider(key, base.base_url if base is not None else STRIPE_BASE)
+            except SecretUnreadable:
+                found["stripe"] = StripeTestProvider(None, base.base_url if base is not None else STRIPE_BASE)  # blocked, never silent
+        return found
+
+    def secret_view(row):
+        return {"name": row["name"], "kind": row["kind"], "key_id": row["key_id"],
+                "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+    def require_secrets_permission(conn, principal, action, subject):
+        if "secrets" not in principal.permissions:
+            with tx(conn):
+                audit(conn, principal, action, subject, "denied")
+            raise AuthError("forbidden", 403)
+        if vault is None:
+            raise ApiError("secrets_unconfigured", 503, "Secret storage is not configured on this deployment")
+
+    @app.get("/v1/secrets", response_model=schemas.SecretList, tags=["secrets"])
+    def list_secrets(principal=Depends(operator), conn=Depends(get_conn)):
+        """Names and metadata only. A secret's value can be written but never read back."""
+        rows = conn.execute("SELECT * FROM workspace_secrets WHERE workspace_id=? ORDER BY name", (principal.workspace_id,)).fetchall()
+        return {"items": [secret_view(r) for r in rows], "configured": vault is not None}
+
+    @app.put("/v1/secrets/{name}", response_model=schemas.SecretView, tags=["secrets"])
+    def put_secret(name: str, body: schemas.SecretPut, principal=Depends(operator), conn=Depends(get_conn)):
+        """Create or replace an encrypted secret. Needs the ``secrets`` permission (granted only by the host CLI)."""
+        require_secrets_permission(conn, principal, "secret.put", name)
+        if name != body.kind:
+            raise ApiError("invalid_name", 422, "The secret name must equal its kind")
+        if not TEST_KEY.match(body.value):
+            raise ApiError("live_key_refused", 422, "Only Stripe TEST-mode keys (sk_test_ or rk_test_) can be stored")
+        existing = conn.execute("SELECT 1 FROM workspace_secrets WHERE workspace_id=? AND name=?", (principal.workspace_id, name)).fetchone()
+        if existing is None:
+            enforce(conn, principal, "secrets")
+        key_id, blob = vault.encrypt(principal.workspace_id, name, body.value)
+        stamp = now_iso()
+        with tx(conn):
+            conn.execute("INSERT INTO workspace_secrets(id,workspace_id,name,kind,key_id,ciphertext,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,name) DO UPDATE SET kind=excluded.kind, "
+                         "key_id=excluded.key_id, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at",
+                         (new_id("sec"), principal.workspace_id, name, body.kind, key_id, blob, stamp, stamp))
+            audit(conn, principal, "secret.put", name, detail={"key_id": key_id})
+        return secret_view(conn.execute("SELECT * FROM workspace_secrets WHERE workspace_id=? AND name=?",
+                                        (principal.workspace_id, name)).fetchone())
+
+    @app.delete("/v1/secrets/{name}", status_code=204, tags=["secrets"])
+    def delete_secret(name: str, principal=Depends(operator), conn=Depends(get_conn)):
+        require_secrets_permission(conn, principal, "secret.delete", name)
+        with tx(conn):
+            n = conn.execute("DELETE FROM workspace_secrets WHERE workspace_id=? AND name=?", (principal.workspace_id, name)).rowcount
+            if n:
+                audit(conn, principal, "secret.delete", name)
+        if not n:
+            raise ApiError("not_found", 404, "Secret not found")
+
     @app.get("/v1/providers", response_model=schemas.ProviderStatusList, tags=["contracts"])
-    def provider_status(principal=Depends(reader)):
-        return {"items": [{"name": n, **p.status()} for n, p in sorted(app.state.providers.items())]}
+    def provider_status(principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": [{"name": n, **p.status()} for n, p in sorted(workspace_providers(conn, principal.workspace_id).items())]}
 
     @app.post("/v1/contracts", response_model=schemas.ContractView, status_code=201, tags=["contracts"])
     def create_contract(body: schemas.ContractCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "contracts")
         try:
             row, created = cs.register(conn, principal.workspace_id, body.name, body.spec)
         except ctr.ContractError as exc:
@@ -798,7 +910,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     def evaluate_contract(contract_id: str, body: schemas.ContractEvaluate, principal=Depends(operator), conn=Depends(get_conn)):
         try:
             row = cs.get(conn, principal.workspace_id, contract_id)
-            return cs.evaluate_execution(conn, principal.workspace_id, row, body.execution_id, app.state.providers)
+            return cs.evaluate_execution(conn, principal.workspace_id, row, body.execution_id, workspace_providers(conn, principal.workspace_id))
         except ctr.ContractError as exc:
             raise contract_error(exc) from None
 
@@ -814,7 +926,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         try:
             row = cs.get(conn, principal.workspace_id, contract_id)
             return cs.paired_trials(conn, principal.workspace_id, row, body.baseline_execution_ids,
-                                    body.candidate_execution_ids, app.state.providers, body.min_pairs)
+                                    body.candidate_execution_ids, workspace_providers(conn, principal.workspace_id), body.min_pairs)
         except ctr.ContractError as exc:
             raise contract_error(exc) from None
 
@@ -831,6 +943,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/agent-versions", response_model=schemas.AgentVersionView, status_code=201, tags=["release"])
     def create_agent_version(body: schemas.AgentVersionCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "agent_versions")
         try:
             row, created = rel.register_version(conn, principal.workspace_id, body.agent, body.revision, body.commit_sha,
                                                 body.config_digest, body.artifact_digest, body.label)
@@ -848,6 +961,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/suites", response_model=schemas.SuiteView, status_code=201, tags=["release"])
     def create_suite(body: schemas.SuiteCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "suites")
         try:
             row, created = rel.register_suite(conn, principal.workspace_id, body.name, body.spec)
         except rel.ReleaseError as exc:
@@ -872,7 +986,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         if baseline is not None and baseline["agent"] != candidate["agent"]:
             raise ApiError("invalid_pair", 422, "Baseline and candidate must be versions of the same agent")
         try:
-            return rel.create_check(conn, principal.workspace_id, suite, candidate, baseline, app.state.providers)
+            return rel.create_check(conn, principal.workspace_id, suite, candidate, baseline, workspace_providers(conn, principal.workspace_id))
         except (rel.ReleaseError, ctr.ContractError) as exc:
             raise release_error(exc) from None
 
@@ -891,6 +1005,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/action-policies", response_model=schemas.ActionPolicyView, status_code=201, tags=["governance"])
     def create_action_policy(body: schemas.ActionPolicyCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "action_policies")
         try:
             row, created = act.register_policy(conn, principal.workspace_id, body.name, body.spec)
         except act.ActionError as exc:
@@ -915,6 +1030,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     @app.post("/v1/action-requests", response_model=schemas.ActionRequestView, status_code=201, tags=["governance"])
     def create_action_request(body: schemas.ActionRequestCreate, principal=Depends(actor), key=Depends(idem), conn=Depends(get_conn)):
         """Ask whether an action may be performed. The answer is allowed, denied or pending (needs a human)."""
+        enforce(conn, principal, "action_requests")
         policy = conn.execute("SELECT * FROM action_policies WHERE id=? AND workspace_id=?", (body.policy_id, principal.workspace_id)).fetchone()
         if policy is None:
             raise ApiError("not_found", 404, "Policy not found")
@@ -1010,6 +1126,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.post("/v1/incidents/{incident_id}/repro-cases", response_model=schemas.ReproCaseView, status_code=201, tags=["reproduction"])
     def create_repro_case(incident_id: str, body: schemas.ReproCaseCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        enforce(conn, principal, "repro_cases")
         row = incident_or_404(conn, principal, incident_id)
         try:
             case = repro.create_case(conn, principal.workspace_id, row, body.name, body.harness_id)

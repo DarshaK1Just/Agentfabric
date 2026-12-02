@@ -145,6 +145,33 @@ def cmd_seal_runs(args):
     return 0
 
 
+def cmd_rotate_secret_keys(args):
+    """Re-encrypt every stored secret with the ACTIVE (first) master key. Add the new key first, run this, then drop the old."""
+    from .vault import VaultError, open_vault, rotate_all
+    settings = _settings(args)
+    try:
+        vault = open_vault(settings)
+    except VaultError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if vault is None:
+        print("set AGENTFABRIC_SECRET_KEYS first", file=sys.stderr)
+        return 2
+    conn = open_db(settings)
+    try:
+        result = rotate_all(conn, vault)
+    finally:
+        conn.close()
+    print(json.dumps({"active_key": vault.active, **result}))
+    return 1 if result["unreadable"] else 0
+
+
+def cmd_generate_secret_key(args):
+    from .vault import generate_key
+    print(generate_key())
+    return 0
+
+
 def cmd_doctor(args):
     """First-run diagnostics: everything a new install needs, with an actionable message per failure."""
     import shutil
@@ -217,7 +244,7 @@ def main(argv=None):
     issue = sub.add_parser("issue-key")
     issue.add_argument("--workspace", default="demo")
     issue.add_argument("--label", required=True)
-    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve"])
+    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve", "secrets"])
     issue.add_argument("--env-file", required=True)
     issue.add_argument("--data-dir")
     mig = sub.add_parser("migrate-to-postgres")
@@ -232,6 +259,9 @@ def main(argv=None):
     rs.add_argument("--data-dir")
     sr = sub.add_parser("seal-runs")
     sr.add_argument("--data-dir")
+    rk = sub.add_parser("rotate-secret-keys")
+    rk.add_argument("--data-dir")
+    sub.add_parser("generate-secret-key")
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--data-dir")
     doctor.add_argument("--json", action="store_true")
@@ -240,7 +270,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "issue-key": cmd_issue_key, "doctor": cmd_doctor,
             "migrate-to-postgres": cmd_migrate_to_postgres,
-            "backup": cmd_backup, "verify-backup": cmd_verify_backup, "restore": cmd_restore, "seal-runs": cmd_seal_runs, "openapi": cmd_openapi}[args.cmd](args)
+            "backup": cmd_backup, "verify-backup": cmd_verify_backup, "restore": cmd_restore, "seal-runs": cmd_seal_runs,
+            "rotate-secret-keys": cmd_rotate_secret_keys, "generate-secret-key": cmd_generate_secret_key, "openapi": cmd_openapi}[args.cmd](args)
 
 
 if __name__ == "__main__":

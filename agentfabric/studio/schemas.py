@@ -710,3 +710,22 @@ class ReconciliationList(BaseModel):
 class UncertainEffects(BaseModel):
     items: list[dict]
     reconciled: list[ReconciliationView]
+
+
+# ---- encrypted secrets (values are write-only: no response ever contains one)
+class SecretPut(Strict):
+    kind: Literal["stripe_test_key"]
+    value: str = Field(min_length=8, max_length=512)
+
+
+class SecretView(BaseModel):
+    name: str
+    kind: str
+    key_id: str
+    created_at: str
+    updated_at: str
+
+
+class SecretList(BaseModel):
+    items: list[SecretView]
+    configured: bool
