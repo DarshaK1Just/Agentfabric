@@ -962,6 +962,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "digest_version": {
+            "default": 1,
+            "title": "Digest Version",
+            "type": "integer"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -982,6 +987,17 @@
             "additionalProperties": true,
             "title": "Result",
             "type": "object"
+          },
+          "result_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Digest"
           },
           "verdict": {
             "enum": [
@@ -1070,6 +1086,307 @@
           "immutable"
         ],
         "title": "ContractView",
+        "type": "object"
+      },
+      "DispatchBegin": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "authorization_id": {
+            "maxLength": 64,
+            "title": "Authorization Id",
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "development",
+              "staging",
+              "production"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "minimum": 1.0,
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "op_id": {
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Op Id",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 48,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "tool": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "maxLength": 96,
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op_id",
+          "job_id",
+          "worker_id",
+          "lease_epoch",
+          "tool",
+          "provider",
+          "environment",
+          "args",
+          "authorization_id"
+        ],
+        "title": "DispatchBegin",
+        "type": "object"
+      },
+      "DispatchComplete": {
+        "additionalProperties": false,
+        "properties": {
+          "lease_epoch": {
+            "minimum": 1.0,
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "uncertain"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt"
+          },
+          "worker_id": {
+            "maxLength": 96,
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "worker_id",
+          "lease_epoch"
+        ],
+        "title": "DispatchComplete",
+        "type": "object"
+      },
+      "DispatchDecision": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "dispatch",
+              "replay"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "intent": {
+            "$ref": "#/components/schemas/EffectIntentView"
+          }
+        },
+        "required": [
+          "decision",
+          "intent"
+        ],
+        "title": "DispatchDecision",
+        "type": "object"
+      },
+      "DispatchResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "outcome": {
+            "enum": [
+              "applied",
+              "not_applied"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "evidence"
+        ],
+        "title": "DispatchResolve",
+        "type": "object"
+      },
+      "EffectIntentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EffectIntentView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EffectIntentList",
+        "type": "object"
+      },
+      "EffectIntentView": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lease_epoch": {
+            "title": "Lease Epoch",
+            "type": "integer"
+          },
+          "op_id": {
+            "title": "Op Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt"
+          },
+          "request_digest": {
+            "title": "Request Digest",
+            "type": "string"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "stale_completion": {
+            "title": "Stale Completion",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "intent",
+              "succeeded",
+              "failed",
+              "not_applied",
+              "uncertain"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "op_id",
+          "status",
+          "tool",
+          "provider",
+          "environment",
+          "request_digest",
+          "idempotency_key",
+          "job_id",
+          "lease_epoch",
+          "attempts",
+          "stale_completion",
+          "created_at"
+        ],
+        "title": "EffectIntentView",
         "type": "object"
       },
       "EvaluationList": {
@@ -1281,6 +1598,17 @@
             "title": "Chain Verified",
             "type": "boolean"
           },
+          "commitment_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commitment Version"
+          },
           "controllable": {
             "const": false,
             "title": "Controllable",
@@ -1320,6 +1648,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "integrity_problems": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrity Problems",
+            "type": "array"
           },
           "late_events": {
             "title": "Late Events",
@@ -5393,6 +5729,204 @@
         "summary": "Contract Paired Trials",
         "tags": [
           "contracts"
+        ]
+      }
+    },
+    "/v1/dispatch/begin": {
+      "post": {
+        "description": "Durable intent BEFORE a provider call. One transaction re-validates the lease on the database clock, refuses a\ncancelled job, redeems a single-use authorization for exactly these arguments and commits the intent. Dispatch only\nwhen ``decision`` is ``dispatch``; ``replay`` returns the recorded receipt. An unresolved earlier attempt is refused.",
+        "operationId": "dispatch_begin_v1_dispatch_begin_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchBegin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Begin",
+        "tags": [
+          "dispatch"
+        ]
+      }
+    },
+    "/v1/dispatch/intents": {
+      "get": {
+        "operationId": "dispatch_intents_v1_dispatch_intents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(intent|succeeded|failed|not_applied|uncertain)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectIntentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Intents",
+        "tags": [
+          "dispatch"
+        ]
+      }
+    },
+    "/v1/dispatch/{intent_id}/complete": {
+      "post": {
+        "description": "Record what actually happened (always recorded, flagged ``stale_completion`` if the lease was lost meanwhile).",
+        "operationId": "dispatch_complete_v1_dispatch__intent_id__complete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "intent_id",
+            "required": true,
+            "schema": {
+              "title": "Intent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchComplete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectIntentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Complete",
+        "tags": [
+          "dispatch"
+        ]
+      }
+    },
+    "/v1/dispatch/{intent_id}/resolve": {
+      "post": {
+        "description": "An authorised (``reconcile`` permission), attributed decision about an unresolved effect, cross-checked against\nthe provider's own record when it can be queried. Never overrides an effect that already has an outcome.",
+        "operationId": "dispatch_resolve_v1_dispatch__intent_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "intent_id",
+            "required": true,
+            "schema": {
+              "title": "Intent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectIntentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Resolve",
+        "tags": [
+          "dispatch"
         ]
       }
     },
