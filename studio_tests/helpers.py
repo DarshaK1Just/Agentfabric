@@ -83,6 +83,7 @@ class StudioCase(unittest.TestCase):
     quotas = ""
     secret_keys = ""
     shared_provider_credentials = False
+    execution_secret = ""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -94,7 +95,7 @@ class StudioCase(unittest.TestCase):
                                  max_attempts=self.max_attempts, runner=self.runner,
                                  runner_timeout=self.runner_timeout, max_active_jobs=self.max_active_jobs,
                                  database_url=self.database_url, rate_limits=self.rate_limits, quotas=self.quotas, secret_keys=self.secret_keys,
-                                 shared_provider_credentials=self.shared_provider_credentials)
+                                 shared_provider_credentials=self.shared_provider_credentials, execution_secret=self.execution_secret)
         self.conn = open_db(self.settings)
         self.addCleanup(self.conn.close)
         self.workspace, self.op_key, self.viewer_key = self.make_workspace("demo")

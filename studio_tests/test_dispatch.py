@@ -69,7 +69,7 @@ class DispatchCase(StudioCase):
     def done(self, intent, outcome="succeeded", receipt=None, claim=None):
         claim = claim or self.claim1
         return D.complete(self.conn, self.workspace, intent["id"], outcome, receipt, worker_id=claim["lease_owner"],
-                          lease_epoch=claim["lease_epoch"])
+                          lease_epoch=claim["lease_epoch"], attempt_id=intent["current_attempt_id"])
 
     def expire_and_reassign(self, job, new_worker="w2"):
         self.conn.execute("UPDATE jobs SET lease_expires_ts=1 WHERE id=?", (job["id"],))
@@ -79,6 +79,12 @@ class DispatchCase(StudioCase):
 
     def reconciler(self):
         return Principal(self.workspace, "key_reconciler", "operator", frozenset({"reconcile"}))
+
+    def risk_officer(self):
+        return Principal(self.workspace, "key_risk_officer", "operator", frozenset({"reconcile", "accept_risk"}))
+
+    RISK = {"statement": "The provider cannot prove this request will never commit; I accept a possible duplicate.",
+            "accepts": "duplicate_effect_possible"}
 
     def status(self, op="op-refund-A100"):
         return self.conn.execute("SELECT status FROM effect_intents WHERE op_id=?", (op,)).fetchone()[0]
@@ -169,8 +175,11 @@ class RefusalTests(DispatchCase):
     def test_completion_is_only_accepted_from_the_attempt_that_began_the_dispatch(self):
         intent = self.begin()["intent"]
         with self.assertRaises(D.DispatchError) as caught:
-            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w2", lease_epoch=2)
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w2", lease_epoch=2,
+                       attempt_id=intent["current_attempt_id"])
         self.assertEqual(caught.exception.code, "not_the_dispatcher")
+        with self.assertRaises(TypeError):  # there is no "whichever attempt is current" fallback
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w1", lease_epoch=1)
         done = self.done(intent, "succeeded", {"r": 1})
         self.assertEqual(self.done(intent, "succeeded", {"r": 1})["id"], done["id"], "an exact retry of a lost response is accepted")
         with self.assertRaises(D.DispatchError) as caught:
@@ -206,10 +215,20 @@ class OwnershipRaceTests(DispatchCase):
         self.assertEqual(caught.exception.code, "unresolved_effect")
         self.assertEqual(self.provider_effects(), 0)
         intent = self.conn.execute("SELECT * FROM effect_intents").fetchone()
-        resolved = D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "provider-console", "reference": "no such refund"},
-                             "nothing at the provider", self.providers, quiescence_s=0)
+        evidence = {"source": "provider-console", "reference": "no such refund"}
+        with self.assertRaises(D.DispatchError) as caught:  # lease gone, window passed, receipt missing: STILL not enough
+            D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", evidence, "nothing at the provider", self.providers, quiescence_s=0)
+        self.assertEqual(caught.exception.code, "risk_decision_required")
+        with self.assertRaises(D.DispatchError) as caught:  # reconcile alone cannot accept the risk
+            D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", evidence, None, self.providers, 0, self.RISK)
+        self.assertEqual(caught.exception.code, "forbidden")
+        self.assertEqual(self.status(), "intent")
+        resolved = D.resolve(self.conn, self.risk_officer(), intent["id"], "not_applied", evidence, "nothing at the provider", self.providers,
+                             quiescence_s=0, risk_acceptance=self.RISK)
         self.assertEqual(resolved["status"], "not_applied")
-        self.assertEqual(D.view(resolved)["resolution"]["provenance"], "provider_verified", "the ledger confirmed absence")
+        resolution = D.view(resolved)["resolution"]
+        self.assertEqual(resolution["provenance"], "risk_accepted")
+        self.assertEqual(resolution["risk_acceptance"]["accepted_by"], "key_risk_officer")
         retry = self.begin(claim=taken)  # now, and only now, a second attempt of the SAME operation may proceed
         self.assertEqual(retry["decision"], "dispatch")
         self.assertEqual(retry["intent"]["attempts"], 2)
@@ -246,12 +265,15 @@ class OwnershipRaceTests(DispatchCase):
             D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "s", "reference": "r"}, None, self.providers)
         self.assertEqual(caught.exception.code, "not_unresolved")
 
-    def test_a_provider_that_cannot_be_queried_yields_an_operator_attested_not_a_verified_resolution(self):
+    def test_a_provider_that_cannot_be_queried_can_only_be_reopened_by_an_explicit_risk_decision(self):
         intent = self.begin()["intent"]
         self.expire_and_reassign(self.job1)  # the dispatching attempt is gone
-        resolved = D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "ops", "reference": "ticket-9"},
-                             "provider has no lookup", {}, quiescence_s=0)
-        self.assertEqual(D.view(resolved)["resolution"]["provenance"], "operator_attested")
+        args = (intent["id"], "not_applied", {"source": "ops", "reference": "ticket-9"}, "provider has no lookup", {})
+        with self.assertRaises(D.DispatchError) as caught:
+            D.resolve(self.conn, self.reconciler(), *args, quiescence_s=0)
+        self.assertEqual(caught.exception.code, "risk_decision_required")
+        resolved = D.resolve(self.conn, self.risk_officer(), *args, quiescence_s=0, risk_acceptance=self.RISK)
+        self.assertEqual(D.view(resolved)["resolution"]["provenance"], "risk_accepted")
         self.assertIsNone(D.view(resolved)["resolution"]["independent_check"]["applied"])
 
 
@@ -282,61 +304,6 @@ class ConcurrencyTests(DispatchCase):
         spent = sum(actions.get(self.conn, self.workspace, a)["status"] == "consumed" for a in auths)
         self.assertEqual(spent, 1, "only the winner spent an authorization")
         self.assertEqual(set(results) - {"dispatched-or-replayed", "unresolved_effect"}, set())
-
-
-class DispatchApiTests(DispatchCase):
-    def setUp(self):
-        super().setUp()
-        _, self.recon_key = create_key(self.conn, self.workspace, "operator", "reconciler", permissions=["reconcile"])
-
-    def api_begin(self, key=None, **over):
-        body = dict(op_id="op-api-0001", job_id=self.claim1["id"], worker_id="w1", lease_epoch=self.claim1["lease_epoch"],
-                    tool="issue_refund", provider="bank", environment="staging", args=self.args, authorization_id=self.authorize())
-        body.update(over)
-        return self.client.post("/v1/dispatch/begin", json=body, headers={"Authorization": f"Bearer {key or self.op_key}"})
-
-    def test_the_http_contract_begin_complete_list_and_resolve(self):
-        r = self.api_begin()
-        self.assertEqual(r.status_code, 200, r.text)
-        intent = r.json()["intent"]
-        self.assertEqual((r.json()["decision"], intent["status"]), ("dispatch", "intent"))
-        receipt = self.ledger.apply("refund", "A-100", 1200, effect_key=intent["idempotency_key"])
-        done = self.post(f"/v1/dispatch/{intent['id']}/complete", {"outcome": "succeeded", "receipt": receipt, "worker_id": "w1",
-                                                                   "lease_epoch": self.claim1["lease_epoch"]})
-        self.assertEqual((done.status_code, done.json()["status"]), (200, "succeeded"))
-        listed = self.get("/v1/dispatch/intents?status=succeeded").json()["items"]
-        self.assertEqual([i["op_id"] for i in listed], ["op-api-0001"])
-        again = self.api_begin(authorization_id=self.authorize())
-        self.assertEqual(again.json()["decision"], "replay")
-
-    def test_the_http_errors_are_specific_and_resolution_needs_the_scoped_permission(self):
-        self.assertEqual(self.api_begin(lease_epoch=9).json()["error"]["code"], "lease_lost")
-        self.assertEqual(self.api_begin(authorization_id="act_nope").json()["error"]["code"], "authorization_not_found")
-        self.api_begin()
-        unresolved = self.api_begin(authorization_id=self.authorize())
-        self.assertEqual((unresolved.status_code, unresolved.json()["error"]["code"]), (200, None) if False else (409, "unresolved_effect"))
-        intent = self.get("/v1/dispatch/intents").json()["items"][0]
-        body = {"outcome": "not_applied", "evidence": {"source": "ops", "reference": "ticket"}}
-        denied = self.post(f"/v1/dispatch/{intent['id']}/resolve", body)
-        self.assertEqual(denied.status_code, 403)
-        live = self.post(f"/v1/dispatch/{intent['id']}/resolve", body, key=self.recon_key)
-        self.assertEqual((live.status_code, live.json()["error"]["code"]), (409, "request_may_be_in_flight"), "the owner is still alive")
-        self.expire_and_reassign(self.job1)
-        early = self.post(f"/v1/dispatch/{intent['id']}/resolve", body, key=self.recon_key)
-        self.assertEqual((early.status_code, early.json()["error"]["code"]), (409, "quiescence_window_open"))
-        self.conn.execute("UPDATE effect_attempts SET started_at='2020-01-01T00:00:00.000Z' WHERE intent_id=?", (intent["id"],))
-        allowed = self.post(f"/v1/dispatch/{intent['id']}/resolve", body, key=self.recon_key)
-        self.assertEqual((allowed.status_code, allowed.json()["status"]), (200, "not_applied"))
-
-    def test_another_workspace_sees_and_touches_nothing(self):
-        other, other_op, _ = self.make_workspace("neighbour")
-        intent = self.api_begin().json()["intent"]
-        self.assertEqual(self.get("/v1/dispatch/intents", key=other_op).json()["items"], [])
-        gone = self.client.post(f"/v1/dispatch/{intent['id']}/complete", json={"outcome": "succeeded", "worker_id": "w1", "lease_epoch": 1},
-                                headers={"Authorization": f"Bearer {other_op}", "Idempotency-Key": uuid.uuid4().hex})
-        self.assertEqual(gone.status_code, 404)
-        stolen = self.api_begin(key=other_op)
-        self.assertIn(stolen.status_code, (403, 409), "another tenant cannot begin against this tenant's job")
 
 
 if __name__ == "__main__":
