@@ -73,7 +73,8 @@ def admission_view(row):
             "admitted_at": row["admitted_at"]}
 
 
-def admit(conn, workspace_id, job_id, worker_id, lease_epoch, incarnation, deadline_seconds=None):
+def admit(conn, workspace_id, job_id, worker_id, lease_epoch, incarnation, deadline_seconds=None, *, default_seconds=3600,
+          max_seconds=86400, allow_unbounded=False):
     """Pin the runner incarnation and (once) the deadline for this claim. Idempotent for the same incarnation; a DIFFERENT
     incarnation for the same (job, epoch) is refused: the old one may still be running, and two must never share a claim."""
     if not incarnation or len(incarnation) > 96:
@@ -93,11 +94,18 @@ def admit(conn, workspace_id, job_id, worker_id, lease_epoch, incarnation, deadl
         deadline = None
         if job["deadline_ts"] is not None:
             deadline = job["deadline_ts"]  # an existing job deadline is immutable and wins
-        elif deadline_seconds is not None:
-            if not 1 <= deadline_seconds <= 86400:
-                raise ExecError("invalid_deadline", "deadline_seconds must be between 1 and 86400", 422)
-            deadline = conn.execute(f"SELECT {epoch_sql(conn)} + ?", (float(deadline_seconds),)).fetchone()[0]
-            conn.execute("UPDATE jobs SET deadline_ts=? WHERE id=? AND deadline_ts IS NULL", (deadline, job_id))
+        else:
+            # Execution is BOUNDED by policy: a hosted runner that asks for no deadline gets the default, and a request above the
+            # maximum is refused. Only an explicit local-development opt-in (never accepted in production) allows no deadline.
+            if deadline_seconds is None and allow_unbounded:
+                seconds = None
+            else:
+                seconds = default_seconds if deadline_seconds is None else deadline_seconds
+                if not 1 <= seconds <= max_seconds:
+                    raise ExecError("invalid_deadline", f"deadline_seconds must be between 1 and {max_seconds}", 422)
+            if seconds is not None:
+                deadline = conn.execute(f"SELECT {epoch_sql(conn)} + ?", (float(seconds),)).fetchone()[0]
+                conn.execute("UPDATE jobs SET deadline_ts=? WHERE id=? AND deadline_ts IS NULL", (deadline, job_id))
         admission_id = new_id("adm")
         conn.execute("INSERT INTO execution_admissions(id,workspace_id,job_id,job_attempt,worker_id,lease_epoch,incarnation,deadline_ts,admitted_at) "
                      "VALUES (?,?,?,?,?,?,?,?,?)", (admission_id, workspace_id, job_id, job["attempts"], worker_id, lease_epoch, incarnation,
@@ -150,8 +158,12 @@ def record_facts(conn, workspace_id, job_id, worker_id, lease_epoch, incarnation
 
 
 def facts_view(row):
+    """Authenticated is not verified: the caller proved it holds the claim, not that what it reports is true. A 'attestation' fact
+    is the RUNNER's claim; host-observed attestation exists only where the controller itself reads the container (sandbox.attest)
+    and is never accepted from a runner. Nothing in release assurance reads these rows."""
     return {"id": row["id"], "job_id": row["job_id"], "admission_id": row["admission_id"], "incarnation": row["incarnation"],
-            "kind": row["kind"], "facts": json.loads(row["facts_json"]), "facts_digest": row["facts_digest"], "recorded_at": row["recorded_at"]}
+            "kind": row["kind"], "facts": json.loads(row["facts_json"]), "facts_digest": row["facts_digest"], "recorded_at": row["recorded_at"],
+            "provenance": "runner_reported", "independently_verified": False, "attested": False}
 
 
 # ------------------------------------------------------------------------------------------------ artifacts
@@ -166,7 +178,15 @@ def intent_view(row):
 def artifact_view(row):
     return {"id": row["id"], "intent_id": row["intent_id"], "job_id": row["job_id"], "job_attempt": row["job_attempt"],
             "lease_epoch": row["lease_epoch"], "incarnation": row["incarnation"], "kind": row["kind"], "sha256": row["sha256"],
-            "size": row["size"], "manifest": json.loads(row["manifest_json"]), "registered_at": row["registered_at"]}
+            "size": row["size"], "manifest": json.loads(row["manifest_json"]), "registered_at": row["registered_at"],
+            # Registration proves the BYTES are what was announced (hash, size, manifest, safe extraction). It says nothing about
+            # whether their content is true or whether the work succeeded.
+            "provenance": "runner_published", "integrity_verified": True, "business_outcome_verified": False}
+
+
+def _deadline_passed(conn, job_id):
+    row = conn.execute("SELECT deadline_ts FROM jobs WHERE id=?", (job_id,)).fetchone()
+    return bool(row and row["deadline_ts"] is not None and conn.execute(f"SELECT {epoch_sql(conn)} > ?", (row["deadline_ts"],)).fetchone()[0])
 
 
 def _check_manifest(manifest, size, max_bytes):
@@ -193,6 +213,8 @@ def create_intent(conn, workspace_id, job_id, worker_id, lease_epoch, incarnatio
     except ValueError:
         raise ExecError("invalid_sha256", "sha256 must be 64 lowercase hex characters", 422) from None
     _check_manifest(manifest, size, max_bytes)
+    if _deadline_passed(conn, job_id):
+        raise ExecError("deadline_exceeded", "the job's execution deadline has passed; its output can no longer be announced", 409)
     with tx(conn, row=True, key=f"artifact:{job_id}"):
         admission = require_admission(conn, job_id, lease_epoch, incarnation)
         existing = conn.execute("SELECT * FROM artifact_intents WHERE workspace_id=? AND job_id=? AND admission_id=? AND sha256=?",
@@ -229,6 +251,28 @@ def store_content(files, intent, source_path):
     files.store.put(intent["workspace_id"], source_path, intent["sha256"])
 
 
+class _ManifestMismatch(Exception):
+    pass
+
+
+def _object_lock(workspace_id, sha):
+    return f"obj:{workspace_id}:{sha}"
+
+
+def _reject(conn, files, intent, reason, delete_bytes):
+    """Reject an intent. A content-addressed object may be shared by many executions, so it is deleted ONLY when its bytes are bad AND
+    nothing else registered or announced references it, decided under the lock registration takes before it records a reference."""
+    with tx(conn, row=True, key=_object_lock(intent["workspace_id"], intent["sha256"])):
+        conn.execute("UPDATE artifact_intents SET status='rejected', reject_reason=? WHERE id=? AND status='pending'", (reason[:200], intent["id"]))
+        if not delete_bytes:
+            return
+        shared = conn.execute("SELECT 1 FROM registered_artifacts WHERE workspace_id=? AND sha256=?", (intent["workspace_id"], intent["sha256"])).fetchone() \
+            or conn.execute("SELECT 1 FROM artifact_intents WHERE workspace_id=? AND sha256=? AND id<>? AND status IN ('pending','registered')",
+                            (intent["workspace_id"], intent["sha256"], intent["id"])).fetchone()
+        if not shared:
+            files.store.delete(intent["workspace_id"], intent["sha256"])
+
+
 def register(conn, files, intent_id, workspace_id, job_id, worker_id, lease_epoch, incarnation):
     """Verify the STORED bytes, then register in one fenced transaction.
 
@@ -241,6 +285,8 @@ def register(conn, files, intent_id, workspace_id, job_id, worker_id, lease_epoc
         return conn.execute("SELECT * FROM registered_artifacts WHERE intent_id=?", (intent_id,)).fetchone()
     if intent["status"] == "rejected":
         raise ExecError("intent_rejected", f"this intent was rejected: {intent['reject_reason']}", 409)
+    if _deadline_passed(conn, job_id):
+        raise ExecError("deadline_exceeded", "the job's execution deadline has passed; its output can no longer be registered", 409)
     try:
         with tempfile.TemporaryDirectory(dir=files.settings.data_dir) as scratch:
             bundle = Path(scratch) / "bundle"
@@ -251,18 +297,23 @@ def register(conn, files, intent_id, workspace_id, job_id, worker_id, lease_epoc
             tree.mkdir()
             manifest = art.unpack(bundle, tree)  # safe extraction, every file re-hashed against the bundle's own manifest
             if sorted(manifest["files"], key=lambda e: e["path"]) != sorted(json.loads(intent["manifest_json"])["files"], key=lambda e: e["path"]):
-                raise art.ArtifactCorrupt("the bundle's manifest differs from the announced manifest")
+                raise _ManifestMismatch("the bundle's manifest differs from the announced manifest")
     except art.ArtifactMissing:
         raise ExecError("artifact_missing", "the bytes are not in the store yet; publication was interrupted or not started", 409) from None
+    except _ManifestMismatch as exc:
+        # The BYTES are intact (they hash to the announced digest); only this announcement was wrong. Reject the announcement and
+        # leave the object alone: another execution may have registered the very same content.
+        _reject(conn, files, intent, str(exc), delete_bytes=False)
+        raise ExecError("manifest_mismatch", str(exc), 422) from None
     except (art.ArtifactCorrupt, art.ArtifactUnsafe) as exc:
-        with tx(conn, row=True):
-            conn.execute("UPDATE artifact_intents SET status='rejected', reject_reason=? WHERE id=? AND status='pending'", (str(exc)[:200], intent_id))
-        files.store.delete(workspace_id, intent["sha256"])
+        _reject(conn, files, intent, str(exc), delete_bytes=True)
         raise ExecError("artifact_corrupt", f"the stored bytes failed verification: {exc}", 422) from None
-    with tx(conn, row=True):
+    with tx(conn, row=True, key=_object_lock(workspace_id, intent["sha256"])):  # the same lock a rejection takes before deleting
         job = conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn) + for_update(conn), (job_id, worker_id, lease_epoch)).fetchone()
         if job is None:
             raise StaleLease(job_id)  # an owner that lost the claim cannot make its output authoritative
+        if not files.store.exists(workspace_id, intent["sha256"]):
+            raise ExecError("artifact_missing", "the bytes disappeared before registration; publish again", 409)
         existing = conn.execute("SELECT * FROM registered_artifacts WHERE intent_id=?", (intent_id,)).fetchone()
         if existing is None:
             aid = new_id("art")

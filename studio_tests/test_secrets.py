@@ -40,9 +40,22 @@ class VaultUnitTests(unittest.TestCase):
         self.assertEqual([k for k, _ in V.parse_keys(f"{K1},{K2}")], ["k1", "k2"])
 
 
+class DoubleProviders:
+    """The app's Stripe provider points at a loopback double: storing a credential makes ONE account-identity call to the provider,
+    and the tests must never send even a fake credential to the real api.stripe.com."""
+
+    def build_providers(self):
+        from agentfabric.studio.provider_adapters import StripeTestProvider
+        from .test_contracts import StripeDouble
+        self.double = StripeDouble()
+        self.addCleanup(self.double.close)
+        self.double.valid_keys |= {TEST_KEY, "sk_test_ZZZZYYYYXXXX9876"}
+        return {"stripe": StripeTestProvider(None, self.double.url)}
+
+
 @secrets_required
 @studio_required
-class SecretApiTests(StudioCase):
+class SecretApiTests(DoubleProviders, StudioCase):
     secret_keys = K1
 
     def setUp(self):
@@ -68,7 +81,7 @@ class SecretApiTests(StudioCase):
     def test_the_value_is_never_returned_stored_in_clear_or_written_to_the_audit_log(self):
         response = self.put()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json()), {"name", "kind", "account_id", "key_id", "created_at", "updated_at"})
+        self.assertEqual(set(response.json()), {"name", "kind", "account_id", "account_verified", "key_id", "created_at", "updated_at"})
         self.assertNotIn(TEST_KEY, response.text)
         listing = self.get("/v1/secrets")
         self.assertNotIn(TEST_KEY, listing.text)
@@ -140,7 +153,7 @@ class SecretWithoutKeysTests(StudioCase):
 
 @secrets_required
 @studio_required
-class MasterKeyRotationTests(StudioCase):
+class MasterKeyRotationTests(DoubleProviders, StudioCase):
     secret_keys = f"{K1}"
 
     def app_with(self, keys):

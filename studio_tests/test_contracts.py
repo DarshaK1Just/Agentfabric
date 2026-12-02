@@ -23,6 +23,7 @@ class StripeDouble:
 
     def __init__(self):
         self.refunds, self.requests, self.fail = {}, [], False
+        self.valid_keys, self.account_id, self.account_down = {TEST_KEY}, "acct_1ABCdefGHI", False
         double = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,8 +35,10 @@ class StripeDouble:
                 double.requests.append(("GET", url.path, self.headers.get("Authorization", "")[:12]))
                 if double.fail:
                     return self._send(500, {"error": "boom"})
-                if self.headers.get("Authorization") != f"Bearer {TEST_KEY}":
+                if self.headers.get("Authorization", "")[7:] not in double.valid_keys:
                     return self._send(401, {"error": "bad key"})
+                if url.path == "/v1/account":
+                    return self._send(503, {"error": "down"}) if double.account_down else self._send(200, {"id": double.account_id, "object": "account"})
                 if url.path.startswith("/v1/refunds/"):
                     found = double.refunds.get(url.path.rsplit("/", 1)[1])
                     return self._send(200, found) if found else self._send(404, {"error": "missing"})

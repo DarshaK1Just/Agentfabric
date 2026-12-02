@@ -304,6 +304,11 @@ MIGRATIONS = [
     CREATE INDEX registered_artifacts_ws ON registered_artifacts(workspace_id, job_id);
     ALTER TABLE workspace_secrets ADD COLUMN account_id TEXT;
     """,
+    # --- 16: provider account identity is VERIFIED against the provider when a credential is stored, not merely recorded
+    """
+    ALTER TABLE workspace_secrets ADD COLUMN account_verified INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE workspace_secrets ADD COLUMN account_verified_at TEXT;
+    """,
 ]
 
 

@@ -68,7 +68,7 @@ class DispatchCase(StudioCase):
 
     def done(self, intent, outcome="succeeded", receipt=None, claim=None):
         claim = claim or self.claim1
-        return D.complete(self.conn, self.workspace, intent["id"], outcome, receipt, worker_id=claim["lease_owner"],
+        return D.complete(self.conn, self.workspace, intent["id"], outcome, receipt, job_id=self.claim1["id"], worker_id=claim["lease_owner"],
                           lease_epoch=claim["lease_epoch"], attempt_id=intent["current_attempt_id"])
 
     def expire_and_reassign(self, job, new_worker="w2"):
@@ -175,11 +175,11 @@ class RefusalTests(DispatchCase):
     def test_completion_is_only_accepted_from_the_attempt_that_began_the_dispatch(self):
         intent = self.begin()["intent"]
         with self.assertRaises(D.DispatchError) as caught:
-            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w2", lease_epoch=2,
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, job_id=self.claim1["id"], worker_id="w2", lease_epoch=2,
                        attempt_id=intent["current_attempt_id"])
         self.assertEqual(caught.exception.code, "not_the_dispatcher")
         with self.assertRaises(TypeError):  # there is no "whichever attempt is current" fallback
-            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, worker_id="w1", lease_epoch=1)
+            D.complete(self.conn, self.workspace, intent["id"], "succeeded", {}, job_id=self.claim1["id"], worker_id="w1", lease_epoch=1)
         done = self.done(intent, "succeeded", {"r": 1})
         self.assertEqual(self.done(intent, "succeeded", {"r": 1})["id"], done["id"], "an exact retry of a lost response is accepted")
         with self.assertRaises(D.DispatchError) as caught:
