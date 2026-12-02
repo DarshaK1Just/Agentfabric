@@ -386,6 +386,138 @@ class GoBridgeTests(RunnerCase):
                 ).fetchone()[0],
                 "succeeded",
             )
+            # Real Go completion lost before Python completion, and after completion before registration.
+            # Changed ownership never authorizes reuse of the old attempt for another dispatch/publication.
+            from agentfabric.studio import jobs
+
+            for recovery in (
+                "same-claim",
+                "new-claim-before-complete",
+                "new-claim-before-publish",
+            ):
+                with self.subTest(recovery=recovery):
+                    _, claim = self.new_job("recover-" + recovery)
+                    recovering = GoBridge(
+                        url,
+                        self.op_key,
+                        self.token(claim),
+                        self.workspace,
+                        {
+                            "job_id": claim["id"],
+                            "worker_id": claim["lease_owner"],
+                            "lease_epoch": claim["lease_epoch"],
+                        },
+                        sock,
+                        health["instance_id"],
+                        image,
+                    )
+                    allow, _ = actions.create_request(
+                        self.conn,
+                        Principal(self.workspace, "bridge-test", "operator"),
+                        policy,
+                        "execute_harness",
+                        "staging",
+                        args,
+                        claim["id"],
+                        uuid.uuid4().hex,
+                        "go_runner",
+                    )
+                    op = {
+                        **operation,
+                        "op_id": "recover-" + recovery,
+                        "authorization_id": allow["id"],
+                    }
+                    completion = []
+                    call = recovering.call
+
+                    def interrupted(method, path, body=None, **kwargs):
+                        if path.endswith("/complete"):
+                            completion.append((path, body))
+                            if recovery == "new-claim-before-publish":
+                                call(method, path, body, **kwargs)
+                            raise BridgeUncertain(
+                                "injected process loss after real Go completion"
+                            )
+                        return call(method, path, body, **kwargs)
+
+                    recovering.call = interrupted
+                    with self.assertRaises(BridgeUncertain):
+                        recovering.execute(code, {}, op, deadline_seconds=60)
+                    recovering.call = call
+                    self.assertEqual(len(completion), 1)
+                    path, body = completion[0]
+                    execution_id = body["receipt"]["execution_id"]
+                    self.assertEqual(
+                        local.get(execution_id)["record"]["status"], "succeeded"
+                    )
+                    if recovery == "same-claim":
+                        with self.assertRaises(AuthorityRejected):
+                            recovering.execute(code, {}, op, deadline_seconds=60)
+                        # Only the original authenticated attempt can report its existing execution fact.
+                        call("POST", path, body)
+                        with patch.object(
+                            Transport,
+                            "submit",
+                            side_effect=AssertionError("recovery redispatched"),
+                        ):
+                            recovered = recovering.execute(
+                                code, {}, op, deadline_seconds=60
+                            )
+                        self.assertEqual(recovered["execution_id"], execution_id)
+                    else:
+                        self.conn.execute(
+                            "UPDATE jobs SET lease_expires_ts=0 WHERE id=?",
+                            (claim["id"],),
+                        )
+                        taken = jobs.claim(self.conn, "replacement", 30)
+                        self.assertEqual(taken["id"], claim["id"])
+                        replacement = GoBridge(
+                            url,
+                            self.op_key,
+                            self.token(taken),
+                            self.workspace,
+                            {
+                                "job_id": taken["id"],
+                                "worker_id": taken["lease_owner"],
+                                "lease_epoch": taken["lease_epoch"],
+                            },
+                            sock,
+                            health["instance_id"],
+                            image,
+                        )
+                        with patch.object(
+                            Transport,
+                            "submit",
+                            side_effect=AssertionError("new lease redispatched"),
+                        ):
+                            with self.assertRaises(
+                                (AuthorityRejected, BridgeUncertain)
+                            ):
+                                replacement.execute(code, {}, op, deadline_seconds=60)
+                            if recovery == "new-claim-before-complete":
+                                self.assertTrue(
+                                    call("POST", path, body)["stale_completion"]
+                                )
+                            with self.assertRaises(BridgeUncertain):
+                                replacement.execute(code, {}, op, deadline_seconds=60)
+                        self.assertEqual(
+                            self.conn.execute(
+                                "SELECT COUNT(*) FROM registered_artifacts WHERE job_id=?",
+                                (claim["id"],),
+                            ).fetchone()[0],
+                            0,
+                        )
+                    self.assertEqual(
+                        self.conn.execute(
+                            "SELECT attempts FROM effect_intents WHERE op_id=?",
+                            (op["op_id"],),
+                        ).fetchone()[0],
+                        1,
+                    )
+                    self.conn.execute(
+                        "UPDATE jobs SET status='failed',lease_owner=NULL WHERE id=?",
+                        (claim["id"],),
+                    )
             # Lose authoritative permission only AFTER real Docker reports the workload running.
             # Cancellation, lease expiry and deadline expiry all cancel the SAME Go identity.
             from agentfabric.studio import jobs

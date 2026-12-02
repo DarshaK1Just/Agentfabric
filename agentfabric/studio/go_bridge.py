@@ -30,6 +30,11 @@ class AuthorityRejected(RuntimeError):
         self.code, self.status = code, status
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None  # Authority credentials never follow redirects, even within one origin.
+
+
 class GoBridge:
     def __init__(
         self,
@@ -80,12 +85,14 @@ class GoBridge:
         if idempotency_key:
             req.add_header("Idempotency-Key", idempotency_key)
         try:
-            with urllib.request.urlopen(req, timeout=5) as response:
+            with urllib.request.build_opener(_NoRedirect()).open(req, timeout=5) as response:
                 payload = response.read(2 * 1024 * 1024 + 1)
                 if len(payload) > 2 * 1024 * 1024:
                     raise BridgeUncertain("authority_response_limit")
                 return json.loads(payload)
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise BridgeUncertain("authority_redirect_refused") from None
             error = json.loads(exc.read(262144)).get("error", {})
             raise AuthorityRejected(
                 error.get("code", "authority_rejected"), exc.code

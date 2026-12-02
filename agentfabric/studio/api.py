@@ -986,6 +986,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, job_id, worker_id, lease_epoch)
             intent = ex.get_intent(conn, principal.workspace_id, intent_id)
             ex.bind_check(intent, job_id, worker_id, lease_epoch, incarnation)
+            ex.require_publication_open(conn, job_id)
             return intent
         intent = await run_in_threadpool(prepare)
         if intent["status"] != "pending":
@@ -1004,7 +1005,9 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                 os.unlink(path)
                 raise
         try:
+            await run_in_threadpool(prepare)  # Stream time may consume the claim/deadline.
             await run_in_threadpool(ex.store_content, conn.files, intent, path)
+            await run_in_threadpool(prepare)  # Store I/O is not atomic with the DB clock; late bytes remain unregistered.
         finally:
             os.unlink(path)
         return ex.intent_view(intent)

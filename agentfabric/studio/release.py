@@ -162,17 +162,17 @@ def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
             unbound = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True)
                        and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
                        and getattr((providers or {}).get(a.get("provider")), "kind", None) == "stripe_test" and not a.get("authority")]
-            hi = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True) and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
-                  and getattr((providers or {}).get(a.get("provider")), "workspace_credential", False)
-                  and not (a.get("provider_account") and a.get("environment"))]
-            if hi:
-                outcome_hits["insufficient"].append(
-                    f"{row['name']} v{row['version']}: high-assurance verification with a workspace credential must declare the expected "
-                    f"'provider_account' and 'environment' ({', '.join(hi)})")
             if unbound:
                 outcome_hits["insufficient"].append(
                     f"{row['name']} v{row['version']}: provider objects are not bound to the request ({', '.join(unbound)}); add an "
                     "'authority' binding so a verified object must belong to THIS request")
+        hi = [a["id"] for a in spec_of["assertions"] if a.get("mandatory", True) and a["type"] in ("receipt", "claim_matches_provider", "provider_state")
+              and getattr((providers or {}).get(a.get("provider")), "workspace_credential", False)
+              and not (a.get("provider_account") and a.get("environment"))]
+        if hi:
+            outcome_hits["insufficient"].append(
+                f"{row['name']} v{row['version']}: high-assurance verification with a workspace credential must declare the expected "
+                f"'provider_account' and 'environment' ({', '.join(hi)})")
         if not any(a.get("mandatory", True) for a in spec_of["assertions"]):
             outcome_hits["insufficient"].append(f"{row['name']} v{row['version']}: the contract has no mandatory assertion, so it "
                                                 "cannot establish release assurance")
