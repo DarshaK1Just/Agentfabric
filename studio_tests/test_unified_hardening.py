@@ -317,3 +317,34 @@ class ProviderIdentityTests(probes.HighAssuranceThresholdProbe):
         self.assertEqual(
             observed[-1]["require_object_authority=False"], "insufficient_evidence"
         )
+
+
+from studio_tests import test_release as release_cases
+
+
+class HistoricalApprovalTests(release_cases.ReleaseCase):
+    def test_pre_correction_approval_requires_current_policy_recheck(self):
+        from agentfabric.studio import release
+
+        self.suite()
+        self.version("legacy-check")
+        for _ in range(3):
+            self.run_agent("legacy-check")
+        code, report, _ = self.gate("--candidate", "legacy-check")
+        self.assertEqual(code, 0)
+        report.pop("assurance_policy_revision", None)
+        digest = release.sha256_json(
+            {k: v for k, v in report.items() if k != "report_digest"}
+        )
+        report["report_digest"] = digest
+        self.conn.execute(
+            "UPDATE release_checks SET report_json=?,report_digest=? WHERE id=?",
+            (json.dumps(report), digest, report["id"]),
+        )
+        view = self.get("/v1/release-checks/" + report["id"]).json()
+        self.assertTrue(view["report_intact"], "historical integrity is preserved")
+        self.assertFalse(
+            view["valid_for_release"],
+            "an approval under old bypassable policy is not current approval",
+        )
+        self.assertTrue(view["stale"])
