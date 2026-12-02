@@ -510,6 +510,10 @@ def _provider_assertion(a, bundle, reader):
         if a.get("provider_account") and identity.get("account") != a["provider_account"]:
             return _res(a, UNKNOWN, {"provider_account": a["provider_account"]}, {"credential_account": identity.get("account")},
                         "provider_account_mismatch", source="independent")
+        if a.get("provider_account") and not identity.get("account_verified"):
+            # The account matches what was CONFIGURED but the provider never confirmed it: configuration is not authority.
+            return _res(a, UNKNOWN, {"provider_account": a["provider_account"]}, {"credential_account": identity.get("account"), "verified": False},
+                        "provider_account_unverified", source="independent")
     if kind == "no_duplicate_effects":
         flt = {k: _resolve(v, bundle) for k, v in a["filter"].items()}
         if any(v is _MISSING or v is None for v in flt.values()):

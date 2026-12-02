@@ -390,7 +390,8 @@ class ArtifactLifecycleTests(RunnerCase):
         iid = self.announce(manifest=lie).json()["id"]
         self.upload(iid)
         r = self.register(iid)
-        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "artifact_corrupt"))
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "manifest_mismatch"))
+        self.assertTrue(art.open_store(self.settings).exists(self.workspace, self.sha), "the bytes are intact, so the object is kept")
 
     def test_only_the_admitted_incarnation_with_a_live_claim_and_its_token_can_publish_or_register(self):
         iid = self.announce().json()["id"]

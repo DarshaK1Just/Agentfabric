@@ -42,6 +42,9 @@ class Settings:
     rate_limit_mode: str = "process"
     dispatch_quiescence_seconds: float = 300.0
     execution_secret: str = ""
+    default_deadline_seconds: int = 3600
+    max_deadline_seconds: int = 86400
+    allow_unbounded_execution: bool = False
     max_artifact_bytes: int = 64 * 1024 * 1024
 
     @property
@@ -87,6 +90,9 @@ def load_settings(env=None):
         rate_limits=env.get("AGENTFABRIC_RATE_LIMITS", "").strip(),
         quotas=env.get("AGENTFABRIC_QUOTAS", "").strip(),
         secret_keys=env.get("AGENTFABRIC_SECRET_KEYS", "").strip(),
+        default_deadline_seconds=int(env.get("AGENTFABRIC_DEFAULT_DEADLINE_SECONDS", "3600")),
+        max_deadline_seconds=int(env.get("AGENTFABRIC_MAX_DEADLINE_SECONDS", "86400")),
+        allow_unbounded_execution=env.get("AGENTFABRIC_ALLOW_UNBOUNDED_EXECUTION", "0") == "1",
         execution_secret=env.get("AGENTFABRIC_EXECUTION_SECRET", "").strip(),
         max_artifact_bytes=int(env.get("AGENTFABRIC_MAX_ARTIFACT_BYTES", str(64 * 1024 * 1024))),
         dispatch_quiescence_seconds=float(env.get("AGENTFABRIC_DISPATCH_QUIESCENCE_SECONDS", "300")),
@@ -118,6 +124,8 @@ def production_problems(settings):
         problems.append("AGENTFABRIC_MAX_ATTEMPTS must be between 1 and 10")
     if settings.runner not in ("disabled", "docker"):
         problems.append("AGENTFABRIC_RUNNER must be 'disabled' or 'docker'")
+    if settings.allow_unbounded_execution:
+        problems.append("AGENTFABRIC_ALLOW_UNBOUNDED_EXECUTION is for local development only: hosted runners must have a deadline")
     if settings.execution_secret and len(settings.execution_secret) < 32:
         problems.append("AGENTFABRIC_EXECUTION_SECRET must be at least 32 characters")
     if settings.rate_limit_mode not in ("process", "shared"):

@@ -730,6 +730,7 @@ class SecretView(BaseModel):
     name: str
     kind: str
     account_id: Optional[str] = None
+    account_verified: bool = False
     key_id: str
     created_at: str
     updated_at: str
@@ -858,6 +859,9 @@ class FactsView(BaseModel):
     facts: dict
     facts_digest: str
     recorded_at: str
+    provenance: Literal["runner_reported"] = "runner_reported"
+    independently_verified: Literal[False] = False
+    attested: Literal[False] = False
 
 
 class ArtifactManifestFile(Strict):
@@ -912,6 +916,9 @@ class ArtifactView(BaseModel):
     size: int
     manifest: dict
     registered_at: str
+    provenance: Literal["runner_published"] = "runner_published"
+    integrity_verified: Literal[True] = True
+    business_outcome_verified: Literal[False] = False
 
 
 class ArtifactList(BaseModel):

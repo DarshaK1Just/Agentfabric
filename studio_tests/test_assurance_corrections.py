@@ -194,7 +194,12 @@ class WorkspaceCredentialIsolationTests(CorrectionCase):
         mine = {i["name"]: i["state"] for i in self.get("/v1/providers").json()["items"]}
         theirs = {i["name"]: i["state"] for i in self.get("/v1/providers", key=other_op).json()["items"]}
         self.assertEqual((mine["stripe"], theirs["stripe"]), ("ready", "blocked"))
-        self.suite()
+        spec = refund_contract()
+        for item in spec["assertions"]:
+            if item["type"] in ("receipt", "claim_matches_provider"):
+                item.update(provider_account=self.double.account_id, environment="test")  # high assurance: the expected identity is declared
+        contract = self.post("/v1/contracts", {"name": "refund-truth", "spec": spec}).json()
+        self.post("/v1/suites", {"name": "support-release", "spec": {"contracts": [contract["id"]], "thresholds": {}}})
         self.version("rev-a")
         for _ in range(3):
             self.run_agent("rev-a")

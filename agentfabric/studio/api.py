@@ -841,13 +841,15 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                 if vault is None:
                     raise SecretUnreadable("no master key configured")
                 key = vault.decrypt(workspace_id, row["name"], row["key_id"], row["ciphertext"])
-                found["stripe"] = StripeTestProvider(key, base.base_url if base is not None else STRIPE_BASE, account_id=row["account_id"])
+                found["stripe"] = StripeTestProvider(key, base.base_url if base is not None else STRIPE_BASE, account_id=row["account_id"],
+                                                account_verified=bool(row["account_verified"]), workspace_credential=True)
             except SecretUnreadable:
                 found["stripe"] = StripeTestProvider(None, base.base_url if base is not None else STRIPE_BASE)  # blocked, never silent
         return found
 
     def secret_view(row):
-        return {"name": row["name"], "kind": row["kind"], "account_id": row["account_id"], "key_id": row["key_id"],
+        return {"name": row["name"], "kind": row["kind"], "account_id": row["account_id"], "account_verified": bool(row["account_verified"]),
+                "key_id": row["key_id"],
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
     def require_secrets_permission(conn, principal, action, subject):
@@ -875,13 +877,27 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         existing = conn.execute("SELECT 1 FROM workspace_secrets WHERE workspace_id=? AND name=?", (principal.workspace_id, name)).fetchone()
         if existing is None:
             enforce(conn, principal, "secrets")
+        # Establish the account INDEPENDENTLY: the provider says whose credential this is. An operator-supplied account id is only a
+        # claim to compare against it, never the source of truth.
+        probe = StripeTestProvider(body.value, (app.state.providers.get("stripe") or StripeTestProvider()).base_url).verify_account()
+        account, verified = body.account_id, False
+        if probe["status"] == "ok":
+            if body.account_id and body.account_id != probe["account"]:
+                with tx(conn):
+                    audit(conn, principal, "secret.put", name, "denied", detail={"reason": "account_mismatch"})
+                raise ApiError("provider_account_mismatch", 422, "The provider says this credential belongs to a different account than the one stated")
+            account, verified = probe["account"], True
+        elif probe["reason"] == "provider_auth_rejected":
+            raise ApiError("credential_rejected_by_provider", 422, "The provider rejected this credential")
         key_id, blob = vault.encrypt(principal.workspace_id, name, body.value)
         stamp = now_iso()
         with tx(conn):
-            conn.execute("INSERT INTO workspace_secrets(id,workspace_id,name,kind,key_id,ciphertext,created_at,updated_at,account_id) "
-                         "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,name) DO UPDATE SET kind=excluded.kind, "
-                         "key_id=excluded.key_id, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at, account_id=excluded.account_id",
-                         (new_id("sec"), principal.workspace_id, name, body.kind, key_id, blob, stamp, stamp, body.account_id))
+            conn.execute("INSERT INTO workspace_secrets(id,workspace_id,name,kind,key_id,ciphertext,created_at,updated_at,account_id,account_verified,"
+                         "account_verified_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,name) DO UPDATE SET kind=excluded.kind, "
+                         "key_id=excluded.key_id, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at, account_id=excluded.account_id, "
+                         "account_verified=excluded.account_verified, account_verified_at=excluded.account_verified_at",
+                         (new_id("sec"), principal.workspace_id, name, body.kind, key_id, blob, stamp, stamp, account, int(verified),
+                          stamp if verified else None))
             audit(conn, principal, "secret.put", name, detail={"key_id": key_id})
         return secret_view(conn.execute("SELECT * FROM workspace_secrets WHERE workspace_id=? AND name=?",
                                         (principal.workspace_id, name)).fetchone())
@@ -923,7 +939,9 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         """Pin the runner incarnation (and, once, the deadline) for this exact claim. A different incarnation for the same
         claim is refused. The runner cannot change job state; Python remains the only authority."""
         runner_auth(conn, principal, token, body)
-        row = ex.admit(conn, principal.workspace_id, body.job_id, body.worker_id, body.lease_epoch, body.incarnation, body.deadline_seconds)
+        row = ex.admit(conn, principal.workspace_id, body.job_id, body.worker_id, body.lease_epoch, body.incarnation, body.deadline_seconds,
+                       default_seconds=settings.default_deadline_seconds, max_seconds=settings.max_deadline_seconds,
+                       allow_unbounded=settings.allow_unbounded_execution)
         with tx(conn):
             audit(conn, principal, "execution.admit", body.job_id, detail={"incarnation": body.incarnation})
         return ex.admission_view(row)
@@ -1041,7 +1059,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         ex.authorize(conn, settings.execution_secret, principal.workspace_id, token, body.job_id, body.worker_id, body.lease_epoch, require_lease=False)
         ex.require_admission(conn, body.job_id, body.lease_epoch, body.incarnation)
         row = disp.complete(conn, principal.workspace_id, intent_id, body.outcome, body.receipt,
-                            worker_id=body.worker_id, lease_epoch=body.lease_epoch, attempt_id=body.attempt_id,
+                            job_id=body.job_id, worker_id=body.worker_id, lease_epoch=body.lease_epoch, attempt_id=body.attempt_id,
                             incarnation=body.incarnation)
         with tx(conn):
             audit(conn, principal, "dispatch.complete", intent_id, detail={"outcome": body.outcome, "stale": bool(row["stale_completion"]),
