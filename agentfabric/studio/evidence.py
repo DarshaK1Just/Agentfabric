@@ -5,6 +5,7 @@ from pathlib import Path
 
 from agentfabric.errors import AgentFabricError
 
+from .artifacts import ArtifactCorrupt, ArtifactMissing, ArtifactUnsafe
 from .journal_reader import JournalBusy, JournalReader
 from .scenarios import P, Spec
 from .util import now_iso, sha256_json
@@ -14,8 +15,11 @@ from .providers import CallLog
 SCHEMA = "agentfabric.evidence/1"
 
 
-def spec_from_row(row):
-    return Spec(row["id"], row["scenario_id"], row["revision"], Path(row["run_dir"]))
+def spec_from_row(conn, row):
+    """The run's files on THIS host: rebuilt from the sealed bundle when needed (never from another host's path)."""
+    files = getattr(conn, "files", None)
+    return Spec(row["id"], row["scenario_id"], row["revision"],
+                files.ensure_local(row) if files is not None else Path(row["run_dir"]))
 
 
 def build_payload(row, spec, verdict, replay):
@@ -65,7 +69,12 @@ def check_integrity(conn, run_row):
         problems.append("evidence_digest_mismatch")
     if run_row["evidence_digest"] != stored_digest:
         problems.append("run_digest_mismatch")
-    spec = spec_from_row(run_row)
+    try:
+        spec = spec_from_row(conn, run_row)
+    except ArtifactMissing:
+        return False, problems + ["artifact_missing"]
+    except (ArtifactCorrupt, ArtifactUnsafe):
+        return False, problems + ["artifact_corrupt"]
     if not spec.run_dir.exists():
         problems.append("run_dir_missing")
         return False, problems

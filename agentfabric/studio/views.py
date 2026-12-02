@@ -6,6 +6,7 @@ from agentfabric.errors import AgentFabricError
 
 from . import FIXTURE_VERSION
 from . import evidence as ev
+from .artifacts import ArtifactError
 from .journal_reader import JournalBusy, JournalReader
 from .revisions import policy_hash as current_policy_hash
 from .scenarios import CATALOG, P, read_jsonl
@@ -127,7 +128,6 @@ def run_detail(conn, row):
     detail = run_summary(row)
     detail.update({"policy_hash": row["policy_hash"], "runtime_identity": row["runtime_identity"],
                    "scenario": CATALOG[row["scenario_id"]]})
-    spec = ev.spec_from_row(row)
     complete = row["completed_at"] is not None
     if complete and row["execution_status"] != "abandoned":
         ok, problems = ev.check_integrity(conn, row)
@@ -150,17 +150,21 @@ def run_detail(conn, row):
         detail["timeline"] = build_timeline([] if not journal else journal["events"], payload.get("agent_log", []),
                                             payload.get("harness", []), payload.get("checks", [])) if ok else []
         try:
-            if spec.governed and ok:
+            spec = ev.spec_from_row(conn, row) if ok else None  # files are only touched once integrity has passed
+            if ok and spec.governed:
                 with JournalReader(P(spec.run_dir).journal) as reader:
                     detail["checkpoints"] = reader.checkpoints(spec.namespace, spec.run_id)
             else:
                 detail["checkpoints"] = []
-        except (JournalBusy, AgentFabricError, FileNotFoundError):
+        except (JournalBusy, AgentFabricError, FileNotFoundError, ArtifactError):
             detail["checkpoints"] = []
     else:
         detail.update({"evidence": None, "trusted": False, "checks": [], "ledger": [], "call_log": [],
                        "replay": None, "journal": None, "checkpoints": []})
-        detail["timeline"] = _live_timeline(spec)
+        try:
+            detail["timeline"] = _live_timeline(ev.spec_from_row(conn, row))
+        except ArtifactError:
+            detail["timeline"] = []
     return detail
 
 

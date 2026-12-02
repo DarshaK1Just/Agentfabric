@@ -97,6 +97,54 @@ def cmd_migrate_to_postgres(args):
     return 0
 
 
+def cmd_backup(args):
+    from .backup import BackupError, create_backup
+    from .db import connect
+    settings = _settings(args)
+    conn = connect(settings.control_db, settings=settings)
+    try:
+        print(json.dumps(create_backup(conn, settings, args.to)))
+    except BackupError as exc:
+        print(f"backup failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    return 0
+
+
+def cmd_verify_backup(args):
+    from .backup import BackupError, verify_backup
+    try:
+        problems = verify_backup(args.path)
+    except BackupError as exc:
+        problems = [str(exc)]
+    print(json.dumps({"ok": not problems, "problems": problems}))
+    return 1 if problems else 0
+
+
+def cmd_restore(args):
+    from .backup import BackupError, restore_backup
+    settings = _settings(args)
+    try:
+        print(json.dumps(restore_backup(args.path, settings)))
+    except BackupError as exc:
+        print(f"restore refused or failed (target left unchanged): {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_seal_runs(args):
+    """Publish sealed bundles for completed runs that predate them (needed before moving to shared storage)."""
+    from .backup import seal_legacy_runs
+    settings = _settings(args)
+    conn = open_db(settings)
+    try:
+        print(json.dumps(seal_legacy_runs(conn, settings)))
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_doctor(args):
     """First-run diagnostics: everything a new install needs, with an actionable message per failure."""
     import shutil
@@ -174,6 +222,16 @@ def main(argv=None):
     issue.add_argument("--data-dir")
     mig = sub.add_parser("migrate-to-postgres")
     mig.add_argument("--data-dir")
+    bk = sub.add_parser("backup")
+    bk.add_argument("--to", required=True)
+    bk.add_argument("--data-dir")
+    vb = sub.add_parser("verify-backup")
+    vb.add_argument("path")
+    rs = sub.add_parser("restore")
+    rs.add_argument("path")
+    rs.add_argument("--data-dir")
+    sr = sub.add_parser("seal-runs")
+    sr.add_argument("--data-dir")
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--data-dir")
     doctor.add_argument("--json", action="store_true")
@@ -181,7 +239,8 @@ def main(argv=None):
     spec.add_argument("--output")
     args = parser.parse_args(argv)
     return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "issue-key": cmd_issue_key, "doctor": cmd_doctor,
-            "migrate-to-postgres": cmd_migrate_to_postgres, "openapi": cmd_openapi}[args.cmd](args)
+            "migrate-to-postgres": cmd_migrate_to_postgres,
+            "backup": cmd_backup, "verify-backup": cmd_verify_backup, "restore": cmd_restore, "seal-runs": cmd_seal_runs, "openapi": cmd_openapi}[args.cmd](args)
 
 
 if __name__ == "__main__":

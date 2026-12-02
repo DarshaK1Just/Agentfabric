@@ -84,7 +84,8 @@ class StudioCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.data_dir = Path(tmp.name)
         self.database_url = self.make_database_url()
-        self.settings = Settings(data_dir=self.data_dir, lease_seconds=self.lease_seconds, poll_interval=0.05,
+        self.artifact_store_url = self.make_artifact_store()
+        self.settings = Settings(artifact_store=self.artifact_store_url, data_dir=self.data_dir, lease_seconds=self.lease_seconds, poll_interval=0.05,
                                  max_attempts=self.max_attempts, runner=self.runner,
                                  runner_timeout=self.runner_timeout, max_active_jobs=self.max_active_jobs,
                                  database_url=self.database_url)
@@ -95,6 +96,10 @@ class StudioCase(unittest.TestCase):
         self.addCleanup(self.client.close)
         self.workers = []
         self.addCleanup(self.stop_workers)
+
+    def make_artifact_store(self):
+        """Default: the data directory's own store. Multi-environment tests override this with a shared one."""
+        return ""
 
     def make_database_url(self):
         """SQLite by default. With AGENTFABRIC_STUDIO_TEST_BACKEND=postgres (and AGENTFABRIC_TEST_DATABASE_URL), every
@@ -129,15 +134,19 @@ class StudioCase(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(ROOT))
         if self.database_url:
             env["AGENTFABRIC_DATABASE_URL"] = self.database_url
+        if self.artifact_store_url:
+            env["AGENTFABRIC_ARTIFACT_STORE"] = self.artifact_store_url
         return env
 
-    def start_worker(self, **env):
+    def start_worker(self, data_dir=None, **env):
         proc_env = dict(os.environ, PYTHONPATH=str(ROOT), AGENTFABRIC_LEASE_SECONDS=str(self.lease_seconds),
                         AGENTFABRIC_POLL_INTERVAL="0.05", AGENTFABRIC_MAX_POLL_INTERVAL="0.2", AGENTFABRIC_MAX_ATTEMPTS=str(self.max_attempts), AGENTFABRIC_RUNNER=self.runner,
                         AGENTFABRIC_RUNNER_TIMEOUT=str(self.runner_timeout), **env)
         if self.database_url:
             proc_env["AGENTFABRIC_DATABASE_URL"] = self.database_url
-        proc = subprocess.Popen([sys.executable, "-m", "agentfabric.studio.worker", "--data-dir", str(self.data_dir)],
+        if self.artifact_store_url:
+            proc_env["AGENTFABRIC_ARTIFACT_STORE"] = self.artifact_store_url
+        proc = subprocess.Popen([sys.executable, "-m", "agentfabric.studio.worker", "--data-dir", str(data_dir or self.data_dir)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=proc_env, cwd=ROOT)
         self.workers.append(proc)
         return proc
@@ -196,4 +205,6 @@ class StudioCase(unittest.TestCase):
             self.assertEqual(self.post("/v1/regression-cases", {"scenario_id": sid}).status_code, 201)
 
     def db(self):
-        return connect(self.settings.control_db)
+        conn = connect(self.settings.control_db, settings=self.settings)
+        self.addCleanup(conn.close)
+        return conn
