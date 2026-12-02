@@ -260,7 +260,7 @@ class SandboxLifecycleTests(unittest.TestCase):
             "s = DockerSandbox()\n"
             "s.available()  # the one-time isolation self-test runs (and its canary container is removed) BEFORE the hostile run\n"
             "print('ready', flush=True)\n"
-            "s.run('def run(ctx):\\n    while True:\\n        pass\\n', {}, Limits(timeout_s=3, memory_mb=64, pids=16))\n")
+            "s.run('def run(ctx):\\n    while True:\\n        pass\\n', {}, Limits(timeout_s=7, memory_mb=64, pids=16))\n")
         controller = subprocess.Popen([sys.executable, "-c", script], cwd=ROOT, env=dict(os.environ, PYTHONPATH=str(ROOT)),
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.assertEqual(controller.stdout.readline().strip(), "ready")
@@ -272,8 +272,11 @@ class SandboxLifecycleTests(unittest.TestCase):
         controller.wait()
         self.assertEqual(len(self.labelled()), 1)  # it is orphaned...
         self.assertEqual(DockerSandbox().reap(), 0)  # ...but not yet past its deadline, so a live run is never reaped
-        time.sleep(5)
-        self.assertEqual(DockerSandbox().reap(), 1)  # past the deadline: removed
+        removed, deadline = 0, time.time() + 20
+        while not removed and time.time() < deadline:  # the deadline is controller start + 7 s timeout + 1 s grace
+            time.sleep(0.5)
+            removed = DockerSandbox().reap()
+        self.assertEqual(removed, 1)  # past the deadline: removed
         self.assertEqual(self.labelled(), [])
 
     def test_the_next_run_also_reaps_orphans(self):

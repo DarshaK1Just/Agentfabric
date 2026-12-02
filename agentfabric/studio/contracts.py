@@ -114,6 +114,11 @@ def validate_contract(spec):
                 _bad(f"{where}: provider is required")
             if not isinstance(a.get("object"), str) or not re.fullmatch(r"[a-z_]{1,32}", a["object"]):
                 _bad(f"{where}: object is required (for example 'refund')")
+        if kind in ("provider_state", "claim_matches_provider", "receipt", "no_duplicate_effects"):
+            if "provider_account" in a and (not isinstance(a["provider_account"], str) or not re.fullmatch(r"acct_[A-Za-z0-9]{6,40}", a["provider_account"])):
+                _bad(f"{where}: provider_account looks like 'acct_...'")
+            if "environment" in a and a["environment"] not in ("test", "live"):
+                _bad(f"{where}: environment is 'test' or 'live'")
         if kind in ("provider_state", "claim_matches_provider", "receipt") and "authority" in a:
             binds = a["authority"]
             if not isinstance(binds, list) or not 1 <= len(binds) <= 5:
@@ -335,6 +340,11 @@ class Reader:
     def __init__(self, providers):
         self.providers, self.cache, self.reads = providers, {}, []
 
+    def identity(self, name):
+        provider = self.providers.get(name)
+        fn = getattr(provider, "identity", None)
+        return fn() if callable(fn) else None
+
     def get(self, name, obj, ident):
         return self._once(("get", name, obj, ident), lambda p: p.get(obj, ident))
 
@@ -491,6 +501,15 @@ def _evaluate_one(a, bundle, reader):
 
 def _provider_assertion(a, bundle, reader):
     kind = a["type"]
+    # Which account and environment the credential belongs to is part of the authority to vouch for an object.
+    if a.get("provider_account") or a.get("environment"):
+        identity = reader.identity(a["provider"]) or {}
+        if a.get("environment") and identity.get("mode") != a["environment"]:
+            return _res(a, UNKNOWN, {"environment": a["environment"]}, {"credential_environment": identity.get("mode")},
+                        "provider_environment_mismatch", source="independent")
+        if a.get("provider_account") and identity.get("account") != a["provider_account"]:
+            return _res(a, UNKNOWN, {"provider_account": a["provider_account"]}, {"credential_account": identity.get("account")},
+                        "provider_account_mismatch", source="independent")
     if kind == "no_duplicate_effects":
         flt = {k: _resolve(v, bundle) for k, v in a["filter"].items()}
         if any(v is _MISSING or v is None for v in flt.values()):
