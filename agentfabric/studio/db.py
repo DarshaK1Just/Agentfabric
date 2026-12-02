@@ -257,6 +257,11 @@ MIGRATIONS = [
     ALTER TABLE external_events ADD COLUMN late INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE external_executions ADD COLUMN commitment_version INTEGER NOT NULL DEFAULT 1;
     """,
+    # --- 12: evaluations commit to their COMPLETE result (assertions, verdict, identities, provider evidence), versioned
+    """
+    ALTER TABLE contract_evaluations ADD COLUMN result_digest TEXT;
+    ALTER TABLE contract_evaluations ADD COLUMN digest_version INTEGER NOT NULL DEFAULT 1;
+    """,
 ]
 
 

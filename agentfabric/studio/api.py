@@ -817,9 +817,14 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         """The deployment's providers, with the workspace's OWN decrypted Stripe test key overlaid when it stored one.
         The plaintext lives only in the returned object for the duration of the request."""
         found = dict(app.state.providers)
+        base = found.get("stripe")
+        if not settings.shared_provider_credentials:
+            # Credentials are per workspace. The deployment-wide key is NOT a fallback: one tenant's evaluation must never be
+            # verified with, or billed to, another's (or the operator's) credential.
+            found["stripe"] = StripeTestProvider(None, base.base_url if base is not None else STRIPE_BASE,
+                                                 no_key_reason="this workspace has not stored a Stripe test key (PUT /v1/secrets/stripe_test_key)")
         row = conn.execute("SELECT * FROM workspace_secrets WHERE workspace_id=? AND name='stripe_test_key'", (workspace_id,)).fetchone()
         if row is not None:
-            base = found.get("stripe")
             try:
                 if vault is None:
                     raise SecretUnreadable("no master key configured")

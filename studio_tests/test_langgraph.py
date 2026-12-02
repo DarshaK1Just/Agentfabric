@@ -143,6 +143,7 @@ class AdapterTests(unittest.TestCase):
 @langgraph_required
 class ExampleAgentThroughAssuranceTests(StudioCase):
     """The independently written agent -> Studio ingest -> contract with provider verification -> release gate."""
+    shared_provider_credentials = True
 
     def build_providers(self):
         from agentfabric.studio.provider_adapters import LedgerProvider

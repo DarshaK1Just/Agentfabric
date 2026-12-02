@@ -546,6 +546,8 @@ class ContractEvaluationView(BaseModel):
     created_at: str
     evidence_digest: str
     evidence_intact: bool
+    result_digest: Optional[str] = None
+    digest_version: int = 1
     result: dict
 
 
