@@ -2076,6 +2076,7 @@
               "model",
               "data",
               "tool",
+              "verification",
               "unknown"
             ],
             "title": "Classification",
@@ -2311,6 +2312,7 @@
               "model",
               "data",
               "tool",
+              "verification",
               "unknown"
             ],
             "title": "Classification",
@@ -6375,6 +6377,7 @@
                     "model",
                     "data",
                     "tool",
+                    "verification",
                     "unknown"
                   ],
                   "type": "string"

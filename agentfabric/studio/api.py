@@ -750,7 +750,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         row = incident_or_404(conn, principal, incident_id)
         execution = conn.execute("SELECT * FROM external_executions WHERE id=?", (row["representative_execution_id"],)).fetchone()
         events = inc.load_events(conn, execution["id"])
-        point = inc.failure_point(events)
+        point = inc.failure_point(events, inc.verification_failure(conn, execution))
         sandbox = get_sandbox(settings)
         fixtures = inc.build_fixtures(events, execution)
         has_harness = conn.execute("SELECT 1 FROM harnesses WHERE workspace_id=? LIMIT 1", (principal.workspace_id,)).fetchone() is not None

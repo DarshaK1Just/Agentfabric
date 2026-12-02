@@ -398,7 +398,7 @@ class EvaluationReport(BaseModel):
 
 
 # ---- incidents and reproduction
-IncidentClass = Literal["authorization", "infrastructure", "model", "data", "tool", "unknown"]
+IncidentClass = Literal["authorization", "infrastructure", "model", "data", "tool", "verification", "unknown"]
 IncidentSeverity = Literal["Critical", "High", "Medium"]
 IncidentStatus = Literal["open", "investigating", "resolved", "ignored"]
 
