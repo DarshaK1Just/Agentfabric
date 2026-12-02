@@ -230,6 +230,42 @@ MIGRATIONS = [
     ALTER TABLE runs ADD COLUMN bundle_manifest_json TEXT;
     CREATE INDEX runs_bundle ON runs(workspace_id, bundle_sha256);
     """,
+    # --- 9: encrypted per-workspace secrets (AES-GCM ciphertext only; master keys live in the environment)
+    """
+    CREATE TABLE workspace_secrets(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL,
+        kind TEXT NOT NULL, key_id TEXT NOT NULL, ciphertext TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(workspace_id, name));
+    """,
+    # --- 10: durable effect intents (the mediated dispatch contract): intent committed BEFORE a provider call
+    """
+    CREATE TABLE effect_intents(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), op_id TEXT NOT NULL,
+        job_id TEXT NOT NULL REFERENCES jobs(id), worker_id TEXT NOT NULL, lease_epoch INTEGER NOT NULL,
+        tool TEXT NOT NULL, provider TEXT NOT NULL, environment TEXT NOT NULL,
+        request_digest TEXT NOT NULL, idempotency_key TEXT NOT NULL, authorization_id TEXT,
+        status TEXT NOT NULL CHECK(status IN ('intent','succeeded','failed','not_applied','uncertain')),
+        attempts INTEGER NOT NULL DEFAULT 1, stale_completion INTEGER NOT NULL DEFAULT 0,
+        receipt_json TEXT, resolution_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
+        UNIQUE(workspace_id, op_id));
+    CREATE INDEX effect_intents_status ON effect_intents(workspace_id, status);
+    """,
+    # --- 11: telemetry commitments v2. Events commit to their immutable metadata (time, redaction, lateness) and the
+    # execution's identity; rows written before this migration stay at version 1 and are reported as legacy, never trusted.
+    """
+    ALTER TABLE external_events ADD COLUMN commitment_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE external_events ADD COLUMN late INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE external_executions ADD COLUMN commitment_version INTEGER NOT NULL DEFAULT 1;
+    """,
+    # --- 12: evaluations commit to their COMPLETE result (assertions, verdict, identities, provider evidence), versioned
+    """
+    ALTER TABLE contract_evaluations ADD COLUMN result_digest TEXT;
+    ALTER TABLE contract_evaluations ADD COLUMN digest_version INTEGER NOT NULL DEFAULT 1;
+    """,
+    # --- 13: shared token buckets (optional, AGENTFABRIC_RATE_LIMIT_MODE=shared): one budget across every API process
+    """
+    CREATE TABLE rate_buckets(bucket TEXT PRIMARY KEY, tokens REAL NOT NULL, updated_ts REAL NOT NULL);
+    """,
 ]
 
 

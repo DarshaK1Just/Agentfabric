@@ -59,7 +59,8 @@ def complete_run(conn, row, fence):
     if row["completed_at"] is not None:
         return conn.execute("SELECT * FROM runs WHERE id=?", (row["id"],)).fetchone()
     spec = ev.spec_from_row(conn, row)
-    status = execute(spec)
+    fence_fn = (lambda step, tool: jobs.assert_owner(conn, *fence)) if fence else None
+    status = execute(spec, fence_fn)
     verdict = verify(spec, status)
     replay = replay_verify(spec)
     payload = ev.build_payload(row, spec, verdict, replay)

@@ -6,6 +6,7 @@ instead of running quietly with weak defaults.
 """
 
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,10 +30,16 @@ class Settings:
     store_content: bool = False
     runner: str = "disabled"
     runner_image: str = "agentfabric-runner:1"
+    runner_image_id: str = ""
     runner_timeout: float = 20.0
     runner_max_concurrent: int = 4
     database_url: str = ""
     artifact_store: str = ""
+    rate_limits: str = ""
+    quotas: str = ""
+    secret_keys: str = ""
+    shared_provider_credentials: bool = False
+    rate_limit_mode: str = "process"
 
     @property
     def control_db(self):
@@ -69,10 +76,16 @@ def load_settings(env=None):
         store_content=env.get("AGENTFABRIC_STORE_CONTENT", "0") == "1",
         runner=env.get("AGENTFABRIC_RUNNER", "disabled").strip().lower(),
         runner_image=env.get("AGENTFABRIC_RUNNER_IMAGE", "agentfabric-runner:1").strip(),
+        runner_image_id=env.get("AGENTFABRIC_RUNNER_IMAGE_ID", "").strip(),
         runner_timeout=float(env.get("AGENTFABRIC_RUNNER_TIMEOUT", "20")),
         runner_max_concurrent=int(env.get("AGENTFABRIC_RUNNER_MAX_CONCURRENT", "4")),
         database_url=env.get("AGENTFABRIC_DATABASE_URL", "").strip(),
         artifact_store=env.get("AGENTFABRIC_ARTIFACT_STORE", "").strip(),
+        rate_limits=env.get("AGENTFABRIC_RATE_LIMITS", "").strip(),
+        quotas=env.get("AGENTFABRIC_QUOTAS", "").strip(),
+        secret_keys=env.get("AGENTFABRIC_SECRET_KEYS", "").strip(),
+        rate_limit_mode=env.get("AGENTFABRIC_RATE_LIMIT_MODE", "process").strip().lower(),
+        shared_provider_credentials=env.get("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS", "0") == "1",
     )
 
 
@@ -99,6 +112,14 @@ def production_problems(settings):
         problems.append("AGENTFABRIC_MAX_ATTEMPTS must be between 1 and 10")
     if settings.runner not in ("disabled", "docker"):
         problems.append("AGENTFABRIC_RUNNER must be 'disabled' or 'docker'")
+    if settings.rate_limit_mode not in ("process", "shared"):
+        problems.append("AGENTFABRIC_RATE_LIMIT_MODE must be 'process' or 'shared'")
+    if settings.shared_provider_credentials:
+        problems.append("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS lets every workspace use one deployment-wide provider key; "
+                        "store a credential per workspace instead")
+    if settings.runner == "docker" and not re.fullmatch(r"sha256:[0-9a-f]{64}", settings.runner_image_id):
+        problems.append("AGENTFABRIC_RUNNER_IMAGE_ID must pin the runner image as sha256:<64 hex> "
+                        "(docker image inspect -f '{{.Id}}' <image>); a mutable tag is not an identity")
     if sys.version_info < (3, 11):
         problems.append("Python 3.11 or newer is required")
     return problems

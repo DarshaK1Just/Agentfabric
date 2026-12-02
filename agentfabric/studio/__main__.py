@@ -98,12 +98,24 @@ def cmd_migrate_to_postgres(args):
 
 
 def cmd_backup(args):
-    from .backup import BackupError, create_backup
+    import shutil
+    import tempfile
+    from .backup import BackupError, create_backup, encrypt_backup
     from .db import connect
     settings = _settings(args)
     conn = connect(settings.control_db, settings=settings)
     try:
-        print(json.dumps(create_backup(conn, settings, args.to)))
+        if args.encrypt:  # the plaintext directory exists only briefly, 0700, beside the data directory, and is always removed
+            scratch = tempfile.mkdtemp(dir=settings.data_dir, prefix=".backup-")
+            try:
+                report = create_backup(conn, settings, Path(scratch) / "backup")
+                encrypt_backup(Path(scratch) / "backup", args.to, os.environ.get("AGENTFABRIC_BACKUP_KEYS", ""))
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            report["encrypted"] = True
+        else:
+            report = create_backup(conn, settings, args.to)
+        print(json.dumps(report))
     except BackupError as exc:
         print(f"backup failed: {exc}", file=sys.stderr)
         return 1
@@ -113,9 +125,18 @@ def cmd_backup(args):
 
 
 def cmd_verify_backup(args):
-    from .backup import BackupError, verify_backup
+    import shutil
+    import tempfile
+    from .backup import BackupError, decrypt_backup, verify_backup
     try:
-        problems = verify_backup(args.path)
+        if Path(args.path).is_file():
+            scratch = tempfile.mkdtemp(prefix=".verify-")
+            try:
+                problems = verify_backup(decrypt_backup(args.path, Path(scratch) / "plain", os.environ.get("AGENTFABRIC_BACKUP_KEYS", "")))
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+        else:
+            problems = verify_backup(args.path)
     except BackupError as exc:
         problems = [str(exc)]
     print(json.dumps({"ok": not problems, "problems": problems}))
@@ -123,10 +144,20 @@ def cmd_verify_backup(args):
 
 
 def cmd_restore(args):
-    from .backup import BackupError, restore_backup
+    import shutil
+    import tempfile
+    from .backup import BackupError, decrypt_backup, restore_backup
     settings = _settings(args)
     try:
-        print(json.dumps(restore_backup(args.path, settings)))
+        if Path(args.path).is_file():
+            scratch = tempfile.mkdtemp(dir=settings.data_dir, prefix=".restore-")
+            try:
+                source = decrypt_backup(args.path, Path(scratch) / "plain", os.environ.get("AGENTFABRIC_BACKUP_KEYS", ""))
+                print(json.dumps(restore_backup(source, settings)))
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+        else:
+            print(json.dumps(restore_backup(args.path, settings)))
     except BackupError as exc:
         print(f"restore refused or failed (target left unchanged): {exc}", file=sys.stderr)
         return 1
@@ -142,6 +173,33 @@ def cmd_seal_runs(args):
         print(json.dumps(seal_legacy_runs(conn, settings)))
     finally:
         conn.close()
+    return 0
+
+
+def cmd_rotate_secret_keys(args):
+    """Re-encrypt every stored secret with the ACTIVE (first) master key. Add the new key first, run this, then drop the old."""
+    from .vault import VaultError, open_vault, rotate_all
+    settings = _settings(args)
+    try:
+        vault = open_vault(settings)
+    except VaultError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if vault is None:
+        print("set AGENTFABRIC_SECRET_KEYS first", file=sys.stderr)
+        return 2
+    conn = open_db(settings)
+    try:
+        result = rotate_all(conn, vault)
+    finally:
+        conn.close()
+    print(json.dumps({"active_key": vault.active, **result}))
+    return 1 if result["unreadable"] else 0
+
+
+def cmd_generate_secret_key(args):
+    from .vault import generate_key
+    print(generate_key())
     return 0
 
 
@@ -217,13 +275,14 @@ def main(argv=None):
     issue = sub.add_parser("issue-key")
     issue.add_argument("--workspace", default="demo")
     issue.add_argument("--label", required=True)
-    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve"])
+    issue.add_argument("--permission", action="append", default=[], choices=["reconcile", "approve", "secrets"])
     issue.add_argument("--env-file", required=True)
     issue.add_argument("--data-dir")
     mig = sub.add_parser("migrate-to-postgres")
     mig.add_argument("--data-dir")
     bk = sub.add_parser("backup")
     bk.add_argument("--to", required=True)
+    bk.add_argument("--encrypt", action="store_true", help="write ONE encrypted file (key: AGENTFABRIC_BACKUP_KEYS)")
     bk.add_argument("--data-dir")
     vb = sub.add_parser("verify-backup")
     vb.add_argument("path")
@@ -232,6 +291,9 @@ def main(argv=None):
     rs.add_argument("--data-dir")
     sr = sub.add_parser("seal-runs")
     sr.add_argument("--data-dir")
+    rk = sub.add_parser("rotate-secret-keys")
+    rk.add_argument("--data-dir")
+    sub.add_parser("generate-secret-key")
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--data-dir")
     doctor.add_argument("--json", action="store_true")
@@ -240,7 +302,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     return {"serve": cmd_serve, "worker": cmd_worker, "bootstrap": cmd_bootstrap, "issue-key": cmd_issue_key, "doctor": cmd_doctor,
             "migrate-to-postgres": cmd_migrate_to_postgres,
-            "backup": cmd_backup, "verify-backup": cmd_verify_backup, "restore": cmd_restore, "seal-runs": cmd_seal_runs, "openapi": cmd_openapi}[args.cmd](args)
+            "backup": cmd_backup, "verify-backup": cmd_verify_backup, "restore": cmd_restore, "seal-runs": cmd_seal_runs,
+            "rotate-secret-keys": cmd_rotate_secret_keys, "generate-secret-key": cmd_generate_secret_key, "openapi": cmd_openapi}[args.cmd](args)
 
 
 if __name__ == "__main__":

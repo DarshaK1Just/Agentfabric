@@ -233,6 +233,7 @@ class ProviderAdapterTests(unittest.TestCase):
 class ContractWorkflowTests(StudioCase):
     """Customer-support agent that falsely claims a refund succeeded, verified against the provider."""
 
+    shared_provider_credentials = True  # these tests inject one provider double for the deployment
     def build_providers(self):
         from agentfabric.studio.provider_adapters import load_providers
         self.double = StripeDouble()

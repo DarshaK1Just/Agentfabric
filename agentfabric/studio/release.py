@@ -68,8 +68,13 @@ def validate_suite(conn, workspace_id, spec):
     if not isinstance(ids, list) or not 1 <= len(ids) <= 20 or len(set(ids)) != len(ids):
         raise ReleaseError("invalid_suite", "contracts is a list of 1 to 20 distinct contract ids")
     for cid in ids:
-        if not isinstance(cid, str) or conn.execute("SELECT 1 FROM contracts WHERE id=? AND workspace_id=?", (cid, workspace_id)).fetchone() is None:
+        found = conn.execute("SELECT spec_json FROM contracts WHERE id=? AND workspace_id=?", (cid, workspace_id)).fetchone() if isinstance(cid, str) else None
+        if found is None:
             raise ReleaseError("invalid_suite", "Unknown contract id in suite")
+        if not any(a.get("mandatory", True) for a in json.loads(found["spec_json"])["assertions"]):
+            raise ReleaseError("contract_not_assurance_capable",
+                               "A suite can only pin contracts with at least one mandatory assertion; an informational contract "
+                               "establishes nothing", 422)
     th = {**DEFAULTS, **(spec.get("thresholds") or {})}
     if set(th) - set(DEFAULTS):
         raise ReleaseError("invalid_suite", "Unknown threshold")
@@ -121,10 +126,11 @@ def evidence_set(conn, workspace_id, version):
 
 
 def _stats(conn, workspace_id, contract_row, executions, providers):
-    outcomes, reasons, fails = [], {}, {}
+    outcomes, reasons, fails, evaluations = [], {}, {}, []
     for ex in executions:
         got = cs.evaluate_execution(conn, workspace_id, contract_row, ex["id"], providers)
         outcomes.append(got["verdict"])
+        evaluations.append({"id": got["id"], "execution_id": ex["id"], "result_digest": got["result_digest"]})
         for a in got["result"]["assertions"]:
             if a["status"] == "unknown":
                 reasons[a["reason"]] = reasons.get(a["reason"], 0) + 1
@@ -133,7 +139,8 @@ def _stats(conn, workspace_id, contract_row, executions, providers):
     n = len(outcomes)
     passed, failed, inconclusive = outcomes.count("pass"), outcomes.count("fail"), outcomes.count("inconclusive")
     return {"trials": n, "passed": passed, "failed": failed, "inconclusive": inconclusive,
-            "pass_rate": (passed / n) if n else None, "unknown_reasons": reasons, "failing_assertions": fails}
+            "pass_rate": (passed / n) if n else None, "unknown_reasons": reasons, "failing_assertions": fails,
+            "evaluations": evaluations}
 
 
 def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
@@ -146,6 +153,10 @@ def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
         row = cs.get(conn, workspace_id, pinned["id"])
         if row["digest"] != pinned["digest"]:
             raise ReleaseError("suite_contract_drift", "A pinned contract no longer matches its digest", 409)
+        spec_of = json.loads(row["spec_json"])
+        if not any(a.get("mandatory", True) for a in spec_of["assertions"]):
+            outcome_hits["insufficient"].append(f"{row['name']} v{row['version']}: the contract has no mandatory assertion, so it "
+                                                "cannot establish release assurance")
         cand = _stats(conn, workspace_id, row, cand_exec, providers)
         base = _stats(conn, workspace_id, row, base_exec, providers) if baseline is not None else None
         entry = {"contract": {"id": row["id"], "name": row["name"], "version": row["version"], "digest": row["digest"]},
@@ -167,8 +178,16 @@ def run_check(conn, workspace_id, suite_row, candidate, baseline, providers):
             drop = base["pass_rate"] - cand["pass_rate"]
             if drop > th["max_regression"] + 1e-9:
                 outcome_hits["fail"].append(f"{label}: regression, pass rate {base['pass_rate']:.2f} -> {cand['pass_rate']:.2f}")
-        elif base is not None and base["trials"] < th["min_trials"]:
-            notes.append(f"{label}: baseline has only {base['trials']} finished executions, so no regression comparison was made")
+        elif base is not None:
+            # A regression comparison was explicitly requested. It cannot be skipped and still pass.
+            why = (f"baseline has only {base['trials']} finished executions (need {th['min_trials']})" if base["trials"] < th["min_trials"]
+                   else "baseline executions could not be verified" if base["pass_rate"] is None
+                   else "candidate has no verified pass rate to compare" if cand["pass_rate"] is None else None)
+            if why:
+                outcome_hits["insufficient"].append(f"{label}: regression comparison requested but {why}")
+        if base is not None and base["trials"] >= th["min_trials"] and base["inconclusive"] > th["max_inconclusive"]:
+            outcome_hits["insufficient"].append(f"{label}: baseline has {base['inconclusive']} inconclusive executions "
+                                                f"(allowed {th['max_inconclusive']}), so the comparison is not trustworthy")
         per_contract.append(entry)
     if outcome_hits["fail"]:
         outcome, findings = "fail", outcome_hits["fail"]
@@ -208,6 +227,14 @@ def check_view(conn, row):
     stored report no longer matches its digest."""
     report = json.loads(row["report_json"])
     intact = sha256_json({k: v for k, v in report.items() if k != "report_digest"}) == row["report_digest"]
+    if intact:  # the report names the exact evaluations it was built from; each must still match its own digest
+        for entry in report.get("contracts", []):
+            for side in ("candidate", "baseline"):
+                for ref in ((entry.get(side) or {}).get("evaluations") or []):
+                    stored = conn.execute("SELECT * FROM contract_evaluations WHERE id=? AND workspace_id=?",
+                                          (ref["id"], row["workspace_id"])).fetchone()
+                    if stored is None or not cs.evaluation_intact(stored) or stored["result_digest"] != ref["result_digest"]:
+                        intact = False
     cand = conn.execute("SELECT * FROM agent_versions WHERE id=?", (row["candidate_version_id"],)).fetchone()
     base = conn.execute("SELECT * FROM agent_versions WHERE id=?", (row["baseline_version_id"],)).fetchone() if row["baseline_version_id"] else None
     now_set = {"candidate": evidence_set(conn, row["workspace_id"], cand),

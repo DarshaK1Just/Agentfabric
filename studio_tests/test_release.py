@@ -20,6 +20,7 @@ from .test_contracts import TEST_KEY, StripeDouble, refund_contract
 class ReleaseCase(StudioCase):
     stripe_key = TEST_KEY
 
+    shared_provider_credentials = True  # these tests inject one provider double for the deployment
     def build_providers(self):
         from agentfabric.studio.provider_adapters import load_providers
         self.double = StripeDouble()

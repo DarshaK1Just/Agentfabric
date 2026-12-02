@@ -61,8 +61,34 @@ def _tool_of(event, events):
     return None
 
 
-def failure_point(events):
-    """The earliest reported error (by time, then arrival), or the reported failure of the execution."""
+def verification_failure(conn, execution):
+    """A failure the AGENT never reported: a mandatory contract assertion failed against independent provider evidence.
+
+    Only intact version-2 evaluations count, so a tampered or legacy evaluation cannot raise (or hide) an incident.
+    Returns ``{"type", "message", "tool", "evaluation_id"}`` or None."""
+    import json as _json
+    from .contract_service import evaluation_intact  # imported late: contract_service imports this module
+    rows = conn.execute("SELECT * FROM contract_evaluations WHERE execution_id=? AND workspace_id=? AND verdict='fail' "
+                        "ORDER BY created_at DESC, id DESC", (execution["id"], execution["workspace_id"])).fetchall()
+    for row in rows:
+        if not evaluation_intact(row):
+            continue
+        result = _json.loads(row["result_json"])
+        failing = sorted(a["id"] for a in result["assertions"] if a["status"] == "fail" and a["mandatory"])
+        if not failing:
+            continue
+        contract = conn.execute("SELECT name, spec_json FROM contracts WHERE id=?", (row["contract_id"],)).fetchone()
+        tools = {a["id"]: a.get("tool") for a in _json.loads(contract["spec_json"])["assertions"]} if contract else {}
+        tool = next((tools[f] for f in failing if tools.get(f)), None)
+        name = contract["name"] if contract else result["contract"]["name"]
+        return {"type": "VerificationFailure", "message": f"contract {name}: {', '.join(failing)} failed independent verification",
+                "tool": tool, "evaluation_id": row["id"]}
+    return None
+
+
+def failure_point(events, verification=None):
+    """The earliest reported error (by time, then arrival), the reported failure of the execution, or - when the agent
+    reported nothing wrong - a failure established by independent verification."""
     errors = sorted((e for e in events if e["kind"] == "error"), key=lambda e: (e["occurred_at"], e["seq"]))
     if errors:
         event = errors[0]
@@ -72,10 +98,17 @@ def failure_point(events):
     if finished:
         reason = str(finished["payload"].get("reason") or "execution reported failure")
         return {"event": finished, "type": "ReportedFailure", "message": reason[:500], "tool": None}
+    if verification is not None and events:
+        anchor = next((e for e in reversed(events) if e["kind"] == "execution_finished"), events[-1])
+        return {"event": anchor, "type": "VerificationFailure", "message": verification["message"][:500],
+                "tool": verification["tool"], "evaluation_id": verification["evaluation_id"]}
     return None
 
 
 def classify(point, events):
+    if point["type"] == "VerificationFailure":
+        return "verification", {"rule": "independent_verification_failed", "matched": None, "heuristic": False,
+                                "evaluation_id": point.get("evaluation_id")}
     text = f"{point['type']} {point['message']}"
     for label, pattern in RULES:
         match = pattern.search(text)
@@ -96,7 +129,7 @@ def severity_for(label, tool):
 
 def signature(conn, execution):
     events = load_events(conn, execution["id"])
-    point = failure_point(events)
+    point = failure_point(events, verification_failure(conn, execution))
     if point is None:
         return None
     pattern = normalize_message(point["message"])
@@ -111,8 +144,9 @@ def signature(conn, execution):
 def sync(conn, workspace_id):
     """Idempotently upsert incidents from failed observed executions. User edits (status, owner, severity) are kept;
     a resolved incident that occurs again is reopened because that is a regression, not a new problem."""
-    rows = conn.execute("SELECT * FROM external_executions WHERE workspace_id=? AND status='failed' ORDER BY started_at",
-                        (workspace_id,)).fetchall()
+    rows = conn.execute("SELECT * FROM external_executions WHERE workspace_id=? AND (status='failed' OR id IN ("
+                        "SELECT execution_id FROM contract_evaluations WHERE workspace_id=? AND verdict='fail')) ORDER BY started_at",
+                        (workspace_id, workspace_id)).fetchall()
     known = {r["execution_id"] for r in conn.execute(
         "SELECT ie.execution_id FROM incident_executions ie JOIN incidents i ON i.id=ie.incident_id WHERE i.workspace_id=?",
         (workspace_id,))}
@@ -227,10 +261,14 @@ def hypotheses(conn, incident, point, events, execution):
         "model": "The model's output may have been rejected (limit, filter or format). Inspect the model call that preceded the error.",
         "data": f"The input {tool or 'the agent'} received may reference a missing record or be malformed. Compare the recorded arguments with the source system.",
         "tool": f"{tool or 'The tool'} may have rejected the request because of a business rule or precondition. Inspect the recorded inputs before the call.",
+        "verification": "The agent reported success, but the provider's own record contradicts it. Compare what the agent claimed with the "
+                        "provider's record and with the tool's recorded response: the cause is not known yet.",
         "unknown": "There is not enough information to propose a cause. Add tool-call details to the telemetry.",
     }[label]
     out.append({"id": f"hyp-{label}", "kind": "hypothesis", "confidence": "low", "status": "unconfirmed",
-                "statement": text, "evidence": ref, "basis": "rule-based classification (heuristic)"})
+                "statement": text, "evidence": ref,
+                "basis": "independent verification failure (observed); the cause is a hypothesis" if label == "verification"
+                else "rule-based classification (heuristic)"})
     return out
 
 

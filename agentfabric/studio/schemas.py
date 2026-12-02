@@ -315,6 +315,8 @@ class ExternalExecution(BaseModel):
     head_hash: str
     provenance: Literal["observed_external"]
     chain_verified: bool
+    commitment_version: Optional[int] = None
+    integrity_problems: list[str] = []
     replayable: Literal[False]
     controllable: Literal[False]
     stale: bool
@@ -396,7 +398,7 @@ class EvaluationReport(BaseModel):
 
 
 # ---- incidents and reproduction
-IncidentClass = Literal["authorization", "infrastructure", "model", "data", "tool", "unknown"]
+IncidentClass = Literal["authorization", "infrastructure", "model", "data", "tool", "verification", "unknown"]
 IncidentSeverity = Literal["Critical", "High", "Medium"]
 IncidentStatus = Literal["open", "investigating", "resolved", "ignored"]
 
@@ -544,6 +546,8 @@ class ContractEvaluationView(BaseModel):
     created_at: str
     evidence_digest: str
     evidence_intact: bool
+    result_digest: Optional[str] = None
+    digest_version: int = 1
     result: dict
 
 
@@ -710,3 +714,76 @@ class ReconciliationList(BaseModel):
 class UncertainEffects(BaseModel):
     items: list[dict]
     reconciled: list[ReconciliationView]
+
+
+# ---- encrypted secrets (values are write-only: no response ever contains one)
+class SecretPut(Strict):
+    kind: Literal["stripe_test_key"]
+    value: str = Field(min_length=8, max_length=512)
+
+
+class SecretView(BaseModel):
+    name: str
+    kind: str
+    key_id: str
+    created_at: str
+    updated_at: str
+
+
+class SecretList(BaseModel):
+    items: list[SecretView]
+    configured: bool
+
+
+# ---- mediated effect dispatch
+class DispatchBegin(Strict):
+    op_id: str = Field(min_length=8, max_length=128)
+    job_id: str = Field(max_length=64)
+    worker_id: str = Field(max_length=96)
+    lease_epoch: int = Field(ge=1)
+    tool: str = Field(min_length=1, max_length=64)
+    provider: str = Field(min_length=1, max_length=48)
+    environment: Literal["development", "staging", "production"]
+    args: dict
+    authorization_id: str = Field(max_length=64)
+
+
+class DispatchComplete(Strict):
+    outcome: Literal["succeeded", "failed", "uncertain"]
+    receipt: Optional[dict] = None
+    worker_id: str = Field(max_length=96)
+    lease_epoch: int = Field(ge=1)
+
+
+class DispatchResolve(Strict):
+    outcome: Literal["applied", "not_applied"]
+    evidence: dict
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class EffectIntentView(BaseModel):
+    id: str
+    op_id: str
+    status: Literal["intent", "succeeded", "failed", "not_applied", "uncertain"]
+    tool: str
+    provider: str
+    environment: str
+    request_digest: str
+    idempotency_key: str
+    job_id: str
+    lease_epoch: int
+    attempts: int
+    stale_completion: bool
+    receipt: Optional[dict] = None
+    resolution: Optional[dict] = None
+    created_at: str
+    completed_at: Optional[str] = None
+
+
+class DispatchDecision(BaseModel):
+    decision: Literal["dispatch", "replay"]
+    intent: EffectIntentView
+
+
+class EffectIntentList(BaseModel):
+    items: list[EffectIntentView]
