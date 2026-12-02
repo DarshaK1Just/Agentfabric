@@ -386,6 +386,118 @@ class GoBridgeTests(RunnerCase):
                 ).fetchone()[0],
                 "succeeded",
             )
+            # Lose authoritative permission only AFTER real Docker reports the workload running.
+            # Cancellation, lease expiry and deadline expiry all cancel the SAME Go identity.
+            from agentfabric.studio import jobs
+            from agentfabric.studio._go.sandbox import Limits
+
+            slow_code = "import time\ndef run(ctx):\n    time.sleep(15)\n    return {'done': True}\n"
+            for loss in ("cancel", "lease", "deadline"):
+                with self.subTest(authority_loss=loss):
+                    _, claim = self.new_job("loss-" + loss)
+                    losing = GoBridge(
+                        url,
+                        self.op_key,
+                        self.token(claim),
+                        self.workspace,
+                        {
+                            "job_id": claim["id"],
+                            "worker_id": claim["lease_owner"],
+                            "lease_epoch": claim["lease_epoch"],
+                        },
+                        sock,
+                        health["instance_id"],
+                        image,
+                    )
+                    slow_args = losing.workload_identity(slow_code, {})
+                    allowed, _ = actions.create_request(
+                        self.conn,
+                        Principal(self.workspace, "bridge-test", "operator"),
+                        policy,
+                        "execute_harness",
+                        "staging",
+                        slow_args,
+                        claim["id"],
+                        uuid.uuid4().hex,
+                        "go_runner",
+                    )
+                    submitted = []
+
+                    def revoke_after_real_start(client, request):
+                        response = submit(client, request)
+                        submitted.append(request["execution_id"])
+                        name = response["record"]["container_name"]
+                        running = False
+                        until = time.monotonic() + 5
+                        while time.monotonic() < until:
+                            probe = subprocess.run(
+                                [
+                                    "docker",
+                                    "inspect",
+                                    "--format",
+                                    "{{.State.Running}}",
+                                    name,
+                                ],
+                                capture_output=True,
+                                text=True,
+                                timeout=2,
+                            )
+                            if probe.returncode == 0 and probe.stdout.strip() == "true":
+                                running = True
+                                break
+                            time.sleep(0.02)
+                        self.assertTrue(
+                            running,
+                            "test must revoke authority during actual execution",
+                        )
+                        if loss == "cancel":
+                            jobs.cancel(self.conn, self.workspace, claim["id"])
+                        elif loss == "lease":
+                            self.conn.execute(
+                                "UPDATE jobs SET lease_expires_ts=0 WHERE id=?",
+                                (claim["id"],),
+                            )
+                        else:
+                            self.conn.execute(
+                                "UPDATE jobs SET deadline_ts=0 WHERE id=?",
+                                (claim["id"],),
+                            )
+                        return response
+
+                    with patch.object(Transport, "submit", new=revoke_after_real_start):
+                        with self.assertRaises(BridgeUncertain):
+                            losing.execute(
+                                slow_code,
+                                {},
+                                {
+                                    **operation,
+                                    "op_id": "loss-" + loss,
+                                    "args": slow_args,
+                                    "authorization_id": allowed["id"],
+                                },
+                                deadline_seconds=60,
+                                limits=Limits(timeout_s=20),
+                            )
+                    self.assertEqual(len(submitted), 1)
+                    until = time.monotonic() + 10
+                    while time.monotonic() < until:
+                        stopped = local.get(submitted[0])["record"]
+                        if stopped["status"] not in ("accepted", "running"):
+                            break
+                        time.sleep(0.02)
+                    self.assertIn(stopped["status"], ("cancelled", "uncertain"))
+                    self.assertEqual(
+                        self.conn.execute(
+                            "SELECT COUNT(*) FROM registered_artifacts WHERE job_id=?",
+                            (claim["id"],),
+                        ).fetchone()[0],
+                        0,
+                    )
+                    # Resolve only the test queue row, never the external intent/effect, to avoid reclaiming it in another subcase.
+                    self.conn.execute(
+                        "UPDATE jobs SET status='failed', lease_owner=NULL WHERE id=?",
+                        (claim["id"],),
+                    )
             # Download is workspace-scoped and rechecks actual stored bytes.
             _, other_key, _ = self.make_workspace("other-download")
             self.assertEqual(

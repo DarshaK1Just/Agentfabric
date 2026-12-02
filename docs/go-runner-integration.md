@@ -55,3 +55,9 @@ procedure when rolling back to older backend schemas. Never reset Go identities,
 create a new operation ID, or bypass policy to force progress.
 
 The separately packaged external-binary gate is documented in `integration/go_runner_tests/README.md`. Backend-only CI is not cross-repository Go acceptance.
+
+The external contract campaign also revokes cancellation/lease/deadline authority
+only after Docker reports the workload running. It verifies cancellation of the
+original execution identity, zero successful artifact publications and retained
+uncertainty rather than redispatch. This healthy-daemon test does not establish
+stalled real-daemon behavior or independent Codex 2 acceptance.
