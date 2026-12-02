@@ -53,3 +53,5 @@ history. Select the Python path only for genuinely new work after reconciliation
 No schema down-migration is added; use the existing encrypted backup/restore
 procedure when rolling back to older backend schemas. Never reset Go identities,
 create a new operation ID, or bypass policy to force progress.
+
+The separately packaged external-binary gate is documented in `integration/go_runner_tests/README.md`. Backend-only CI is not cross-repository Go acceptance.

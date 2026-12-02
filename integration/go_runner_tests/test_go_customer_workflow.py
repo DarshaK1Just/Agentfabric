@@ -9,8 +9,8 @@ import sys
 import tempfile
 import time
 import httpx
-from .test_customer_workflow import CustomerWorkflowTests
-from .test_runner_protocol import SECRET
+from studio_tests.test_customer_workflow import CustomerWorkflowTests
+from studio_tests.test_runner_protocol import SECRET
 from agentfabric.studio import actions
 from agentfabric.studio.api import create_app
 from fastapi.testclient import TestClient
