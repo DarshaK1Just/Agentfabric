@@ -98,12 +98,24 @@ def cmd_migrate_to_postgres(args):
 
 
 def cmd_backup(args):
-    from .backup import BackupError, create_backup
+    import shutil
+    import tempfile
+    from .backup import BackupError, create_backup, encrypt_backup
     from .db import connect
     settings = _settings(args)
     conn = connect(settings.control_db, settings=settings)
     try:
-        print(json.dumps(create_backup(conn, settings, args.to)))
+        if args.encrypt:  # the plaintext directory exists only briefly, 0700, beside the data directory, and is always removed
+            scratch = tempfile.mkdtemp(dir=settings.data_dir, prefix=".backup-")
+            try:
+                report = create_backup(conn, settings, Path(scratch) / "backup")
+                encrypt_backup(Path(scratch) / "backup", args.to, os.environ.get("AGENTFABRIC_BACKUP_KEYS", ""))
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            report["encrypted"] = True
+        else:
+            report = create_backup(conn, settings, args.to)
+        print(json.dumps(report))
     except BackupError as exc:
         print(f"backup failed: {exc}", file=sys.stderr)
         return 1
@@ -113,9 +125,18 @@ def cmd_backup(args):
 
 
 def cmd_verify_backup(args):
-    from .backup import BackupError, verify_backup
+    import shutil
+    import tempfile
+    from .backup import BackupError, decrypt_backup, verify_backup
     try:
-        problems = verify_backup(args.path)
+        if Path(args.path).is_file():
+            scratch = tempfile.mkdtemp(prefix=".verify-")
+            try:
+                problems = verify_backup(decrypt_backup(args.path, Path(scratch) / "plain", os.environ.get("AGENTFABRIC_BACKUP_KEYS", "")))
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+        else:
+            problems = verify_backup(args.path)
     except BackupError as exc:
         problems = [str(exc)]
     print(json.dumps({"ok": not problems, "problems": problems}))
@@ -123,10 +144,20 @@ def cmd_verify_backup(args):
 
 
 def cmd_restore(args):
-    from .backup import BackupError, restore_backup
+    import shutil
+    import tempfile
+    from .backup import BackupError, decrypt_backup, restore_backup
     settings = _settings(args)
     try:
-        print(json.dumps(restore_backup(args.path, settings)))
+        if Path(args.path).is_file():
+            scratch = tempfile.mkdtemp(dir=settings.data_dir, prefix=".restore-")
+            try:
+                source = decrypt_backup(args.path, Path(scratch) / "plain", os.environ.get("AGENTFABRIC_BACKUP_KEYS", ""))
+                print(json.dumps(restore_backup(source, settings)))
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+        else:
+            print(json.dumps(restore_backup(args.path, settings)))
     except BackupError as exc:
         print(f"restore refused or failed (target left unchanged): {exc}", file=sys.stderr)
         return 1
@@ -251,6 +282,7 @@ def main(argv=None):
     mig.add_argument("--data-dir")
     bk = sub.add_parser("backup")
     bk.add_argument("--to", required=True)
+    bk.add_argument("--encrypt", action="store_true", help="write ONE encrypted file (key: AGENTFABRIC_BACKUP_KEYS)")
     bk.add_argument("--data-dir")
     vb = sub.add_parser("verify-backup")
     vb.add_argument("path")

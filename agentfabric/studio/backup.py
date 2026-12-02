@@ -236,3 +236,100 @@ def seal_legacy_runs(conn, settings):
                      (sha, size, json.dumps(manifest, sort_keys=True), row["id"]))
         done += 1
     return {"sealed": done, "skipped_no_files": skipped}
+
+
+# ------------------------------------------------------------------------------------------------ encrypted backups
+ENC_MAGIC = b"AFBK1\n"
+ENC_CHUNK = 1024 * 1024
+
+
+def _backup_keys(spec):
+    from .vault import VaultError, parse_keys
+    keys = parse_keys(spec)
+    if not keys:
+        raise BackupError("set AGENTFABRIC_BACKUP_KEYS to '<id>:<base64 of 32 bytes>' (python -m agentfabric.studio generate-secret-key)")
+    return keys
+
+
+def encrypt_backup(src_dir, dest_file, keys_spec):
+    """Seal a backup directory into ONE authenticated-encrypted file (AES-256-GCM, 1 MiB chunks).
+
+    Each chunk's nonce is unique and its associated data binds the file header, the chunk index and a final-chunk flag, so a
+    modified, reordered, duplicated or TRUNCATED file fails authentication instead of decrypting to something shorter.
+    The key never touches the file; only its id does, so keys can rotate (new backups use the first key, old ones stay readable)."""
+    import hashlib
+    import tarfile
+    import tempfile
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key_id, key = _backup_keys(keys_spec)[0]
+    salt = os.urandom(16)
+    header = ENC_MAGIC + json.dumps({"key_id": key_id, "salt": salt.hex(), "chunk": ENC_CHUNK}, sort_keys=True).encode() + b"\n"
+    aead = AESGCM(hashlib.sha256(b"agentfabric.backup/1|" + key + salt).digest())
+    with tempfile.TemporaryFile() as plain:
+        with tarfile.open(fileobj=plain, mode="w") as tar:
+            tar.add(src_dir, arcname="backup")
+        plain.seek(0)
+        fd = os.open(dest_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(header)
+            index, chunk = 0, plain.read(ENC_CHUNK)
+            while True:
+                following = plain.read(ENC_CHUNK)
+                final = not following
+                nonce = os.urandom(12)
+                out.write(len(chunk).to_bytes(4, "big") + nonce + aead.encrypt(nonce, chunk, header + index.to_bytes(8, "big") + (b"F" if final else b"M")))
+                if final:
+                    break
+                index, chunk = index + 1, following
+            out.flush()
+            os.fsync(out.fileno())
+
+
+def decrypt_backup(src_file, dest_dir, keys_spec):
+    """Decrypt into ``dest_dir`` (must not exist). Any failure leaves nothing behind and raises BackupError."""
+    import hashlib
+    import tarfile
+    import tempfile
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    keys = dict(_backup_keys(keys_spec))
+    with open(src_file, "rb") as handle:
+        if handle.readline() != ENC_MAGIC:
+            raise BackupError("not an encrypted AgentFabric backup")
+        meta_line = handle.readline()
+        header = ENC_MAGIC + meta_line
+        try:
+            meta = json.loads(meta_line)
+            key = keys[meta["key_id"]]
+        except (ValueError, KeyError):
+            raise BackupError("the key that encrypted this backup is not configured") from None
+        aead = AESGCM(hashlib.sha256(b"agentfabric.backup/1|" + key + bytes.fromhex(meta["salt"])).digest())
+        with tempfile.TemporaryFile() as plain:
+            index = 0
+            while True:
+                prefix = handle.read(4)
+                if len(prefix) < 4:
+                    raise BackupError("the encrypted backup is truncated")
+                size = int.from_bytes(prefix, "big")
+                nonce, blob = handle.read(12), handle.read(size + 16)
+                if len(nonce) < 12 or len(blob) < size + 16:
+                    raise BackupError("the encrypted backup is truncated")
+                at_end = handle.read(1) == b""
+                if not at_end:
+                    handle.seek(-1, 1)
+                try:
+                    plain.write(aead.decrypt(nonce, blob, header + index.to_bytes(8, "big") + (b"F" if at_end else b"M")))
+                except InvalidTag:
+                    raise BackupError("the encrypted backup failed authentication (altered, truncated or wrong key)") from None
+                if at_end:
+                    break
+                index += 1
+            plain.seek(0)
+            dest = Path(dest_dir)
+            dest.mkdir(parents=True, mode=0o700)
+            with tarfile.open(fileobj=plain, mode="r") as tar:
+                for member in tar.getmembers():
+                    if not (member.isfile() or member.isdir()) or member.name.startswith("/") or ".." in Path(member.name).parts:
+                        raise BackupError("unsafe entry in backup archive")
+                tar.extractall(dest, filter="data")
+    return dest / "backup"
