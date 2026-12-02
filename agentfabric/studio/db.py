@@ -230,6 +230,13 @@ MIGRATIONS = [
     ALTER TABLE runs ADD COLUMN bundle_manifest_json TEXT;
     CREATE INDEX runs_bundle ON runs(workspace_id, bundle_sha256);
     """,
+    # --- 9: encrypted per-workspace secrets (AES-GCM ciphertext only; master keys live in the environment)
+    """
+    CREATE TABLE workspace_secrets(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL,
+        kind TEXT NOT NULL, key_id TEXT NOT NULL, ciphertext TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(workspace_id, name));
+    """,
 ]
 
 

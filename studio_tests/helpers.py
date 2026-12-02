@@ -53,6 +53,7 @@ HAVE_STUDIO = all(has_module(m) for m in ("fastapi", "uvicorn", "httpx", "pydant
 HAVE_OTEL = has_module("opentelemetry") and has_module("opentelemetry.sdk") and \
     has_module("opentelemetry.exporter.otlp.proto.http")
 studio_required = requires(lambda: HAVE_STUDIO, "install requirements-studio.lock")
+secrets_required = requires(lambda: has_module("cryptography"), "install requirements-secrets.lock")
 langgraph_required = requires(lambda: has_module("langgraph") and has_module("langchain_core"), "install requirements-langgraph-test.lock")
 otel_required = requires(lambda: HAVE_STUDIO and HAVE_OTEL, "install requirements-otel-test.lock")
 
@@ -78,6 +79,9 @@ class StudioCase(unittest.TestCase):
     runner_timeout = 20.0
     max_active_jobs = 500
     force_postgres = False
+    rate_limits = ""
+    quotas = ""
+    secret_keys = ""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -88,7 +92,7 @@ class StudioCase(unittest.TestCase):
         self.settings = Settings(artifact_store=self.artifact_store_url, data_dir=self.data_dir, lease_seconds=self.lease_seconds, poll_interval=0.05,
                                  max_attempts=self.max_attempts, runner=self.runner,
                                  runner_timeout=self.runner_timeout, max_active_jobs=self.max_active_jobs,
-                                 database_url=self.database_url)
+                                 database_url=self.database_url, rate_limits=self.rate_limits, quotas=self.quotas, secret_keys=self.secret_keys)
         self.conn = open_db(self.settings)
         self.addCleanup(self.conn.close)
         self.workspace, self.op_key, self.viewer_key = self.make_workspace("demo")

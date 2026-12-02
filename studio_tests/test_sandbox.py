@@ -257,9 +257,13 @@ class SandboxLifecycleTests(unittest.TestCase):
         script = (
             "from agentfabric.studio.sandbox import DockerSandbox, Limits\n"
             "DockerSandbox.reap_grace_s = 1.0\n"
-            "DockerSandbox().run('def run(ctx):\\n    while True:\\n        pass\\n', {}, Limits(timeout_s=3, memory_mb=64, pids=16))\n")
+            "s = DockerSandbox()\n"
+            "s.available()  # the one-time isolation self-test runs (and its canary container is removed) BEFORE the hostile run\n"
+            "print('ready', flush=True)\n"
+            "s.run('def run(ctx):\\n    while True:\\n        pass\\n', {}, Limits(timeout_s=3, memory_mb=64, pids=16))\n")
         controller = subprocess.Popen([sys.executable, "-c", script], cwd=ROOT, env=dict(os.environ, PYTHONPATH=str(ROOT)),
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.assertEqual(controller.stdout.readline().strip(), "ready")
         deadline = time.time() + 20
         while not self.labelled() and time.time() < deadline:
             time.sleep(0.1)

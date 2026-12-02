@@ -86,8 +86,11 @@ class DisabledSandbox:
         return 0
 
 
-def attest(info, limits, image):
-    """Facts about the container read from the Docker daemon (the host), not reported by the harness."""
+def attest(info, limits, image, image_id=None):
+    """Facts about the container read from the Docker daemon (the host), not reported by the harness.
+
+    ``image_id`` is the immutable image identity the controller resolved before creating the container; the daemon's own
+    record of the container's image (``.Image``) must equal it, so a retagged or swapped image cannot pass as the pinned one."""
     host, config = info.get("HostConfig", {}), info.get("Config", {})
     mounts = info.get("Mounts") or []
     checks = {
@@ -102,6 +105,7 @@ def attest(info, limits, image):
         "mounts_read_only": all(not m.get("RW", True) for m in mounts if m.get("Type") == "bind"),
         "no_docker_socket": all("docker.sock" not in str(m.get("Source", "")) for m in mounts),
         "expected_image": config.get("Image") == image,
+        "image_identity": image_id is not None and info.get("Image") == image_id,
     }
     return {"attested": all(checks.values()), "checks": checks}
 
@@ -110,23 +114,62 @@ class DockerSandbox:
     mode = "docker"
     reap_grace_s = REAP_GRACE_S
 
-    def __init__(self, image=DEFAULT_IMAGE, docker="docker", max_concurrent=4, lock_dir=None):
+    SELF_TEST_TTL_S = 600.0
+    _SELF_TESTS = {}  # (docker, image id) -> (when, result), shared by every instance in the process
+    CANARY = "def run(ctx):\n    return {'canary': True}\n"
+
+    def __init__(self, image=DEFAULT_IMAGE, docker="docker", max_concurrent=4, lock_dir=None, pinned_id=None):
         self.image, self.docker, self.max_concurrent = image, docker, max_concurrent
+        self.pinned_id = pinned_id or None
+        self.image_id = None  # the immutable identity containers are created FROM (never the mutable tag)
         self.lock_path = Path(lock_dir or tempfile.gettempdir()) / "agentfabric-runner.lock"
         self._checked_at, self._status = 0.0, (False, "not checked")
+        self._self_test = (False, "not tested")
+        self._in_self_test = False
 
     # ---------------------------------------------------------------- availability and housekeeping
     def available(self):
         if time.time() - self._checked_at < 15:
             return self._status
         try:
-            probe = subprocess.run([self.docker, "image", "inspect", self.image], capture_output=True, timeout=15)
-            self._status = (True, "ok") if probe.returncode == 0 else (
-                False, f"runner image {self.image} is not built (run scripts/build-runner-image.sh)")
+            probe = subprocess.run([self.docker, "image", "inspect", "-f", "{{.Id}}", self.image], capture_output=True,
+                                   text=True, timeout=15)
+            if probe.returncode != 0:
+                self.image_id, self._status = None, (False, f"runner image {self.image} is not built (run scripts/build-runner-image.sh)")
+            elif self.pinned_id and probe.stdout.strip() != self.pinned_id:
+                self.image_id = None
+                self._status = (False, "the runner image does not match the pinned image identity (it was rebuilt or replaced)")
+            else:
+                self.image_id = probe.stdout.strip()
+                self._status = self._verified_isolation()
         except (OSError, subprocess.SubprocessError):
-            self._status = (False, "Docker is not available to this worker")
+            self.image_id, self._status = None, (False, "Docker is not available to this worker")
         self._checked_at = time.time()
         return self._status
+
+    def _verified_isolation(self):
+        """Arbitrary customer code is enabled only after a canary run proves, from the HOST's view of the container,
+        that every isolation property holds. Re-proved every SELF_TEST_TTL_S seconds and whenever the image identity changes."""
+        if self._in_self_test:
+            return True, "self-test in progress"
+        cached = self._SELF_TESTS.get((self.docker, self.image_id))
+        if cached and time.time() - cached[0] < self.SELF_TEST_TTL_S and cached[1][0]:
+            return cached[1]  # only SUCCESS is cached: a failed boundary is re-tested every time it is asked about
+        self._in_self_test = True
+        try:
+            result = self.run(self.CANARY, {"tool_responses": []}, Limits(memory_mb=64, pids=16, timeout_s=15.0, cpus=0.5))
+            failed = sorted(k for k, v in result.attestation["checks"].items() if not v)
+            if failed or result.exit_code != 0 or result.payload is None:
+                self._self_test = (False, "isolation self-test failed: " + (", ".join(failed) or "the canary did not complete"))
+            else:
+                self._self_test = (True, "ok")
+        except (SandboxUnavailable, SandboxBusy, OSError, subprocess.SubprocessError) as exc:
+            self._self_test = (False, f"isolation self-test could not run: {type(exc).__name__}")
+        finally:
+            self._in_self_test = False
+        if self._self_test[0]:
+            self._SELF_TESTS[(self.docker, self.image_id)] = (time.time(), self._self_test)
+        return self._self_test
 
     def _labelled(self):
         out = subprocess.run([self.docker, "ps", "-a", "--filter", f"label={LABEL}", "--format", "{{.Names}}|{{.State}}"],
@@ -158,7 +201,7 @@ class DockerSandbox:
             "--cpus", str(limits.cpus), "--pids-limit", str(limits.pids),
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
             "--log-driver", "none", "--stop-timeout", "1", "--ulimit", "nofile=64:64", "--ulimit", "fsize=1048576",
-            "-v", f"{workdir}:/work:ro", self.image,
+            "-v", f"{workdir}:/work:ro", self.image_id or self.image,
         ]
 
     def _create_under_cap(self, name, workdir, limits):
@@ -177,9 +220,12 @@ class DockerSandbox:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
     def run(self, harness_code, fixtures, limits=Limits()):
-        ok, reason = self.available()
-        if not ok:
-            raise SandboxUnavailable(reason)
+        if not self._in_self_test:
+            ok, reason = self.available()
+            if not ok:
+                raise SandboxUnavailable(reason)
+        if not self.image_id:
+            raise SandboxUnavailable("the runner image identity is not resolved")
         self.reap()
         name = f"afrun-{uuid.uuid4().hex[:12]}"
         started = time.time()
@@ -239,7 +285,7 @@ class DockerSandbox:
             if line.startswith(MARK):
                 try:
                     payload = json.loads(line[len(MARK):])
-                except ValueError:
+                except (ValueError, RecursionError):  # hostile output: malformed, or nested deep enough to exhaust the parser
                     payload = None
                 break
         state = info.get("State", {})
@@ -247,8 +293,8 @@ class DockerSandbox:
             exit_code=state.get("ExitCode", proc.returncode), timed_out=timed_out, oom_killed=state.get("OOMKilled", False),
             output_truncated=flags["truncated"], stdout_tail=stdout[-2000:],
             stderr_tail=buffers["err"].decode("utf-8", "replace")[-2000:], payload=payload,
-            duration_ms=int((time.time() - started) * 1000), attestation=attest(info, limits, self.image),
-            isolation={"backend": "docker", "image": self.image, "network": "none", "read_only_rootfs": True,
+            duration_ms=int((time.time() - started) * 1000), attestation=attest(info, limits, self.image_id, self.image_id),
+            isolation={"backend": "docker", "image": self.image, "image_id": self.image_id, "network": "none", "read_only_rootfs": True,
                        "capabilities": "none", "no_new_privileges": True, "user": "65534", "memory_mb": limits.memory_mb,
                        "pids": limits.pids, "cpus": limits.cpus, "timeout_s": limits.timeout_s,
                        "mounts": "harness and fixtures read-only", "environment": "empty"})
@@ -279,8 +325,16 @@ class DockerSandbox:
                 continue
 
 
+_SANDBOXES = {}
+
+
 def get_sandbox(settings):
+    """One sandbox object per configuration, so its availability and self-test results are cached across calls."""
     if settings.runner == "docker":
-        return DockerSandbox(settings.runner_image, max_concurrent=settings.runner_max_concurrent,
-                             lock_dir=settings.data_dir if settings.data_dir.exists() else None)
+        key = (settings.runner_image, settings.runner_image_id, settings.runner_max_concurrent, str(settings.data_dir))
+        if key not in _SANDBOXES:
+            _SANDBOXES[key] = DockerSandbox(settings.runner_image, max_concurrent=settings.runner_max_concurrent,
+                                            lock_dir=settings.data_dir if settings.data_dir.exists() else None,
+                                            pinned_id=settings.runner_image_id)
+        return _SANDBOXES[key]
     return DisabledSandbox()

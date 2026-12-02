@@ -4227,6 +4227,82 @@
         "title": "ScenarioRunRequest",
         "type": "object"
       },
+      "SecretList": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecretView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "configured"
+        ],
+        "title": "SecretList",
+        "type": "object"
+      },
+      "SecretPut": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "stripe_test_key",
+            "title": "Kind",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 512,
+            "minLength": 8,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "SecretPut",
+        "type": "object"
+      },
+      "SecretView": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "key_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SecretView",
+        "type": "object"
+      },
       "SuiteCreate": {
         "additionalProperties": false,
         "properties": {
@@ -7316,6 +7392,114 @@
         "summary": "Scenarios",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/v1/secrets": {
+      "get": {
+        "description": "Names and metadata only. A secret's value can be written but never read back.",
+        "operationId": "list_secrets_v1_secrets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Secrets",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/secrets/{name}": {
+      "delete": {
+        "operationId": "delete_secret_v1_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Secret",
+        "tags": [
+          "secrets"
+        ]
+      },
+      "put": {
+        "description": "Create or replace an encrypted secret. Needs the ``secrets`` permission (granted only by the host CLI).",
+        "operationId": "put_secret_v1_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Secret",
+        "tags": [
+          "secrets"
         ]
       }
     },

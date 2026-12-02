@@ -25,7 +25,7 @@ class AuthError(Exception):
         self.status = status
 
 
-PERMISSIONS = frozenset({"reconcile", "approve"})
+PERMISSIONS = frozenset({"reconcile", "approve", "secrets"})
 
 
 @dataclass(frozen=True)
