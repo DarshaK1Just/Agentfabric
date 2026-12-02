@@ -266,6 +266,20 @@ MIGRATIONS = [
     """
     CREATE TABLE rate_buckets(bucket TEXT PRIMARY KEY, tokens REAL NOT NULL, updated_ts REAL NOT NULL);
     """,
+    # --- 14: authorization bound to provider and execution; attempt identity and history; immutable job deadline
+    """
+    ALTER TABLE action_requests ADD COLUMN provider TEXT;
+    ALTER TABLE jobs ADD COLUMN deadline_ts REAL;
+    ALTER TABLE effect_intents ADD COLUMN current_attempt_id TEXT;
+    ALTER TABLE effect_intents ADD COLUMN review_required INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE effect_attempts(
+        id TEXT PRIMARY KEY, intent_id TEXT NOT NULL REFERENCES effect_intents(id), attempt_no INTEGER NOT NULL,
+        job_id TEXT NOT NULL, worker_id TEXT NOT NULL, lease_epoch INTEGER NOT NULL, incarnation TEXT,
+        authorization_id TEXT NOT NULL, policy_digest TEXT, rule_id TEXT, requested_by TEXT,
+        status TEXT NOT NULL CHECK(status IN ('intent','succeeded','failed','uncertain')),
+        receipt_json TEXT, stale_completion INTEGER NOT NULL DEFAULT 0, late_completion INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL, completed_at TEXT, UNIQUE(intent_id, attempt_no));
+    """,
 ]
 
 
@@ -393,6 +407,31 @@ def epoch_sql(conn):
     if is_postgres(conn):
         return "EXTRACT(EPOCH FROM clock_timestamp())::double precision"
     return "((julianday('now') - 2440587.5) * 86400.0)"
+
+
+_PROCESS_LOCKS, _PROCESS_LOCKS_GUARD = {}, __import__("threading").Lock()
+
+
+def hold_lock(conn, key):
+    """Hold a named lock until ``release_locks(conn)``: a PostgreSQL session advisory lock (across processes) or, on SQLite, a
+    process lock. Used to make a quota check and the insert it guards one atomic step per workspace and resource."""
+    if is_postgres(conn):
+        conn.execute("SELECT pg_advisory_lock(hashtext(?))", (key,))
+    else:
+        with _PROCESS_LOCKS_GUARD:
+            lock = _PROCESS_LOCKS.setdefault(key, __import__("threading").RLock())
+        lock.acquire()
+        conn.held = list(getattr(conn, "held", None) or []) + [lock]
+    return conn
+
+
+def release_locks(conn):
+    if is_postgres(conn):
+        conn.execute("SELECT pg_advisory_unlock_all()")
+    else:
+        for lock in reversed(getattr(conn, "held", None) or []):
+            lock.release()
+        conn.held = []
 
 
 def for_update(conn):

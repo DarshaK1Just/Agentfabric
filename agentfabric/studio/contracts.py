@@ -114,6 +114,15 @@ def validate_contract(spec):
                 _bad(f"{where}: provider is required")
             if not isinstance(a.get("object"), str) or not re.fullmatch(r"[a-z_]{1,32}", a["object"]):
                 _bad(f"{where}: object is required (for example 'refund')")
+        if kind in ("provider_state", "claim_matches_provider", "receipt") and "authority" in a:
+            binds = a["authority"]
+            if not isinstance(binds, list) or not 1 <= len(binds) <= 5:
+                _bad(f"{where}: authority is a list of 1 to 5 bindings")
+            for bind in binds:
+                if not isinstance(bind, dict) or set(bind) != {"path", "ref"}:
+                    _bad(f"{where}: an authority binding is {{path, ref}}")
+                _path(bind["path"], where)
+                _path(bind["ref"], where)
         if kind == "provider_state":
             _identity(a, where)
             _check_condition(a.get("where"), where)
@@ -346,8 +355,9 @@ class Reader:
             except Exception as exc:  # an adapter bug must degrade to unknown, never to pass or fail
                 outcome = {"status": "unavailable", "reason": f"adapter_error:{type(exc).__name__}", "data": None}
         self.cache[key] = outcome
+        identity = getattr(provider, "identity", None)
         self.reads.append({"key": list(key), "status": outcome["status"], "reason": outcome.get("reason"),
-                           "digest": sha256_json(outcome.get("data"))})
+                           "digest": sha256_json(outcome.get("data")), "provider_identity": identity() if callable(identity) else None})
         return outcome
 
 
@@ -502,6 +512,16 @@ def _provider_assertion(a, bundle, reader):
     if got["status"] != "ok":
         return _res(a, UNKNOWN, None, None, got["reason"])
     data = got["data"]
+    # Object authority: the object the provider returned must be the one THIS request is about (same payment intent, customer,
+    # ...). Without it, any id the credential can read (another customer's, another tenant's) could "verify" a claim.
+    for bind in a.get("authority", []):
+        expected = lookup(_context(bundle), bind["ref"])
+        actual = lookup(data, bind["path"])
+        if expected is _MISSING or expected is None or actual is _MISSING:
+            return _res(a, UNKNOWN, None, None, "authority_binding_unresolved", source="independent")
+        if str(actual) != str(expected):
+            return _res(a, FAIL, {"bound_to": _safe(expected)}, {"object_says": _safe(actual)}, "object_not_bound_to_request",
+                        source="independent")
     if kind == "provider_state":
         cond = a["where"]
         verdict = compare(cond["op"], lookup(data, cond["path"]), _resolve(cond.get("value"), bundle))

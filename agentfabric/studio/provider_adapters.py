@@ -10,6 +10,7 @@ Adapters:
                       credential cannot be used even by mistake. Without a configured test key it reports itself
                       as ``blocked``; it never fabricates a result.
 """
+import hashlib
 import json
 import os
 import re
@@ -42,9 +43,14 @@ class LedgerProvider:
     """An effect ledger opened read-only. ``object`` is always ``effect``."""
 
     kind = "ledger"
+    absence_conclusive = True  # a local, synchronously committed ledger indexed by effect key
 
-    def __init__(self, path):
+    def __init__(self, path, grants=None):
         self.path = str(path)
+        self.grants = frozenset(grants or ())  # workspace NAMES allowed to read this ledger; empty = no workspace
+
+    def identity(self):
+        return {"kind": self.kind, "access": "workspace_grant", "grants": sorted(self.grants)}
 
     def status(self):
         return {"kind": self.kind, "state": "ready" if os.path.exists(self.path) else "blocked",
@@ -94,6 +100,12 @@ class StripeTestProvider:
         self.api_key, self.base_url, self.timeout = api_key, base_url.rstrip("/"), timeout
         self.no_key_reason = no_key_reason
 
+    def identity(self):
+        """Which credential and environment produced a read. Recorded in the evidence, so a verdict says whose key saw what."""
+        key = self.api_key or ""
+        return {"kind": self.kind, "mode": "test",
+                "credential": hashlib.sha256(("agentfabric.cred|" + key).encode()).hexdigest()[:16] if key else None}
+
     def status(self):
         if not self.api_key:
             return {"kind": self.kind, "state": "blocked", "mode": "test",
@@ -115,7 +127,12 @@ class StripeTestProvider:
             "Authorization": "Bearer " + self.api_key, "Stripe-Version": "2024-06-20", "User-Agent": "agentfabric-verifier"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as response:
-                return ok(json.loads(response.read(2_000_000)))
+                data = json.loads(response.read(2_000_000))
+            objects = data.get("data", []) if isinstance(data, dict) and isinstance(data.get("data"), list) else [data]
+            if any(isinstance(o, dict) and o.get("livemode") is True for o in objects):
+                # A test-mode credential must never be used to vouch for a live-mode object (environment confusion).
+                return unavailable("provider_object_environment_mismatch")
+            return ok(data)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return missing()
@@ -145,11 +162,15 @@ def load_providers(env=None, ledgers=None):
     """Providers available to this deployment. Ledgers come from code (tests, native scenarios); Stripe from env."""
     env = os.environ if env is None else env
     configured = {}
+    grants = {}
     for item in filter(None, (env.get("AGENTFABRIC_LEDGERS") or "").split(",")):
-        name, _, path = item.partition("=")
+        # name=path@workspace[+workspace...]: a ledger is readable ONLY by the workspaces named after '@'
+        name, _, rest = item.partition("=")
+        path, _, who = rest.partition("@")
         if re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", name) and path:
             configured[name] = path
-    found = {name: LedgerProvider(path) for name, path in {**configured, **(ledgers or {})}.items()}
+            grants[name] = [w for w in who.split("+") if w]
+    found = {name: LedgerProvider(path, grants.get(name)) for name, path in {**configured, **(ledgers or {})}.items()}
     found["stripe"] = StripeTestProvider(env.get("AGENTFABRIC_STRIPE_TEST_KEY") or None,
                                          env.get("AGENTFABRIC_STRIPE_BASE_URL") or STRIPE_BASE)
     return found

@@ -40,6 +40,7 @@ class Settings:
     secret_keys: str = ""
     shared_provider_credentials: bool = False
     rate_limit_mode: str = "process"
+    dispatch_quiescence_seconds: float = 300.0
 
     @property
     def control_db(self):
@@ -84,6 +85,7 @@ def load_settings(env=None):
         rate_limits=env.get("AGENTFABRIC_RATE_LIMITS", "").strip(),
         quotas=env.get("AGENTFABRIC_QUOTAS", "").strip(),
         secret_keys=env.get("AGENTFABRIC_SECRET_KEYS", "").strip(),
+        dispatch_quiescence_seconds=float(env.get("AGENTFABRIC_DISPATCH_QUIESCENCE_SECONDS", "300")),
         rate_limit_mode=env.get("AGENTFABRIC_RATE_LIMIT_MODE", "process").strip().lower(),
         shared_provider_credentials=env.get("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS", "0") == "1",
     )
@@ -115,7 +117,7 @@ def production_problems(settings):
     if settings.rate_limit_mode not in ("process", "shared"):
         problems.append("AGENTFABRIC_RATE_LIMIT_MODE must be 'process' or 'shared'")
     if settings.shared_provider_credentials:
-        problems.append("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS lets every workspace use one deployment-wide provider key; "
+        problems.append("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS lets every workspace use one deployment-wide provider key and every ledger; "
                         "store a credential per workspace instead")
     if settings.runner == "docker" and not re.fullmatch(r"sha256:[0-9a-f]{64}", settings.runner_image_id):
         problems.append("AGENTFABRIC_RUNNER_IMAGE_ID must pin the runner image as sha256:<64 hex> "

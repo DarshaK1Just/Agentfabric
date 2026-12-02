@@ -40,11 +40,13 @@ class DispatchCase(StudioCase):
         self.assertEqual(claim["id"], job["id"])
         return job, claim
 
-    def authorize(self, args=None, workspace=None, tool="issue_refund", environment="staging"):
+    def authorize(self, args=None, workspace=None, tool="issue_refund", environment="staging", job_id=None, provider="bank"):
+        """An authorization requested FOR a job and a provider, as a dispatch needs (an unbound one is refused)."""
         ws = workspace or self.workspace
         policy = self.policy if ws == self.workspace else actions.register_policy(self.conn, ws, "p", POLICY)[0]
         principal = Principal(ws, "key_agent_test", "operator", frozenset())
-        row, _ = actions.create_request(self.conn, principal, policy, tool, environment, args or self.args, None, uuid.uuid4().hex)
+        row, _ = actions.create_request(self.conn, principal, policy, tool, environment, args or self.args,
+                                        job_id or self.job1["id"], uuid.uuid4().hex, provider)
         self.assertEqual(row["status"], "allowed")
         return row["id"]
 
@@ -52,7 +54,7 @@ class DispatchCase(StudioCase):
         claim = claim or self.claim1
         fields = dict(op_id=op, job_id=claim["id"], worker_id=claim["lease_owner"], lease_epoch=claim["lease_epoch"],
                       tool="issue_refund", provider="bank", environment="staging", args=args or self.args,
-                      authorization_id=authorization or self.authorize(args))
+                      authorization_id=authorization or self.authorize(args, job_id=claim["id"]))
         fields.update(over)
         return D.begin(self.conn, self.workspace, **fields)
 
@@ -205,7 +207,7 @@ class OwnershipRaceTests(DispatchCase):
         self.assertEqual(self.provider_effects(), 0)
         intent = self.conn.execute("SELECT * FROM effect_intents").fetchone()
         resolved = D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "provider-console", "reference": "no such refund"},
-                             "nothing at the provider", self.providers)
+                             "nothing at the provider", self.providers, quiescence_s=0)
         self.assertEqual(resolved["status"], "not_applied")
         self.assertEqual(D.view(resolved)["resolution"]["provenance"], "provider_verified", "the ledger confirmed absence")
         retry = self.begin(claim=taken)  # now, and only now, a second attempt of the SAME operation may proceed
@@ -225,7 +227,7 @@ class OwnershipRaceTests(DispatchCase):
             self.begin(claim=taken)
         self.assertEqual(caught.exception.code, "unresolved_effect")
         with self.assertRaises(D.DispatchError) as caught:  # an operator claims it never happened; the ledger says otherwise
-            D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "s", "reference": "r"}, None, self.providers)
+            D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "s", "reference": "r"}, None, self.providers, quiescence_s=0)
         self.assertEqual(caught.exception.code, "contradicts_provider_evidence")
         self.assertEqual(self.status(), "uncertain")
         applied = D.resolve(self.conn, self.reconciler(), intent["id"], "applied", {"source": "bank-ledger", "reference": "bank-00001"},
@@ -246,8 +248,9 @@ class OwnershipRaceTests(DispatchCase):
 
     def test_a_provider_that_cannot_be_queried_yields_an_operator_attested_not_a_verified_resolution(self):
         intent = self.begin()["intent"]
+        self.expire_and_reassign(self.job1)  # the dispatching attempt is gone
         resolved = D.resolve(self.conn, self.reconciler(), intent["id"], "not_applied", {"source": "ops", "reference": "ticket-9"},
-                             "provider has no lookup", {})
+                             "provider has no lookup", {}, quiescence_s=0)
         self.assertEqual(D.view(resolved)["resolution"]["provenance"], "operator_attested")
         self.assertIsNone(D.view(resolved)["resolution"]["independent_check"]["applied"])
 
@@ -316,6 +319,12 @@ class DispatchApiTests(DispatchCase):
         body = {"outcome": "not_applied", "evidence": {"source": "ops", "reference": "ticket"}}
         denied = self.post(f"/v1/dispatch/{intent['id']}/resolve", body)
         self.assertEqual(denied.status_code, 403)
+        live = self.post(f"/v1/dispatch/{intent['id']}/resolve", body, key=self.recon_key)
+        self.assertEqual((live.status_code, live.json()["error"]["code"]), (409, "request_may_be_in_flight"), "the owner is still alive")
+        self.expire_and_reassign(self.job1)
+        early = self.post(f"/v1/dispatch/{intent['id']}/resolve", body, key=self.recon_key)
+        self.assertEqual((early.status_code, early.json()["error"]["code"]), (409, "quiescence_window_open"))
+        self.conn.execute("UPDATE effect_attempts SET started_at='2020-01-01T00:00:00.000Z' WHERE intent_id=?", (intent["id"],))
         allowed = self.post(f"/v1/dispatch/{intent['id']}/resolve", body, key=self.recon_key)
         self.assertEqual((allowed.status_code, allowed.json()["status"]), (200, "not_applied"))
 

@@ -40,7 +40,7 @@ from . import evidence as ev
 from .auth import (INGEST_ROLES, READ_ROLES, WRITE_ROLES, AuthError, Principal, audit, authenticate, create_key,
                    revoke_key)
 from .config import Settings, load_settings, production_problems
-from .db import MIGRATIONS, connect, open_db, schema_version, tx
+from .db import MIGRATIONS, connect, hold_lock, open_db, release_locks, schema_version, tx
 from .ingest import MAX_BATCH, MAX_PAYLOAD_BYTES, IngestError, execution_view
 from .ingest import chain_ok as ingest_chain_ok
 from .ingest import ingest as ingest_events
@@ -123,7 +123,10 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         try:
             yield conn
         finally:
-            conn.close()
+            try:
+                release_locks(conn)  # quota locks live exactly as long as the request that took them
+            finally:
+                conn.close()
 
     try:
         vault = open_vault(settings)
@@ -134,6 +137,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     quotas = parse_pairs(settings.quotas, DEFAULT_QUOTAS, "quota")
 
     def enforce(conn, principal, resource):
+        hold_lock(conn, f"quota:{principal.workspace_id}:{resource}")  # check and insert are one atomic step per workspace+resource
         try:
             enforce_quota(conn, principal.workspace_id, resource, quotas)
         except QuotaExceeded as exc:
@@ -820,6 +824,11 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         found = dict(app.state.providers)
         base = found.get("stripe")
         if not settings.shared_provider_credentials:
+            # Ledgers are per workspace too: one a workspace is not GRANTED (AGENTFABRIC_LEDGERS=name=path@workspace) does not
+            # exist for it, so it can neither verify nor probe another tenant's receipts. Same answer as an unconfigured provider.
+            name = conn.execute("SELECT name FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+            name = name["name"] if name else None
+            found = {n: p for n, p in found.items() if getattr(p, "kind", None) != "ledger" or name in getattr(p, "grants", ())}
             # Credentials are per workspace. The deployment-wide key is NOT a fallback: one tenant's evaluation must never be
             # verified with, or billed to, another's (or the operator's) credential.
             found["stripe"] = StripeTestProvider(None, base.base_url if base is not None else STRIPE_BASE,
@@ -905,19 +914,21 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         when ``decision`` is ``dispatch``; ``replay`` returns the recorded receipt. An unresolved earlier attempt is refused."""
         began = disp.begin(conn, principal.workspace_id, op_id=body.op_id, job_id=body.job_id, worker_id=body.worker_id,
                            lease_epoch=body.lease_epoch, tool=body.tool, provider=body.provider, environment=body.environment,
-                           args=body.args, authorization_id=body.authorization_id)
+                           args=body.args, authorization_id=body.authorization_id, incarnation=body.incarnation)
         with tx(conn):
             audit(conn, principal, "dispatch.begin", began["intent"]["id"], detail={"decision": began["decision"]})
-        return {"decision": began["decision"], "intent": disp.view(began["intent"])}
+        return {"decision": began["decision"], "intent": disp.view(began["intent"], disp.attempts_of(conn, began["intent"]["id"]))}
 
     @app.post("/v1/dispatch/{intent_id}/complete", response_model=schemas.EffectIntentView, tags=["dispatch"])
     def dispatch_complete(intent_id: str, body: schemas.DispatchComplete, principal=Depends(operator), conn=Depends(get_conn)):
         """Record what actually happened (always recorded, flagged ``stale_completion`` if the lease was lost meanwhile)."""
         row = disp.complete(conn, principal.workspace_id, intent_id, body.outcome, body.receipt,
-                            worker_id=body.worker_id, lease_epoch=body.lease_epoch)
+                            worker_id=body.worker_id, lease_epoch=body.lease_epoch, attempt_id=body.attempt_id,
+                            incarnation=body.incarnation)
         with tx(conn):
-            audit(conn, principal, "dispatch.complete", intent_id, detail={"outcome": body.outcome, "stale": bool(row["stale_completion"])})
-        return disp.view(row)
+            audit(conn, principal, "dispatch.complete", intent_id, detail={"outcome": body.outcome, "stale": bool(row["stale_completion"]),
+                                                                           "attempt": body.attempt_id})
+        return disp.view(row, disp.attempts_of(conn, intent_id))
 
     @app.get("/v1/dispatch/intents", response_model=schemas.EffectIntentList, tags=["dispatch"])
     def dispatch_intents(status: Optional[str] = Query(None, pattern="^(intent|succeeded|failed|not_applied|uncertain)$"),
@@ -932,10 +943,11 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     def dispatch_resolve(intent_id: str, body: schemas.DispatchResolve, principal=Depends(operator), conn=Depends(get_conn)):
         """An authorised (``reconcile`` permission), attributed decision about an unresolved effect, cross-checked against
         the provider's own record when it can be queried. Never overrides an effect that already has an outcome."""
-        row = disp.resolve(conn, principal, intent_id, body.outcome, body.evidence, body.note, workspace_providers(conn, principal.workspace_id))
+        row = disp.resolve(conn, principal, intent_id, body.outcome, body.evidence, body.note, workspace_providers(conn, principal.workspace_id),
+                            settings.dispatch_quiescence_seconds)
         with tx(conn):
             audit(conn, principal, "dispatch.resolve", intent_id, detail={"outcome": body.outcome})
-        return disp.view(row)
+        return disp.view(row, disp.attempts_of(conn, intent_id))
 
     @app.get("/v1/providers", response_model=schemas.ProviderStatusList, tags=["contracts"])
     def provider_status(principal=Depends(reader), conn=Depends(get_conn)):
@@ -1094,7 +1106,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         if policy is None:
             raise ApiError("not_found", 404, "Policy not found")
         try:
-            row, created = act.create_request(conn, principal, policy, body.tool, body.environment, body.args, body.execution_ref, key)
+            row, created = act.create_request(conn, principal, policy, body.tool, body.environment, body.args, body.execution_ref, key, body.provider)
         except act.ActionError as exc:
             raise action_error(exc) from None
         if created:

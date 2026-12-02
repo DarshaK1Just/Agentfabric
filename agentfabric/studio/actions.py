@@ -132,7 +132,7 @@ def _expire(conn, workspace_id):
                  "AND expires_at IS NOT NULL AND expires_at <= ?", (workspace_id, stamp))
 
 
-def create_request(conn, principal, policy_row, tool, environment, args, execution_ref, idempotency_key):
+def create_request(conn, principal, policy_row, tool, environment, args, execution_ref, idempotency_key, provider=None):
     if not TOOL.match(tool or ""):
         raise ActionError("invalid_tool", "Invalid tool name")
     if environment not in ENVIRONMENTS:
@@ -140,7 +140,7 @@ def create_request(conn, principal, policy_row, tool, environment, args, executi
     if not isinstance(args, dict) or len(canonical_json(args)) > MAX_ARGS_BYTES:
         raise ActionError("invalid_args", f"args must be an object of at most {MAX_ARGS_BYTES} bytes")
     request_hash = sha256_json({"policy": policy_row["id"], "tool": tool, "environment": environment, "args": args,
-                                "execution_ref": execution_ref})
+                                "execution_ref": execution_ref, "provider": provider})
     with tx(conn):
         existing = conn.execute("SELECT * FROM action_requests WHERE workspace_id=? AND idempotency_key=?",
                                 (principal.workspace_id, idempotency_key)).fetchone()
@@ -156,17 +156,18 @@ def create_request(conn, principal, policy_row, tool, environment, args, executi
         rid = new_id("act")
         conn.execute(
             "INSERT INTO action_requests(id,workspace_id,policy_id,policy_digest,idempotency_key,request_hash,tool,environment,"
-            "args_digest,args_json,execution_ref,rule_id,destructive,status,reason,requested_by,expires_at,created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "args_digest,args_json,execution_ref,rule_id,destructive,status,reason,requested_by,expires_at,created_at,provider) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (rid, principal.workspace_id, policy_row["id"], policy_row["digest"], idempotency_key, request_hash, tool, environment,
              sha256_json(args), json.dumps(clean, sort_keys=True), execution_ref, rule_id, int(destructive), status, reason,
-             principal.key_id, expires, now_iso()))
+             principal.key_id, expires, now_iso(), provider))
     return conn.execute("SELECT * FROM action_requests WHERE id=?", (rid,)).fetchone(), True
 
 
 def view(row):
     return {"id": row["id"], "status": row["status"], "tool": row["tool"], "environment": row["environment"],
             "args": json.loads(row["args_json"]), "args_digest": row["args_digest"], "execution_ref": row["execution_ref"],
+            "provider": row["provider"],
             "policy_id": row["policy_id"], "rule_id": row["rule_id"], "destructive": bool(row["destructive"]),
             "reason": row["reason"], "decided_at": row["decided_at"], "decision_note": row["decision_note"],
             "expires_at": row["expires_at"], "consumed_at": row["consumed_at"], "created_at": row["created_at"]}
