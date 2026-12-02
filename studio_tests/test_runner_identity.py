@@ -25,6 +25,14 @@ class RunnerIdentityTests(unittest.TestCase):
         for tag in self.tags:
             subprocess.run(["docker", "rmi", tag], capture_output=True)
 
+    def variant(self):
+        """A different image built locally from the runner image (nothing is pulled), so it exists wherever the runner does."""
+        built = subprocess.run(["docker", "build", "-q", "-t", "af-identity-variant:1", "-"], input="FROM agentfabric-runner:1\nLABEL variant=1\n",
+                               capture_output=True, text=True, check=True)
+        self.tags.append("af-identity-variant:1")
+        self.assertNotEqual(image_id("af-identity-variant:1"), self.real)
+        return "af-identity-variant:1"
+
     def tag(self, source, tag):
         subprocess.run(["docker", "tag", source, tag], check=True, capture_output=True)
         self.tags.append(tag)
@@ -48,7 +56,7 @@ class RunnerIdentityTests(unittest.TestCase):
         self.assertEqual(result.isolation["image_id"], self.real)
 
     def test_a_tag_pointing_at_a_different_image_is_not_the_pinned_runner(self):
-        self.tag("python:3.11-slim", "af-identity-swap:1")
+        self.tag(self.variant(), "af-identity-swap:1")
         sandbox = DockerSandbox(image="af-identity-swap:1", pinned_id=self.real)
         ok, reason = sandbox.available()
         self.assertFalse(ok)
@@ -58,7 +66,7 @@ class RunnerIdentityTests(unittest.TestCase):
         self.tag("agentfabric-runner:1", "af-identity-race:1")
         sandbox = DockerSandbox(image="af-identity-race:1", pinned_id=self.real)
         self.assertTrue(sandbox.available()[0])
-        self.tag("python:3.11-slim", "af-identity-race:1")  # the attacker moves the tag after the check
+        self.tag(self.variant(), "af-identity-race:1")  # the attacker moves the tag after the check
         result = sandbox.run("def run(ctx):\n    return {'who': 'the-pinned-runner'}\n", {"tool_responses": []}, LIMITS)
         self.assertEqual(result.isolation["image_id"], self.real, "the container was created from the immutable id")
         self.assertTrue(result.attestation["checks"]["image_identity"])
