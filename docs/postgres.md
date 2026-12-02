@@ -34,13 +34,29 @@ Execution journals and run directories are **not** in the database: copy `AGENTF
 | Write transactions are serialised like SQLite `BEGIN IMMEDIATE` | same file |
 | A real control plane (worker-run scenario, ingestion, audit) moves intact and serves the same run view and evidence digest | `DataMigrationTests` |
 
+## Concurrency model (Milestone 1 of the distributed hardening)
+
+* **Job queue is row-locked on PostgreSQL.** `claim` is one `UPDATE ... WHERE id=(SELECT ... FOR UPDATE SKIP LOCKED)`
+  in a plain READ COMMITTED transaction; renew, finish, fail and cancel are conditional on the exact owner, epoch,
+  `running` status and an unexpired lease. Admission (quota check + insert) is serialised per workspace, not globally.
+  Migrations, hash-chained ingestion and the other write paths still take the single database-wide advisory lock.
+* **Leases are judged by the database clock** (`clock_timestamp()` / SQLite `julianday('now')`), never a worker's clock.
+  Worker heartbeats use the same clock. Worker ids are unique per process (`worker-<pid>-<random>`).
+* **Every job kind is renewed continuously** by a `LeaseKeeper` thread on its own connection. A lost lease stops the
+  job at its next safe boundary (`check_cancel` raises `StaleLease`) and the worker can no longer record an outcome.
+* **Fair admission:** the next job comes from the workspace with the fewest running jobs, oldest first.
+* **Bounded pool:** per process, `AGENTFABRIC_DB_POOL_SIZE` (default 20) connections per database URL; a connection
+  returned mid-transaction is rolled back; exhaustion raises `PoolExhausted` after 10 s instead of growing. Idle workers
+  back off from `AGENTFABRIC_POLL_INTERVAL` to `AGENTFABRIC_MAX_POLL_INTERVAL` (default 1 s) with jitter.
+
 ## Known limits (not hidden)
 
-* **Writes are serialised across the whole database** by one advisory lock, to preserve the SQLite-era correctness
-  arguments. This bounds write throughput. Finer-grained locking (`FOR UPDATE SKIP LOCKED` job claim, per-workspace
-  locks) is future work and needs its own tests.
-* **One connection per request**, no pool. Put PgBouncer (transaction mode is fine: the code uses explicit transactions
-  and no session state) in front for real traffic.
+* **Other writes are still serialised database-wide** by one advisory lock (see above). Moving ingestion and the rest
+  to finer locks needs per-path tests.
+* **The effect boundary is only as fine as the runner's safe boundaries.** A lost lease is detected at the start of a
+  scenario run and between evaluation pairs, and the outcome write is fenced. An effect already in flight inside a single
+  scenario run is not interrupted; fencing individual tool calls inside the runtime is not done.
+* **Graceful shutdown** finishes the current job (bounded by the runner timeout) before the worker exits.
 * **Journals and run directories stay on the local filesystem.** A multi-host deployment needs shared storage for
   `AGENTFABRIC_DATA_DIR`; this change does not provide it.
 * **Collation:** PostgreSQL uses the database collation for `ORDER BY` on text. Ordering columns are ISO timestamps and

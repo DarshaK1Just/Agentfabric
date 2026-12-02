@@ -319,11 +319,34 @@ def migrate(conn):
     return len(MIGRATIONS)
 
 
+def epoch_sql(conn):
+    """SQL expression for the database's own clock (seconds since the epoch). Lease expiry is judged by this, never by
+    a worker's clock, so skewed worker or API hosts cannot extend or shorten a lease."""
+    if is_postgres(conn):
+        return "EXTRACT(EPOCH FROM clock_timestamp())::double precision"
+    return "((julianday('now') - 2440587.5) * 86400.0)"
+
+
+def for_update(conn):
+    """Row lock suffix. SQLite has none (its write transaction is exclusive); PostgreSQL locks the selected row."""
+    return " FOR UPDATE" if is_postgres(conn) else ""
+
+
 @contextmanager
-def tx(conn):
-    """Immediate write transaction."""
-    conn.execute("BEGIN IMMEDIATE")
+def tx(conn, *, row=False, key=None):
+    """Write transaction.
+
+    Default: serialised against every other write transaction (SQLite ``BEGIN IMMEDIATE``; PostgreSQL one advisory lock).
+    ``row=True``: PostgreSQL uses a plain READ COMMITTED transaction and the caller must rely on row locks or conditional
+    updates. ``key``: PostgreSQL serialises only transactions that share the key (e.g. one workspace's admission quota).
+    SQLite is always fully serialised, which is stricter and therefore still correct."""
     try:
+        if is_postgres(conn) and (row or key):
+            conn.execute("BEGIN")
+            if key:
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (key,))
+        else:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.execute("COMMIT")
     except BaseException:

@@ -72,6 +72,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(load_settings({"AGENTFABRIC_DATABASE_URL": "postgresql://h/d"}).control_db, "postgresql://h/d")
 
 
+def close_pool(url):
+    from agentfabric.studio import pgdb
+    pgdb.close_pool(url)
+
+
 def schema_url(schema):
     return BASE_URL + ("&" if "?" in BASE_URL else "?") + "options=-csearch_path%3D" + schema
 
@@ -94,6 +99,7 @@ class SchemaCase(unittest.TestCase):
         self.url = schema_url(self.schema)
         create_schema(self.schema)
         self.addCleanup(drop_schema, self.schema)
+        self.addCleanup(close_pool, self.url)
 
 
 @postgres_required
@@ -241,6 +247,32 @@ class DataMigrationTests(StudioCase):
             with self.assertRaises(MigrationError):
                 copy_sqlite_to_postgres(self.settings.control_db, url)
             self.assertEqual([r[0] for r in target.execute("SELECT id FROM workspaces").fetchall()], ["ws_keep"])
+
+
+@postgres_required
+class MultiWorkerTests(StudioCase):
+    force_postgres = True
+    lease_seconds = 5.0
+
+    def test_three_real_worker_processes_run_every_job_exactly_once(self):
+        from .helpers import CANDIDATE
+        for _ in range(3):
+            self.start_worker()
+        ids = []
+        for n in range(9):
+            revision, role = (BASELINE, "baseline") if n % 2 else (CANDIDATE, "candidate")
+            r = self.post("/v1/jobs/scenario-runs", {"scenario_id": ("refund", "unknown", "scope")[n % 3],
+                                                     "revision": revision, "role": role})
+            self.assertEqual(r.status_code, 202, r.text)
+            ids.append(r.json()["id"])
+        jobs_done = [self.wait_job(job_id, 90) for job_id in ids]
+        self.assertEqual({j["status"] for j in jobs_done}, {"succeeded"})
+        self.assertEqual({j["attempts"] for j in jobs_done}, {1}, "a job was executed more than once")
+        with closing(self.db()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 9)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 9)
+            self.assertEqual(db.execute("SELECT COUNT(DISTINCT id) FROM workers").fetchone()[0], 3,
+                             "worker identities must be unique per process")
 
 
 if __name__ == "__main__":
