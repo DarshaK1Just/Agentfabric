@@ -1,4 +1,6 @@
-# Codex integration handoff — backend `dev/phase-h-review` (stacked on PR #12 `369ef65`)
+# Codex integration handoff — backend baseline PR #13 `4f5f962` (tag `backend-baseline-pr13`)
+
+**Status: FROZEN integration baseline. Not an independently accepted production release.** Resume backend work only for a confirmed integration defect or an independent QA finding. Evidence: `evidence-pr13/` (outside the repo, with SHA256SUMS). Codex 1 owns product integration, Go interoperability and Studio; Codex 2 owns independent acceptance.
 
 Base: PR #11 `737054cd8b8b9d28a76acb750b6bc5abfec9036b`. This branch adds the authoritative external-runner protocol. Python is the
 ONLY state machine; a runner is a client. **Never retry ambiguous Go work in Python, and never fall back to Python after an uncertain
@@ -82,3 +84,18 @@ upgrading, and restore that backup with the older build; or keep the new build a
 * Fencing never retracts a dispatched effect; a delayed request beyond the quiescence window is a documented, risk-accepted gap.
 * Cross-host resume of an unsealed in-flight scenario run still refuses (`RunStateUnavailable`).
 * Lease/ownership of Go's *own* state, performance, and independent acceptance are Codex's.
+
+
+## Remaining source-level acceptance concerns (OBSERVED on `4f5f962`; not corrected, deliberately)
+Probes: `AGENTFABRIC_REQUIRE_FULL=1 python -m unittest studio_tests.probe_baseline -v 2>&1 | grep '^PROBE'` (SQLite; add
+`AGENTFABRIC_TEST_DATABASE_URL=... AGENTFABRIC_STUDIO_TEST_BACKEND=postgres` for PostgreSQL). They only RECORD behaviour; both engines gave
+identical observations. Raw output: `evidence-pr13/probes-{sqlite,postgres}.log`.
+
+| # | Concern | Observed | Disposition |
+|---|---|---|---|
+| 1 | Deadline during artifact upload and final registration | **P1a** upload AFTER the deadline: `200`, object stored. **P1b** registration started after the deadline: `409 deadline_exceeded`. **P1c** deadline passing DURING verification (after the early check, before the fenced insert): `200`, artifact registered. | Confirmed gap. Needs a deadline check in the upload handler and inside the final registration transaction. Not fixed. |
+| 2 | Integrity verified at registration vs current integrity | **P2** after the stored bytes were damaged post-registration, `GET /v1/artifacts/{id}` still returns `integrity_verified: true`; the store itself reports `corrupt`; no endpoint re-verifies current integrity. | Confirmed: the label means "verified when registered", not "intact now". Needs a re-verify endpoint or a renamed/timestamped field; consumers must re-hash before trusting. Not fixed. |
+| 3 | High-assurance requirements when `require_object_authority` is disabled | **P3** workspace credential, contract with no `authority`, no `provider_account`, no `environment`: threshold true => `insufficient_evidence`; threshold false => `pass`. The workspace-credential identity requirement sits inside the same switch. | Confirmed bypass: the single opt-out disables the account/environment requirement too. Needs the identity requirement to be independent of the object-authority opt-out. Not fixed. |
+| 4 | Safe Go recovery after the queue reassigns an expired lease | **P4a** old runner (epoch 1) after reassignment: `state` 409 `lease_lost`; `dispatch/begin` 409 `lease_lost`; artifact announce 409 `lease_lost`; `complete` for an in-flight attempt `200` flagged `stale_completion`. **P4b** new owner (epoch 2) admits a NEW incarnation `200`; `begin` for the same operation returns `replay` because the stale completion was recorded. | Behaviour is consistent and fails closed. NOT covered by probes: an old container that is still running, and an in-flight request whose completion NEVER arrives (the operation then stays `unresolved_effect` until reconciled). A Go-side recovery protocol (kill/reap incarnation A before admitting B, report `uncertain`) must be exercised in the real Python-Go integration test. |
+
+AF-A01..A06 remain **BLOCKED** until the original acceptance kit is available.
