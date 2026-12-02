@@ -30,10 +30,12 @@ class Settings:
     runner_image: str = "agentfabric-runner:1"
     runner_timeout: float = 20.0
     runner_max_concurrent: int = 4
+    database_url: str = ""
 
     @property
     def control_db(self):
-        return self.data_dir / "studio.db"
+        """A PostgreSQL URL when ``AGENTFABRIC_DATABASE_URL`` is set, otherwise the SQLite file."""
+        return self.database_url or self.data_dir / "studio.db"
 
     @property
     def runs_dir(self):
@@ -66,6 +68,7 @@ def load_settings(env=None):
         runner_image=env.get("AGENTFABRIC_RUNNER_IMAGE", "agentfabric-runner:1").strip(),
         runner_timeout=float(env.get("AGENTFABRIC_RUNNER_TIMEOUT", "20")),
         runner_max_concurrent=int(env.get("AGENTFABRIC_RUNNER_MAX_CONCURRENT", "4")),
+        database_url=env.get("AGENTFABRIC_DATABASE_URL", "").strip(),
     )
 
 
@@ -76,6 +79,12 @@ def production_problems(settings):
         return problems
     if not settings.data_dir_explicit:
         problems.append("AGENTFABRIC_DATA_DIR must be set explicitly (the default is a working-directory path)")
+    if settings.database_url:
+        from urllib.parse import parse_qs, urlparse
+        parsed = urlparse(settings.database_url)
+        sslmode = parse_qs(parsed.query).get("sslmode", [""])[0]
+        if parsed.hostname not in ("localhost", "127.0.0.1", "::1") and sslmode not in ("require", "verify-ca", "verify-full"):
+            problems.append("a remote AGENTFABRIC_DATABASE_URL must set sslmode=require (or verify-ca / verify-full)")
     if str(settings.data_dir).startswith(("/tmp", "/var/tmp")):
         problems.append("the data directory must not be in a temporary location")
     if settings.max_body_bytes > 1_048_576:
