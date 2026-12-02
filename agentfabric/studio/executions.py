@@ -317,11 +317,11 @@ def register(conn, files, intent_id, workspace_id, job_id, worker_id, lease_epoc
         _reject(conn, files, intent, str(exc), delete_bytes=True)
         raise ExecError("artifact_corrupt", f"the stored bytes failed verification: {exc}", 422) from None
     with tx(conn, row=True, key=_object_lock(workspace_id, intent["sha256"])):  # the same lock a rejection takes before deleting
+        if not files.store.exists(workspace_id, intent["sha256"]):
+            raise ExecError("artifact_missing", "the bytes disappeared before registration; publish again", 409)
         job = conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn) + for_update(conn), (job_id, worker_id, lease_epoch)).fetchone()
         if job is None:
             raise StaleLease(job_id)  # an owner that lost the claim cannot make its output authoritative
-        if not files.store.exists(workspace_id, intent["sha256"]):
-            raise ExecError("artifact_missing", "the bytes disappeared before registration; publish again", 409)
         require_publication_open(conn, job_id)  # Last check after all storage I/O, under the job-row fence.
         existing = conn.execute("SELECT * FROM registered_artifacts WHERE intent_id=?", (intent_id,)).fetchone()
         if existing is None:

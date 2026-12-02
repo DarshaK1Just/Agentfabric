@@ -63,15 +63,61 @@ class ArtifactDeadlineTests(reviewed.TwoExecutionCase):
 
     def test_expiry_inside_store_keeps_only_unregistered_bytes(self):
         original = executions.store_content
+
         def slow_store(*args):
             original(*args)
             self.expire()
+
         with patch.object(executions, "store_content", new=slow_store):
             response = self.upload_for(self.claim1, "runner-A", self.iid, self.data)
         self.assertEqual(response.status_code, 409, response.text)
-        self.assertTrue(artifacts.open_store(self.settings).exists(self.workspace, self.sha))
-        self.assertEqual(self.register_for(self.claim1, "runner-A", self.iid).status_code, 409)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM registered_artifacts").fetchone()[0], 0)
+        self.assertTrue(
+            artifacts.open_store(self.settings).exists(self.workspace, self.sha)
+        )
+        self.assertEqual(
+            self.register_for(self.claim1, "runner-A", self.iid).status_code, 409
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM registered_artifacts").fetchone()[
+                0
+            ],
+            0,
+        )
+
+    def test_lease_expires_inside_final_store_io_registers_nothing(self):
+        import time
+        from agentfabric.studio.db import epoch_sql
+
+        self.upload_for(self.claim1, "runner-A", self.iid, self.data)
+        self.conn.execute(
+            f"UPDATE jobs SET lease_expires_ts={epoch_sql(self.conn)}+0.7 WHERE id=?",
+            (self.claim1["id"],),
+        )
+        store_type = type(self.conn.files.store)
+        exists = store_type.exists
+        observed = []
+
+        def slow_exists(store, *args):
+            value = exists(store, *args)
+            observed.append(True)
+            time.sleep(1.0)
+            return value
+
+        with patch.object(store_type, "exists", new=slow_exists):
+            response = self.register_for(self.claim1, "runner-A", self.iid)
+        self.assertEqual(
+            observed, [True], "must lose the lease during the final storage boundary"
+        )
+        self.assertEqual(
+            (response.status_code, response.json().get("error", {}).get("code")),
+            (409, "lease_lost"),
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM registered_artifacts").fetchone()[
+                0
+            ],
+            0,
+        )
 
     def test_expiry_during_registration_never_inserts(self):
         self.upload_for(self.claim1, "runner-A", self.iid, self.data)
