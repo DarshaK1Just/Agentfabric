@@ -39,6 +39,7 @@ class Settings:
     quotas: str = ""
     secret_keys: str = ""
     shared_provider_credentials: bool = False
+    rate_limit_mode: str = "process"
 
     @property
     def control_db(self):
@@ -83,6 +84,7 @@ def load_settings(env=None):
         rate_limits=env.get("AGENTFABRIC_RATE_LIMITS", "").strip(),
         quotas=env.get("AGENTFABRIC_QUOTAS", "").strip(),
         secret_keys=env.get("AGENTFABRIC_SECRET_KEYS", "").strip(),
+        rate_limit_mode=env.get("AGENTFABRIC_RATE_LIMIT_MODE", "process").strip().lower(),
         shared_provider_credentials=env.get("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS", "0") == "1",
     )
 
@@ -110,6 +112,8 @@ def production_problems(settings):
         problems.append("AGENTFABRIC_MAX_ATTEMPTS must be between 1 and 10")
     if settings.runner not in ("disabled", "docker"):
         problems.append("AGENTFABRIC_RUNNER must be 'disabled' or 'docker'")
+    if settings.rate_limit_mode not in ("process", "shared"):
+        problems.append("AGENTFABRIC_RATE_LIMIT_MODE must be 'process' or 'shared'")
     if settings.shared_provider_credentials:
         problems.append("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS lets every workspace use one deployment-wide provider key; "
                         "store a credential per workspace instead")

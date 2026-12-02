@@ -21,28 +21,28 @@ class LimiterUnitTests(unittest.TestCase):
         now = [0.0]
         limiter = Limiter({"write": 60}, clock=lambda: now[0])  # one per second
         for _ in range(60):
-            limiter.take("k", "write")
+            limiter.take(None, "k", "write")
         with self.assertRaises(RateLimited) as caught:
-            limiter.take("k", "write")
+            limiter.take(None, "k", "write")
         self.assertGreaterEqual(caught.exception.retry_after, 1)
         now[0] += 5
         for _ in range(5):
-            limiter.take("k", "write")
+            limiter.take(None, "k", "write")
         with self.assertRaises(RateLimited):
-            limiter.take("k", "write")
+            limiter.take(None, "k", "write")
 
     def test_budgets_are_per_key_and_per_class(self):
         limiter = Limiter({"write": 2, "read": 2})
-        limiter.take("a", "write"), limiter.take("a", "write")
+        limiter.take(None, "a", "write"), limiter.take(None, "a", "write")
         with self.assertRaises(RateLimited):
-            limiter.take("a", "write")
-        limiter.take("b", "write")  # another key is unaffected
-        limiter.take("a", "read")  # another class is unaffected
+            limiter.take(None, "a", "write")
+        limiter.take(None, "b", "write")  # another key is unaffected
+        limiter.take(None, "a", "read")  # another class is unaffected
 
     def test_memory_is_bounded(self):
         limiter = Limiter({"read": 600}, max_buckets=100)
         for n in range(5000):
-            limiter.take(f"key-{n}", "read")
+            limiter.take(None, f"key-{n}", "read")
         self.assertLessEqual(len(limiter._buckets), 100)
 
     def test_bad_configuration_is_rejected_at_startup(self):

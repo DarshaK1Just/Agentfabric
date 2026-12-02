@@ -47,7 +47,7 @@ from .ingest import ingest as ingest_events
 from .artifacts import ArtifactCorrupt, ArtifactMissing
 from . import dispatch as disp
 from .vault import SecretUnreadable, VaultError, open_vault
-from .limits import DEFAULT_QUOTAS, DEFAULT_RATES, Limiter, QuotaExceeded, RateLimited, enforce_quota, parse_pairs
+from .limits import DEFAULT_QUOTAS, DEFAULT_RATES, Limiter, SharedLimiter, QuotaExceeded, RateLimited, enforce_quota, parse_pairs
 from .journal_reader import JournalBusy, JournalReader
 from .revisions import REVISIONS, UnknownRevision, get_revision, list_revisions
 from .scenarios import CATALOG, P, read_jsonl
@@ -129,7 +129,8 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         vault = open_vault(settings)
     except VaultError as exc:
         raise RuntimeError(f"Refusing to start: {exc}") from None
-    limiter = Limiter(parse_pairs(settings.rate_limits, DEFAULT_RATES, "rate limit"))
+    rates = parse_pairs(settings.rate_limits, DEFAULT_RATES, "rate limit")
+    limiter = SharedLimiter(rates) if settings.rate_limit_mode == "shared" else Limiter(rates)
     quotas = parse_pairs(settings.quotas, DEFAULT_QUOTAS, "quota")
 
     def enforce(conn, principal, resource):
@@ -153,19 +154,19 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     def require(*roles, kind=None):
         def dep(request: Request, conn=Depends(get_conn)) -> Principal:
             client = request.client.host if request.client else "unknown"
-            if limiter.blocked(client, "auth_fail"):  # throttled BEFORE the key is evaluated
+            if limiter.blocked(conn, client, "auth_fail"):  # throttled BEFORE the key is evaluated
                 raise RateLimited(60.0 / limiter.rates["auth_fail"])
             try:
                 principal = authenticate(conn, request.headers.get("authorization"))
             except AuthError as exc:
                 if exc.status == 401:
                     try:
-                        limiter.take(client, "auth_fail")
+                        limiter.take(conn, client, "auth_fail")
                     except RateLimited:
                         pass
                 raise
-            limiter.take(principal.workspace_id, "workspace")
-            limiter.take(principal.key_id, kind or ("read" if request.method in ("GET", "HEAD") else "write"))
+            limiter.take(conn, principal.workspace_id, "workspace")
+            limiter.take(conn, principal.key_id, kind or ("read" if request.method in ("GET", "HEAD") else "write"))
             if principal.role not in roles:
                 audit(conn, principal, "auth.forbidden", request.url.path, "denied")
                 raise AuthError("forbidden", 403)
