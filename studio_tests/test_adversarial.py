@@ -82,9 +82,12 @@ class WorkerCrashRecoveryTests(StudioCase):
         deadline = time.time() + 20
         while time.time() < deadline:  # wait for the provider's own commit, observed independently
             if payments.exists():
-                with closing(sqlite3.connect(payments)) as db:
-                    if db.execute("SELECT COUNT(*) FROM effects").fetchone()[0] == 1:
-                        break
+                try:
+                    with closing(sqlite3.connect(payments)) as db:
+                        if db.execute("SELECT COUNT(*) FROM effects").fetchone()[0] == 1:
+                            break
+                except sqlite3.OperationalError:
+                    pass  # the provider has created the file but not yet its tables: poll again (observed once on a loaded CI runner)
             time.sleep(0.02)
         else:
             self.fail("the provider never committed")
