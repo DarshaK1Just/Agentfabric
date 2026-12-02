@@ -11,8 +11,8 @@ import tempfile
 import time
 import uuid
 import httpx
-from .test_runner_protocol import RunnerCase, SECRET
-from .test_dispatch import actions
+from studio_tests.test_runner_protocol import RunnerCase, SECRET
+from studio_tests.test_dispatch import actions
 from agentfabric.studio.auth import Principal
 
 
