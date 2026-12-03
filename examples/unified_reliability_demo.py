@@ -43,9 +43,9 @@ SERVICE_TOKEN = "orders-service-token-0123456789"
 TRANSCRIPT = []
 
 
-def say(step, message, **facts):
-    TRANSCRIPT.append({"step": step, "message": message, **facts})
-    print(f"[{step}] {message}" + (f"  {json.dumps(facts, default=str)}" if facts else ""))
+def say(stage, message, **facts):
+    TRANSCRIPT.append({"stage": stage, "message": message, **facts})
+    print(f"[{stage}] {message}" + (f"  {json.dumps(facts, default=str)}" if facts else ""))
 
 
 def require(condition, message):
