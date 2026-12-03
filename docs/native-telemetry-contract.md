@@ -19,3 +19,25 @@ The new path supports OTLP/HTTP JSON and protobuf with gzip/deflate request comp
 ## Migration and rollback
 
 The migration is additive and leaves historical external executions and commitments untouched. A pre-migration backend cannot open a database after migration 17; rollback requires a quiesced restore of the pre-migration database snapshot and the frozen release, not an in-place schema downgrade. Do not reinterpret legacy OTLP `execution_finished` rows as independently verified business success. No existing provider grants, policy revisions or customer credentials are changed by this branch.
+
+## M1 corrections (claude/m1-native-correctness)
+
+**Acknowledgement and conflicts.** An export is acknowledged per span. A span whose identity (workspace + trace + span)
+already exists with a different normalized record is *never* overwritten; the offer is recorded durably in
+`telemetry_span_conflicts` (offering connection, stored and offered hashes, raw export SHA-256) and counted as rejected.
+The rest of the export is committed and the response is OTLP partial success (HTTP 200, `partialSuccess.rejectedSpans`,
+`X-AgentFabric-Conflicting-Spans`). A 4xx would make a standard exporter drop unrelated valid spans. Invalid spans are
+counted the same way. Trace reads expose `conflicting_offers`.
+
+**Pagination.** `GET /v1/telemetry/traces/{id}?cursor=<span_id>&limit=N` pages by span id (immutable keyset order);
+`offset` is removed. A walk never repeats or shifts a span while ingestion continues. A span that arrives behind the
+cursor after the walk passed it is not returned by that walk; compare `total_span_count` and `as_of` across pages to
+detect it. `next_cursor` is null on the last page; `complete_readback` is true only for a single-page full read.
+
+**Routes (compatibility change, deliberate).** `/v1/otlp/v1/traces` stores native observations only. Single-agent
+projection into legacy execution events and incidents (service name = agent) moved to
+`/v1/otlp/legacy/v1/traces`. Exporters that pointed at the standard route and relied on incidents must switch routes.
+
+**Migration 17** is additive (4 new tables). An older binary refuses a version-17 database; rollback is restore from a
+pre-upgrade backup. Covered by `studio_tests/test_native_migration.py` (16 to 17 upgrade, re-run, old-binary refusal,
+encrypted backup and restore with provenance and conflicts).

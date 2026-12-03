@@ -87,7 +87,7 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             if exc.status not in (413, 422):
                 raise
             rejected += 1
-    accepted = duplicates = source_additions = 0
+    accepted = duplicates = source_additions = conflicts = 0
     with tx(conn):
         for record in records:
             workspace, trace_id, span_id = principal.workspace_id, record["trace_id"], record["span_id"]
@@ -105,7 +105,14 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
                 conn.execute("UPDATE telemetry_traces SET span_count=span_count+1 WHERE workspace_id=? AND trace_id=?",
                              (workspace, trace_id))
             elif old["record_hash"] != digest:
-                raise IngestError("span_metadata_conflict", 409)
+                # First write wins and is never overwritten. The conflicting offer is recorded durably and reported to
+                # the exporter as a rejected span; the rest of the export is committed (OTLP partial success), because
+                # exporters drop a whole batch on a 4xx and would otherwise lose unrelated valid spans.
+                conn.execute("INSERT INTO telemetry_span_conflicts(workspace_id,trace_id,span_id,connection_id,seen_at,"
+                             "stored_hash,offered_hash,raw_sha256) VALUES (?,?,?,?,?,?,?,?)",
+                             (workspace, trace_id, span_id, connection["id"], now, old["record_hash"], digest, raw_sha256))
+                conflicts += 1
+                continue
             else:
                 duplicates += 1
             source = conn.execute("SELECT 1 FROM telemetry_span_sources WHERE workspace_id=? AND trace_id=? "
@@ -123,19 +130,32 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             conn.execute("UPDATE connections SET status='receiving', last_event_at=? WHERE id=?",
                          (now_iso(), connection["id"]))
     return {"accepted": accepted, "duplicates": duplicates, "source_additions": source_additions,
-            "rejected": rejected, "schema_version": SCHEMA_VERSION}
+            "rejected": rejected + conflicts, "invalid": rejected, "conflicts": conflicts, "schema_version": SCHEMA_VERSION}
 
 
-def view(conn, workspace, trace_id, *, offset=0, limit=MAX_READ_SPANS):
+def view(conn, workspace, trace_id, *, cursor=None, limit=MAX_READ_SPANS):
+    """One page of a trace ordered by span id, resumable with ``next_cursor``.
+
+    Keyset order is immutable (span ids never change), so a page boundary cannot shift while spans are still being
+    ingested: no span is repeated and none that existed before the walk began is skipped. Spans that arrive behind the
+    cursor after it has passed are not seen by that walk; ``total_span_count`` and ``as_of`` expose that so a caller
+    can detect it by comparing them across pages.
+    """
+    if cursor is not None and not HEX_SPAN.fullmatch(cursor):
+        raise IngestError("invalid_cursor", 422)
     trace = conn.execute("SELECT * FROM telemetry_traces WHERE workspace_id=? AND trace_id=?",
                          (workspace, trace_id)).fetchone()
     if trace is None:
         return None
     actual_count = conn.execute("SELECT COUNT(*) FROM telemetry_spans WHERE workspace_id=? AND trace_id=?",
                                 (workspace, trace_id)).fetchone()[0]
-    rows = conn.execute("SELECT * FROM telemetry_spans WHERE workspace_id=? AND trace_id=? "
-                        "ORDER BY received_at,span_id LIMIT ? OFFSET ?", (workspace, trace_id, limit, offset)).fetchall()
-    complete_readback = offset == 0 and actual_count <= limit
+    rows = conn.execute("SELECT * FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id>? "
+                        "ORDER BY span_id LIMIT ?", (workspace, trace_id, cursor or "", limit + 1)).fetchall()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    complete_readback = cursor is None and not has_more
+    conflicts = conn.execute("SELECT COUNT(*) FROM telemetry_span_conflicts WHERE workspace_id=? AND trace_id=?",
+                             (workspace, trace_id)).fetchone()[0]
     spans, intact = [], trace["schema_version"] == SCHEMA_VERSION and trace["span_count"] == actual_count
     for row in rows:
         try:
@@ -166,8 +186,10 @@ def view(conn, workspace, trace_id, *, offset=0, limit=MAX_READ_SPANS):
             "schema_version": trace["schema_version"], "normalization": "otlp-trace-observation/v1",
             "business_outcome": "unverified", "completion": "unknown", "structure": structure,
             "root_spans_seen": len(roots), "missing_parent_span_ids": missing,
-            "span_count_returned": len(spans), "total_span_count": actual_count,
-            "offset": offset, "limit": limit, "complete_readback": complete_readback,
+            "span_count_returned": len(spans), "total_span_count": actual_count, "as_of": trace["updated_at"],
+            "conflicting_offers": conflicts, "cursor": cursor,
+            "next_cursor": spans[-1]["span_id"] if has_more and spans else None, "limit": limit,
+            "complete_readback": complete_readback,
             "page_integrity_verified": intact, "integrity_verified": intact and complete_readback,
             "spans": spans}
 
@@ -183,10 +205,13 @@ def verify_trace(conn, workspace, trace_id):
                 "checked_spans": 0, "total_span_count": total, "reason": "verification_span_limit"}
     checked = 0
     intact = True
-    for offset in range(0, total, MAX_READ_SPANS):
-        page = first if offset == 0 else view(conn, workspace, trace_id, offset=offset)
+    page = first
+    while True:
         checked += page["span_count_returned"]
         intact = intact and page["page_integrity_verified"]
+        if page["next_cursor"] is None:
+            break
+        page = view(conn, workspace, trace_id, cursor=page["next_cursor"])
     return {"trace_id": trace_id, "integrity_verified": bool(intact and checked == total),
             "checked_spans": checked, "total_span_count": total,
             "trust_class": "telemetry_observation", "business_outcome": "unverified"}

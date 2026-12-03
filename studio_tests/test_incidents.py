@@ -146,7 +146,7 @@ class DetailHonestyTests(IncidentCase):
                                                {"key": "exception.type", "value": {"stringValue": "RuntimeError"}},
                                                {"key": "exception.message", "value": {"stringValue": "refund declined"}}]}]),
                                       span(root, "", "agent.run", 0, 6, code=2)]}]}]}
-        r = self.client.post("/v1/otlp/v1/traces", content=json.dumps(doc).encode(),
+        r = self.client.post("/v1/otlp/legacy/v1/traces", content=json.dumps(doc).encode(),
                              headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
         self.assertEqual(r.status_code, 200)
         incident = next(i for i in self.incidents() if i["agent"] == "otel-bot")
