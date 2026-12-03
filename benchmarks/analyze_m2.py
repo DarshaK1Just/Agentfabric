@@ -14,6 +14,8 @@ def analyze(paths):
         resource = json.loads((path / "resource.json").read_text())
         verification_file = path / "workload" / "verification.json"
         verification = json.loads(verification_file.read_text()) if verification_file.exists() else None
+        preload_file = path / "query_preload.json"
+        preload = json.loads(preload_file.read_text()) if preload_file.exists() else None
         config, counts = summary["config"], summary["counts"]
         lane = config["lane"]
         reasons = []
@@ -36,7 +38,7 @@ def analyze(paths):
                 reasons.append("span_count_mismatch")
             if not verification or verification["readback_verified_spans"] != counts["accepted"]:
                 reasons.append("readback_mismatch")
-            if resource["stored_spans"] != counts["accepted"]:
+            if resource["stored_spans"] != counts["accepted"] + ((preload or {}).get("accepted_spans", 0)):
                 reasons.append("database_count_mismatch")
         duration = summary["elapsed_s"]
         goodput = ((verification or {}).get("acknowledged_verified_spans", 0) if lane != "query"
@@ -55,6 +57,7 @@ def analyze(paths):
             "schema_bytes": resource["schema_bytes"], "wal_bytes_delta_host": resource["wal_bytes_delta_host"],
             "api_cpu_seconds": resource["api_cpu_seconds"], "api_rss_bytes": resource["api_rss_bytes"],
             "verification": verification, "qualification": "QUALIFIED" if not reasons else "UNQUALIFIED",
+            "query_preload": preload,
             "reasons": reasons})
     groups = defaultdict(list)
     for row in rows:
