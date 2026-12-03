@@ -42,7 +42,10 @@ def analyze(paths):
         rows.append({"path": str(path), "source": summary["source"],
             "dataset_sha256": summary["dataset_sha256"], "storage_kind": resource["storage_kind"],
             "lane": lane, "offered_rate": config["query_rate"] if lane == "query" else config["rate"],
+            "request_count": config["count"],
             "senders": config["query_senders"] if lane == "query" else config["senders"],
+            "rate_limits": summary["environment"].get("rate_limits"),
+            "db_settings": summary["environment"].get("db_settings"),
             "counts": counts, "query_counts": summary["query_counts"],
             "ingest_request": summary["ingest_request"], "ingest_schedule_delay": summary["ingest_schedule_delay"],
             "query_request": summary["query_request"], "goodput_per_s": round(goodput, 3),
@@ -53,7 +56,8 @@ def analyze(paths):
     groups = defaultdict(list)
     for row in rows:
         key = (row["source"]["commit"], row["dataset_sha256"], row["storage_kind"],
-               row["lane"], row["offered_rate"], row["senders"])
+               row["lane"], row["offered_rate"], row["senders"], row["request_count"],
+               row["rate_limits"], json.dumps(row["db_settings"], sort_keys=True))
         groups[key].append(row)
     comparisons = []
     for key, group in groups.items():

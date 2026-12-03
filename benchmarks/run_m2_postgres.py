@@ -122,6 +122,8 @@ def run_trial(args):
             app_name = "af_m2_api_" + schema
             env = dict(os.environ, AGENTFABRIC_DATABASE_URL=scoped,
                        PYTHONPATH=str(Path(__file__).resolve().parents[1]), PGAPPNAME=app_name)
+            if args.rate_limits:
+                env["AGENTFABRIC_RATE_LIMITS"] = args.rate_limits
             with (args.out / "api.log").open("w") as log:
                 api = subprocess.Popen([os.sys.executable, "-m", "agentfabric.studio", "serve",
                     "--port", str(port), "--data-dir", directory], env=env,
@@ -148,7 +150,8 @@ def run_trial(args):
                                        "synchronous_commit": db_settings["synchronous_commit"]},
                         "storage_kind": args.storage_kind, "api_workers": 1, "workers": 0,
                         "connection_pools": "AgentFabric default; inspect pgdb.py at revision",
-                        "rate_limits": "AgentFabric default; no bypass", "warmup_s": 0,
+                        "rate_limits": args.rate_limits or "AgentFabric defaults: read=600/min, ingest=6000/min",
+                        "warmup_s": 0,
                         "measurement_s": args.count / (args.query_rate if args.lane == "query" else args.rate),
                         "competing_workloads": args.competing_workloads,
                     }
@@ -225,5 +228,6 @@ if __name__ == "__main__":
     parser.add_argument("--query-rate", type=float, default=0)
     parser.add_argument("--query-senders", type=int, default=4)
     parser.add_argument("--competing-workloads", default="none observed at trial start")
+    parser.add_argument("--rate-limits", default="", help="explicit disposable-instance limit configuration; recorded in results")
     parser.add_argument("--profile", action="store_true", help="sample PostgreSQL API wait events; use in separate profiling trials")
     run_trial(parser.parse_args())
