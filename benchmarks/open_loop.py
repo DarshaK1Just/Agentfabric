@@ -97,6 +97,7 @@ def run(args):
         raise ValueError("max tail must be within 0..300 seconds")
     if args.out.exists():
         raise FileExistsError(args.out)
+    source_at_start = git_identity()
     args.out.mkdir(parents=True)
     raw_path = args.out / "requests.jsonl"
     lock = threading.Lock()
@@ -260,14 +261,18 @@ def run(args):
                     "successful": sum(row["status"] == 200 for row in queries),
                     "failed": sum(row["status"] != 200 for row in queries),
                     "unsent": sum(row["lane"] == "query" and not row["sent"] for row in records)}
-    report = {"schema": "agentfabric.open-loop/1", "source": git_identity(),
+    source_at_end = git_identity()
+    report = {"schema": "agentfabric.open-loop/1", "source": source_at_start,
+              "source_at_end": source_at_end,
+              "source_changed_during_run": source_at_end != source_at_start,
               "dataset_sha256": sha256(args.corpus), "dataset": str(args.corpus),
               "query_dataset_sha256": sha256(args.query_corpus) if getattr(args, "query_corpus", None) else None,
               "query_dataset": str(args.query_corpus) if getattr(args, "query_corpus", None) else None,
               "seed": args.seed, "url": args.url, "ingest_path": args.ingest_path,
               "environment": environment,
               "missing_environment_fields": missing_environment,
-              "qualification": "PROVISIONAL" if not missing_environment else "INCOMPLETE_METADATA",
+              "qualification": ("SOURCE_CHANGED" if source_at_end != source_at_start else
+                                "PROVISIONAL" if not missing_environment else "INCOMPLETE_METADATA"),
               "host": {"platform": platform.platform(), "cpu_logical": psutil.cpu_count(),
                        "cpu_physical": psutil.cpu_count(logical=False),
                        "ram_bytes": psutil.virtual_memory().total,

@@ -7,6 +7,7 @@ import unittest
 from argparse import Namespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 try:
@@ -102,6 +103,8 @@ class OpenLoopDriverTest(unittest.TestCase):
                     ingest_path="/ingest", query_path="/trace/{trace_id}")
                 run(args)
                 report = json.loads((args.out / "summary.json").read_text())
+                self.assertEqual(report["source"], report["source_at_end"])
+                self.assertFalse(report["source_changed_during_run"])
                 self.assertEqual(report["counts"]["scheduled"], 50)
                 self.assertEqual(report["counts"]["accepted"], 50)
                 self.assertEqual(report["counts"]["unsent"], 0)
@@ -148,6 +151,14 @@ class OpenLoopDriverTest(unittest.TestCase):
                 mixed = json.loads((args.out / "summary.json").read_text())
                 self.assertEqual(mixed["counts"]["accepted"], 50)
                 self.assertEqual(mixed["query_counts"]["successful"], 50)
+                args.out = base / "source_changed_run"
+                with mock.patch("benchmarks.open_loop.git_identity", side_effect=[
+                    {"commit": "before", "dirty": False}, {"commit": "after", "dirty": False}]):
+                    run(args)
+                changed = json.loads((args.out / "summary.json").read_text())
+                self.assertEqual(changed["source"]["commit"], "before")
+                self.assertEqual(changed["source_at_end"]["commit"], "after")
+                self.assertEqual(changed["qualification"], "SOURCE_CHANGED")
         finally:
             server.shutdown()
             server.server_close()
