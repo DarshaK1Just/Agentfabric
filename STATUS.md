@@ -13,13 +13,21 @@ reviewed. **No test, benchmark, server, worker or database container is running 
 | AF-M4-03 change-impact validity | span-level rates, correlated errors, no workload or confounder control | `36610cd` trace-level, stratified, contemporaneity and concurrent-change aware; observed vs experimental separated |
 | Evidence-gap vertical slice | interface only | `56e8b16`, later commits on `claude/m4-evidence-gaps` (migration 23) |
 
-## Verification actually performed (all local, SQLite only, targeted modules, **before** the benchmark window began)
-`test_connectors` (49 tests with migrations/contract), `test_intelligence` + `test_contract` + `test_native_migration` (39), `test_evidence_gaps`
-(19 with contract) passed on the code heads named above. Each finding has a test that failed on the old behaviour and passes on the new.
-**Not verified:** the full SQLite, PostgreSQL and core suites on any of the new heads; PostgreSQL has not executed migrations 20-23 or any code
-that uses them (SQL was reviewed statically for the two classes of PostgreSQL defect found last time: unqualified upsert columns and integer
-flags in `CASE WHEN`); the final evidence-gap edit (a reported failure with a usable binding proposes a read) and the rewritten evaluation
-harness have **not been executed at all**; CI for the new commits has not been read.
+## Verification (CI on GitHub's runners; nothing was executed on the benchmark host)
+Heads: M3 `f6a7654`, M4 `a2cb0f6`, evidence gaps `1a8ff9f`. All checks green on each (verify 3.11/3.12/3.13, image, studio 3.11/3.12), read from the
+unittest summary by `scripts/check_unittest_result.py` (exit 0, bare `OK`, none skipped, at least 400 tests). On the evidence-gap head: core 166 tests;
+Studio 517 on SQLite and 517 on PostgreSQL 16. That run exercised, on both engines: migrations through 23, the populated-schema upgrade (PostgreSQL
+test from versions 16-22; SQLite from 16, populated 17 and older), encrypted recovery of observations, invalidations, verification evidence, plans and
+bindings, projection concurrency, connector authority changes, durable ingestion with resume, incomplete evidence and approval-gated planning, and the
+tenant-isolation sweep.
+
+CI history worth keeping: the first M3 run failed only because the old grep guard matched the passing test name `..._cannot_be_skipped_...`; the first
+M4 run failed on a real gap (verification-evidence answered 200 for another tenant's trace; fixed in `d286b69`); the first PostgreSQL run in CI failed on
+three of my tests calling `commit()` on the autocommit test connection (fixed). No assertion was weakened.
+
+**Not verified:** nothing has run on the benchmark host or locally since the window opened; the unified demonstration is run for the first time by CI on the
+evidence-gap branch (result below once read); the development-split evaluation has not run (needs the Lab data and the host) and its harness has never
+executed; no independent review.
 
 ## Measured and preserved (synthetic Lab, unchanged by this round)
 Root-cause service top-1 100% **equal to the trivial baseline, not an advantage**; failure-category top-1 about 64.5%; telemetry-invisible

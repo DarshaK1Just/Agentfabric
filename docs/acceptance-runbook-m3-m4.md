@@ -1,6 +1,6 @@
 # Acceptance run-book for M3 / M4 / evidence gaps (execute ONLY after Codex releases the host)
 
-Nothing below has been run on the final heads. Run in this order and stop at the first failure; each step names what its failure means.
+Gates 0-8 were satisfied remotely by CI on the heads named in STATUS.md (not on the benchmark host); they are repeated here for a local acceptance run. Gates 9-12 have not been executed. Run in this order and stop at the first failure; each step names what its failure means.
 All commands run from a clean checkout of the exact commit, `AGENTFABRIC_REQUIRE_FULL=1` set (a missing prerequisite must fail, not skip), a
 throwaway PostgreSQL 16 reachable through `AGENTFABRIC_TEST_DATABASE_URL`, and the results saved under `benchmarks/results/` with the commit.
 
