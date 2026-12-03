@@ -376,6 +376,34 @@ MIGRATIONS = [
         UNIQUE(workspace_id, name));
     CREATE INDEX connector_instances_ws ON connector_instances(workspace_id, status);
     """,
+    # --- 20: connector authority lifecycle (grants bound to manifest, credential, endpoint and provider authority) and durable evidence.
+    """
+    ALTER TABLE connector_instances ADD COLUMN manifest_digest TEXT NOT NULL DEFAULT '';
+    ALTER TABLE connector_instances ADD COLUMN credential_revision INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE connector_instances ADD COLUMN config_revision INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE connector_instances ADD COLUMN bound_fingerprint TEXT;
+    ALTER TABLE connector_instances ADD COLUMN bound_account TEXT;
+    ALTER TABLE connector_instances ADD COLUMN bound_environment TEXT;
+    ALTER TABLE connector_instances ADD COLUMN observe_exchanges INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE connector_instances ADD COLUMN pull_checkpoint TEXT;
+    CREATE TABLE connector_invalidations(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, connector_id TEXT NOT NULL, at TEXT NOT NULL, reason TEXT NOT NULL,
+        from_revision INTEGER NOT NULL, to_revision INTEGER NOT NULL, previous_granted TEXT NOT NULL, previous_verified_level TEXT);
+    CREATE INDEX connector_invalidations_cx ON connector_invalidations(workspace_id, connector_id, at);
+    CREATE TABLE connector_exchanges(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, connector_id TEXT NOT NULL, kind TEXT NOT NULL,
+        status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, config_revision INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL, manifest_digest TEXT NOT NULL, start_query TEXT, requests INTEGER NOT NULL DEFAULT 0,
+        records_seen INTEGER NOT NULL DEFAULT 0, new_records INTEGER NOT NULL DEFAULT 0, changed_records INTEGER NOT NULL DEFAULT 0,
+        duplicate_records INTEGER NOT NULL DEFAULT 0, rejected_records INTEGER NOT NULL DEFAULT 0, resumed INTEGER NOT NULL DEFAULT 0,
+        error_code TEXT);
+    CREATE INDEX connector_exchanges_cx ON connector_exchanges(workspace_id, connector_id, started_at);
+    CREATE TABLE connector_observations(
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, connector_id TEXT NOT NULL, record_key TEXT NOT NULL,
+        record_hash TEXT NOT NULL, record_json TEXT NOT NULL, exchange_id TEXT NOT NULL, observed_at TEXT NOT NULL,
+        UNIQUE(workspace_id, connector_id, record_key, record_hash));
+    CREATE INDEX connector_observations_cx ON connector_observations(workspace_id, connector_id, seq);
+    """,
 ]
 
 

@@ -979,6 +979,30 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     def get_connector(connector_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         return connector_call(cx.get_instance, conn, principal.workspace_id, connector_id)
 
+    @app.patch("/v1/connectors/{connector_id}", response_model=schemas.ConnectorView, tags=["connectors"])
+    def update_connector(connector_id: str, body: schemas.ConnectorUpdate, principal=Depends(operator), conn=Depends(get_conn)):
+        """Change endpoint, credential or expected authority. A real change invalidates verification and grants (back to L1)."""
+        if body.credential is not None:
+            require_secrets_permission(conn, principal, "connector.update", connector_id)
+        result = connector_call(cx.update_instance, conn, principal.workspace_id, connector_id, body.model_dump(), vault=vault, policy=egress)
+        with tx(conn):
+            audit(conn, principal, "connector.update", connector_id, detail={"config_revision": result["config_revision"]})
+        return result
+
+    @app.get("/v1/connectors/{connector_id}/invalidations", response_model=schemas.ConnectorInvalidations, tags=["connectors"])
+    def connector_invalidations(connector_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": connector_call(cx.invalidations, conn, principal.workspace_id, connector_id)}
+
+    @app.get("/v1/connectors/{connector_id}/observations", response_model=schemas.ConnectorObservations, tags=["connectors"])
+    def connector_observations(connector_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500),
+                               principal=Depends(reader), conn=Depends(get_conn)):
+        """Durable records read from the endpoint, with exchange provenance and recomputed integrity. Observations, not verified outcomes."""
+        return connector_call(cx.list_observations, conn, principal.workspace_id, connector_id, after=after, limit=limit)
+
+    @app.get("/v1/connectors/{connector_id}/exchanges", response_model=schemas.ConnectorExchanges, tags=["connectors"])
+    def connector_exchanges(connector_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": connector_call(cx.list_exchanges, conn, principal.workspace_id, connector_id)}
+
     @app.post("/v1/connectors/{connector_id}/check", response_model=schemas.ConnectorView, tags=["connectors"])
     def check_connector(connector_id: str, principal=Depends(operator), conn=Depends(get_conn)):
         """Run the manifest's health check against the real endpoint and report a diagnosis (policy, network, auth, protocol)."""

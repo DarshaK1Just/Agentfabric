@@ -1068,6 +1068,37 @@ class ConnectorView(Loose):
     created_at: str
     verification: Optional[dict[str, Any]] = None
     pulled: Optional[int] = None
+    pull: Optional[dict[str, Any]] = None
+    config_revision: int
+    credential_revision: int
+    manifest_digest: str
+    bound_account: Optional[str] = None
+    bound_environment: Optional[str] = None
+    authority: Optional[dict[str, Any]] = None
+    pull_resumable: bool
+
+
+class ConnectorUpdate(Strict):
+    base_url: Optional[str] = Field(default=None, max_length=500)
+    credential: Optional[str] = Field(default=None, min_length=1, max_length=2048)
+    expected_account: Optional[str] = Field(default=None, max_length=128)
+    expected_environment: Optional[str] = Field(default=None, max_length=64)
+
+
+class ConnectorInvalidations(Strict):
+    items: list[dict[str, Any]]
+
+
+class ConnectorObservations(Strict):
+    items: list[dict[str, Any]]
+    next_after: Optional[int] = None
+    integrity_verified: bool
+    evidence_class: Literal["connector_observation"]
+    business_outcome: Literal["unverified"]
+
+
+class ConnectorExchanges(Strict):
+    items: list[dict[str, Any]]
 
 
 class ConnectorList(Strict):
