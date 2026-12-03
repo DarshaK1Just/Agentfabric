@@ -10385,7 +10385,7 @@
     },
     "/v1/intelligence/project": {
       "post": {
-        "description": "Project pending native observations into the relationship model. Reads below do this first, bounded.",
+        "description": "Project pending native observations into the relationship model (bounded; call again while ``complete`` is false).\nOperator only: this is the one place projection runs, so ordinary reads cannot trigger expensive writes.",
         "operationId": "run_projection_v1_intelligence_project_post",
         "responses": {
           "200": {
