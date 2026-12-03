@@ -357,6 +357,24 @@ MIGRATIONS = [
         PRIMARY KEY(workspace_id, incident_id, trace_id, span_id));
     CREATE INDEX telemetry_incidents_seen ON telemetry_incidents(workspace_id, last_seen_at);
     """,
+    # --- 19: connector catalog (what is discoverable) and instances (what is connected, executed, verified).
+    """
+    CREATE TABLE connector_catalog(
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id), entry_id TEXT NOT NULL, version TEXT NOT NULL,
+        mechanism TEXT NOT NULL, category TEXT NOT NULL, manifest_json TEXT NOT NULL, manifest_digest TEXT NOT NULL,
+        status TEXT NOT NULL, problems_json TEXT NOT NULL, imported_at TEXT NOT NULL,
+        PRIMARY KEY(workspace_id, entry_id));
+    CREATE TABLE connector_instances(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), entry_id TEXT NOT NULL,
+        name TEXT NOT NULL, base_url TEXT NOT NULL, expected_account TEXT, expected_environment TEXT,
+        key_id TEXT, ciphertext TEXT, credential_set_at TEXT,
+        status TEXT NOT NULL DEFAULT 'configured', granted_levels TEXT NOT NULL DEFAULT '["L1"]',
+        health_json TEXT, last_check_at TEXT, authenticated_at TEXT,
+        first_exchange_at TEXT, exchange_count INTEGER NOT NULL DEFAULT 0, records_observed INTEGER NOT NULL DEFAULT 0,
+        verified_level TEXT, verified_at TEXT, verification_json TEXT, created_at TEXT NOT NULL,
+        UNIQUE(workspace_id, name));
+    CREATE INDEX connector_instances_ws ON connector_instances(workspace_id, status);
+    """,
 ]
 
 
