@@ -9,7 +9,7 @@ import json
 import re
 
 from . import otlp
-from .db import tx
+from .db import is_postgres, tx
 from .ingest import IngestError, connection_for_key
 from . import incidents as legacy_incidents
 from .util import canonical_json, now_iso, redact, sha256_json
@@ -152,7 +152,14 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
                 raise
             rejected += 1
     accepted = duplicates = source_additions = conflicts = 0
-    with tx(conn):
+    # M2: single-trace exports only need to serialize with writers of that trace.
+    # The trace row lock still assigns gap-free ingest_seq values. Keep the
+    # original global transaction for multi-trace exports until their lock
+    # ordering has an independently qualified concurrency test.
+    trace_ids = {record["trace_id"] for record in records}
+    scoped_key = (f"telemetry:{principal.workspace_id}:{next(iter(trace_ids))}"
+                  if is_postgres(conn) and len(trace_ids) == 1 else None)
+    with (tx(conn, key=scoped_key) if scoped_key else tx(conn)):
         for record in records:
             workspace, trace_id, span_id = principal.workspace_id, record["trace_id"], record["span_id"]
             now = now_iso()
