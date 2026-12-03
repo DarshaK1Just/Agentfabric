@@ -328,7 +328,6 @@ class AssuranceTests(IntelligenceCase):
         self.record(731)
         self.conn.execute("UPDATE verification_evidence SET state_value='paid', classification='success' WHERE trace_id=?", (tid(731),))
         self.conn.execute("UPDATE verification_evidence SET evidence_hash='0' WHERE trace_id=?", (tid(731),))
-        self.conn.commit()
         out = self.assure(731)
         self.assertEqual((out["independent_outcome"], out["reason"]), ("unverified", "verification_evidence_failed_integrity_check"))
 
