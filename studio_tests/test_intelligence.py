@@ -47,6 +47,11 @@ class IntelligenceCase(StudioCase):
                              headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
         self.assertEqual(r.status_code, 200, r.text)
 
+    def project(self):
+        r = self.post("/v1/intelligence/project")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["complete"])
+
     def investigate(self, trace):
         r = self.get(f"/v1/intelligence/traces/{tid(trace)}/investigation")
         self.assertEqual(r.status_code, 200, r.text)
@@ -70,9 +75,11 @@ class ProjectionTests(IntelligenceCase):
         self.checkout(2, store_error="ConnectionReset", store_status=503)
         self.send(sp(tid(3), sid(301), "agent", "plan", 0, 900, attrs={"gen_ai.request.model": "model-a", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 20}),
                   sp(tid(3), sid(302), "agent", "use tool", 100, 50, parent=sid(301), attrs={"gen_ai.tool.name": "search", "db.system": "postgresql"}))
+        self.project()
         first = self.get("/v1/intelligence/graph").json()
+        self.project()
         again = self.get("/v1/intelligence/graph").json()
-        self.assertEqual((first["projection"]["complete"], again["projection"]["projected_spans"]), (True, 0), "a second read projects nothing new")
+        self.assertEqual((first["projection"]["complete"], again), (True, first), "projecting again with nothing pending changes nothing")
         edges = {(e["from"], e["to"]): e for e in first["edges"]}
         self.assertEqual({k: (v["calls"], v["errors"]) for k, v in edges.items()},
                          {("frontend", "orders"): (2, 1), ("orders", "payments"): (2, 1), ("orders", "inventory"): (2, 0)})
@@ -86,15 +93,17 @@ class ProjectionTests(IntelligenceCase):
     def test_a_child_exported_before_its_parent_still_yields_its_edge_exactly_once(self):
         t = tid(9)
         self.send(sp(t, sid(902), "worker", "job", 10, 50, parent=sid(901)))
-        self.get("/v1/intelligence/graph")  # projected while the parent is missing: parked, not lost
+        self.project()  # projected while the parent is missing: parked, not lost
         self.send(sp(t, sid(901), "api", "request", 0, 100))
+        self.project()
         edges = self.get("/v1/intelligence/graph").json()["edges"]
         self.assertEqual([(e["from"], e["to"], e["calls"]) for e in edges], [("api", "worker", 1)])
-        self.get("/v1/intelligence/graph")
+        self.project()
         self.assertEqual(self.get("/v1/intelligence/graph").json()["edges"][0]["calls"], 1)
 
     def test_tenants_do_not_see_each_others_model(self):
         self.checkout(1)
+        self.project()
         _, _, other_viewer = self.make_workspace("other-tenant")
         graph = self.get("/v1/intelligence/graph", key=other_viewer).json()
         self.assertEqual((graph["entities"], graph["edges"]), ([], []))
@@ -171,6 +180,7 @@ class ChangeImpactTests(IntelligenceCase):
             failing = i % 2 == 0
             self.checkout(400 + i, gateway_version="v2", store_error="SchemaDrift" if failing else None, store_status=500 if failing else None,
                           message="field renamed" if failing else "", start_ms=100_000 + i * 500)
+        self.project()
         result = self.get("/v1/intelligence/changes?service=payments").json()
         change = result["changes"][0]
         self.assertEqual((change["from_version"], change["to_version"]), ("v1", "v2"))
@@ -192,6 +202,7 @@ class ChangeImpactTests(IntelligenceCase):
             self.checkout(500 + i, gateway_version="v1")
         for i in range(3):
             self.checkout(600 + i, gateway_version="v2", store_error="Timeout", store_status=504)
+        self.project()
         status = self.get("/v1/intelligence/changes?service=payments").json()["changes"][0]["established_impact"]["status"]
         self.assertEqual(status, "insufficient_evidence")
 
@@ -261,6 +272,7 @@ class OptimizationTests(IntelligenceCase):
         t = tid(850)
         self.send(sp(t, sid(85001), "gateway", "handle", 0, 900),
                   *[sp(t, sid(85010 + k), "payments", "charge", 10 + k * 100, 80, parent=sid(85001), error="Timeout" if k < 2 else None, status=504 if k < 2 else 200) for k in range(3)])
+        self.project()
         result = self.get("/v1/intelligence/optimization").json()
         kinds = {r["kind"]: r for r in result["recommendations"]}
         parallel = kinds["parallelization_candidate"]
@@ -270,3 +282,116 @@ class OptimizationTests(IntelligenceCase):
         for rec in result["recommendations"]:
             self.assertIs(rec["auto_apply"], False)
             self.assertIn("controlled environment", rec["before_adoption"])
+
+
+class ProjectionOwnershipTests(IntelligenceCase):
+    """AF-M4-01: two projection runs that selected the same pending traces must not both count them."""
+
+    def counts(self):
+        graph = self.get("/v1/intelligence/graph").json()
+        return ({(e["kind"], e["name"]): (e["spans"], e["errors"], e["input_tokens"]) for e in graph["entities"]},
+                {(e["from"], e["to"]): (e["calls"], e["errors"]) for e in graph["edges"]},
+                {(v["service"], v["version"]): (v["spans"], v["errors"]) for v in graph["service_versions"]})
+
+    def seed(self):
+        for n in range(1, 7):
+            self.checkout(n, store_error="Timeout" if n % 2 else None, store_status=504 if n % 2 else None)
+        self.send(sp(tid(50), sid(5001), "agent", "plan", 0, 500, attrs={"gen_ai.request.model": "model-a", "gen_ai.usage.input_tokens": 100,
+                                                                         "gen_ai.usage.output_tokens": 10}))
+
+    def reference(self):
+        """What exactly one projection of the same data produces, in a separate workspace."""
+        self.seed()
+        self.post("/v1/intelligence/project")
+        return self.counts()
+
+    def test_overlapping_projection_runs_count_every_span_exactly_once(self):
+        import threading
+        from unittest import mock
+        from agentfabric.studio import intel_projection as ip
+        from agentfabric.studio.db import open_db
+        expected = self.reference()
+        # a second workspace holds the same data; two runs there select the same pending traces and then race to write them
+        ws2, op2, _ = self.make_workspace("racers")
+        token2 = self.client.post("/v1/connections", json={"kind": "python_sdk", "name": "n"}, headers={"Authorization": f"Bearer {op2}"}).json()["ingest_token"]
+        for n in range(1, 7):
+            t = tid(n)
+            base = n * 100
+            doc = {"resourceSpans": [
+                sp(t, sid(base + 1), "frontend", "POST /checkout", 0, 400, status=500 if n % 2 else 200, error="UpstreamFailure" if n % 2 else None),
+                sp(t, sid(base + 2), "orders", "create order", 5, 380, parent=sid(base + 1), status=500 if n % 2 else 200, error="UpstreamFailure" if n % 2 else None),
+                sp(t, sid(base + 3), "payments", "charge card", 20, 300, parent=sid(base + 2), status=504 if n % 2 else 200, error="Timeout" if n % 2 else None),
+                sp(t, sid(base + 4), "inventory", "reserve", 330, 40, parent=sid(base + 2))]}
+            self.client.post("/v1/otlp/v1/traces", content=json.dumps(doc).encode(), headers={"Authorization": f"Bearer {token2}", "Content-Type": "application/json"})
+        doc = {"resourceSpans": [sp(tid(50), sid(5001), "agent", "plan", 0, 500, attrs={"gen_ai.request.model": "model-a", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 10})]}
+        self.client.post("/v1/otlp/v1/traces", content=json.dumps(doc).encode(), headers={"Authorization": f"Bearer {token2}", "Content-Type": "application/json"})
+
+        barrier, real, local = threading.Barrier(2, timeout=20), ip._project_trace, threading.local()
+
+        def gated(*args, **kwargs):
+            if not getattr(local, "waited", False):  # both runs have selected their pending set before either writes
+                local.waited = True
+                barrier.wait()
+            return real(*args, **kwargs)
+
+        results, errors = [], []
+
+        def run():
+            conn = open_db(self.settings)
+            try:
+                results.append(ip.project(conn, ws2))
+            except Exception as exc:  # pragma: no cover - reported by the assertion below
+                errors.append(repr(exc))
+            finally:
+                conn.close()
+
+        with mock.patch.object(ip, "_project_trace", gated):
+            threads = [threading.Thread(target=run) for _ in range(2)]
+            [t.start() for t in threads]
+            [t.join(60) for t in threads]
+        self.assertEqual(errors, [])
+        graph = {"entities": {}, "edges": {}, "versions": {}}
+        verify_conn = open_db(self.settings)
+        for r in verify_conn.execute("SELECT kind,name,spans,errors,input_tokens FROM intel_entities WHERE workspace_id=?", (ws2,)).fetchall():
+            graph["entities"][(r["kind"], r["name"])] = (r["spans"], r["errors"], r["input_tokens"])
+        for r in verify_conn.execute("SELECT src,dst,calls,errors FROM intel_edges WHERE workspace_id=?", (ws2,)).fetchall():
+            graph["edges"][(r["src"], r["dst"])] = (r["calls"], r["errors"])
+        for r in verify_conn.execute("SELECT service,version,spans,errors FROM intel_service_versions WHERE workspace_id=?", (ws2,)).fetchall():
+            graph["versions"][(r["service"], r["version"])] = (r["spans"], r["errors"])
+        verify_conn.close()
+        self.assertEqual((graph["entities"], graph["edges"], graph["versions"]), expected,
+                         "overlapping runs must produce exactly what one run produces")
+        marks = verify_conn = open_db(self.settings)
+        rows = marks.execute("SELECT trace_id, projected_seq FROM intel_checkpoint WHERE workspace_id=?", (ws2,)).fetchall()
+        self.assertEqual(len(rows), 7)
+        marks.close()
+
+    def test_checkpoints_only_move_forward_and_a_stale_range_is_skipped(self):
+        from agentfabric.studio import intel_projection as ip
+        from agentfabric.studio.db import open_db
+        self.checkout(1)
+        ws = self.workspace
+        conn = open_db(self.settings)
+        ip.project(conn, ws)
+        before = self.counts()
+        trace = tid(1)
+        ip._project_trace(conn, ws, trace, 0, 4, "2026-01-01T00:00:00Z")  # a stale caller replays an already projected range
+        self.assertEqual(self.counts(), before, "replaying a projected range changes nothing")
+        row = conn.execute("SELECT projected_seq FROM intel_checkpoint WHERE workspace_id=? AND trace_id=?", (ws, trace)).fetchone()
+        self.assertEqual(row["projected_seq"], 4)
+        conn.close()
+
+    def test_reads_do_not_run_projection_and_report_how_stale_they_are(self):
+        self.checkout(1)
+        graph = self.get("/v1/intelligence/graph").json()
+        self.assertEqual((graph["entities"], graph["projection"]["complete"], graph["projection"]["traces_remaining"]), ([], False, 1),
+                         "an ordinary read neither projects nor pretends the model is current")
+        done = self.post("/v1/intelligence/project").json()
+        self.assertEqual((done["complete"], done["projected_spans"]), (True, 4))
+        self.assertTrue(self.get("/v1/intelligence/graph").json()["entities"])
+        self.assertEqual(self.get(f"/v1/intelligence/traces/{tid(1)}/investigation").status_code, 200,
+                         "investigation reads stored spans and needs no projection")
+
+    def test_projection_is_operator_only(self):
+        _, _, viewer = self.make_workspace("viewers")
+        self.assertIn(self.post("/v1/intelligence/project", key=viewer).status_code, (401, 403))

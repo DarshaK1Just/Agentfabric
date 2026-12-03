@@ -1038,12 +1038,14 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     # ------------------------------------------------------------ intelligence (evidence relationship model)
     def projected(conn, workspace_id):
-        return intel_projection.project(conn, workspace_id)
+        """Reads never run projection (it is write work and can be large); they report how stale the model is."""
+        return intel_projection.status(conn, workspace_id)
 
     @app.post("/v1/intelligence/project", response_model=schemas.IntelProjection, tags=["intelligence"])
     def run_projection(principal=Depends(operator), conn=Depends(get_conn)):
-        """Project pending native observations into the relationship model. Reads below do this first, bounded."""
-        return projected(conn, principal.workspace_id)
+        """Project pending native observations into the relationship model (bounded; call again while ``complete`` is false).
+        Operator only: this is the one place projection runs, so ordinary reads cannot trigger expensive writes."""
+        return intel_projection.project(conn, principal.workspace_id)
 
     @app.get("/v1/intelligence/graph", response_model=schemas.IntelGraph, tags=["intelligence"])
     def intelligence_graph(principal=Depends(reader), conn=Depends(get_conn)):

@@ -58,10 +58,20 @@ def _bump_edge(conn, ws, src, dst, failed, dur, trace_id, now):
 
 
 def _project_trace(conn, ws, trace_id, from_seq, to_seq, now):
-    rows = conn.execute("SELECT span_id,record_json,ingest_seq FROM telemetry_spans WHERE workspace_id=? AND trace_id=? "
-                        "AND ingest_seq>? AND ingest_seq<=? ORDER BY ingest_seq", (ws, trace_id, from_seq, to_seq)).fetchall()
+    """Project spans (from_seq, to_seq] of one trace, once.
+
+    Ownership: the trace is locked for the whole transaction (one writer per trace on PostgreSQL via an advisory key; every writer on
+    SQLite). Inside the lock the checkpoint is read again and the range starts at whichever is later, the caller's idea or the
+    checkpoint, so a run that selected pending work before another run finished it projects nothing twice. The checkpoint only moves
+    forward and moves in the same transaction as the counters."""
     local = {}
-    with tx(conn):
+    with tx(conn, key=f"intel:{ws}:{trace_id}"):
+        done = conn.execute("SELECT projected_seq FROM intel_checkpoint WHERE workspace_id=? AND trace_id=?", (ws, trace_id)).fetchone()
+        from_seq = max(from_seq, done["projected_seq"] if done else 0)
+        if from_seq >= to_seq:
+            return 0
+        rows = conn.execute("SELECT span_id,record_json,ingest_seq FROM telemetry_spans WHERE workspace_id=? AND trace_id=? "
+                            "AND ingest_seq>? AND ingest_seq<=? ORDER BY ingest_seq", (ws, trace_id, from_seq, to_seq)).fetchall()
         for row in rows:
             record = json.loads(row["record_json"])
             local[row["span_id"]] = record
@@ -100,8 +110,17 @@ def _project_trace(conn, ws, trace_id, from_seq, to_seq, now):
                 conn.execute("DELETE FROM intel_pending WHERE workspace_id=? AND trace_id=? AND child_span_id=?",
                              (ws, trace_id, child["child_span_id"]))
         conn.execute("INSERT INTO intel_checkpoint(workspace_id,trace_id,projected_seq) VALUES (?,?,?) "
-                     "ON CONFLICT(workspace_id,trace_id) DO UPDATE SET projected_seq=excluded.projected_seq", (ws, trace_id, to_seq))
+                     "ON CONFLICT(workspace_id,trace_id) DO UPDATE SET projected_seq=excluded.projected_seq "
+                     "WHERE intel_checkpoint.projected_seq<excluded.projected_seq", (ws, trace_id, to_seq))
     return len(rows)
+
+
+def status(conn, workspace_id):
+    """How far behind the model is, without doing any projection work (cheap enough for every read)."""
+    remaining = conn.execute(
+        "SELECT COUNT(*) FROM telemetry_traces t LEFT JOIN intel_checkpoint c ON c.workspace_id=t.workspace_id AND c.trace_id=t.trace_id "
+        "WHERE t.workspace_id=? AND t.ingest_seq>COALESCE(c.projected_seq,0)", (workspace_id,)).fetchone()[0]
+    return {"projected_spans": 0, "projected_traces": 0, "traces_remaining": remaining, "complete": remaining == 0}
 
 
 def project(conn, workspace_id, *, max_spans=50_000, max_traces=500):
