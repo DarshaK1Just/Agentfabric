@@ -72,6 +72,9 @@ def _project_trace(conn, ws, trace_id, from_seq, to_seq, now):
             return 0
         rows = conn.execute("SELECT span_id,record_json,ingest_seq FROM telemetry_spans WHERE workspace_id=? AND trace_id=? "
                             "AND ingest_seq>? AND ingest_seq<=? ORDER BY ingest_seq", (ws, trace_id, from_seq, to_seq)).fetchall()
+        root = conn.execute("SELECT record_json FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND record_json LIKE ? LIMIT 1",
+                            (ws, trace_id, '%"parent_span_id":null%')).fetchone()
+        stratum = (json.loads(root["record_json"])["name"][:128] if root else "") or "*"
         for row in rows:
             record = json.loads(row["record_json"])
             local[row["span_id"]] = record
@@ -84,12 +87,23 @@ def _project_trace(conn, ws, trace_id, from_seq, to_seq, now):
                     _bump_entity(conn, ws, kind, name, record, failed, now)
             version = record.get("service_version")
             if version:
+                start_ns = number(record["start_ns"])
                 conn.execute(
-                    "INSERT INTO intel_service_versions(workspace_id,service,version,spans,errors,first_seen,last_seen,first_seen_ns) "
-                    "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,service,version) DO UPDATE SET spans=intel_service_versions.spans+1, "
+                    "INSERT INTO intel_service_versions(workspace_id,service,version,spans,errors,first_seen,last_seen,first_seen_ns,last_seen_ns) "
+                    "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,service,version) DO UPDATE SET spans=intel_service_versions.spans+1, "
                     "errors=intel_service_versions.errors+excluded.errors, last_seen=excluded.last_seen, "
-                    "first_seen_ns=CASE WHEN excluded.first_seen_ns<intel_service_versions.first_seen_ns THEN excluded.first_seen_ns ELSE intel_service_versions.first_seen_ns END",
-                    (ws, service, str(version)[:128], 1, int(failed), now, now, number(record["start_ns"])))
+                    "first_seen_ns=CASE WHEN excluded.first_seen_ns<intel_service_versions.first_seen_ns THEN excluded.first_seen_ns ELSE intel_service_versions.first_seen_ns END, "
+                    "last_seen_ns=CASE WHEN excluded.last_seen_ns>intel_service_versions.last_seen_ns THEN excluded.last_seen_ns ELSE intel_service_versions.last_seen_ns END",
+                    (ws, service, str(version)[:128], 1, int(failed), now, now, start_ns, start_ns))
+                # The unit for impact statistics is the trace: one row per (service, version, trace), failed if any of its spans failed,
+                # stratified by the trace's root operation so workload mix can be controlled for.
+                conn.execute(
+                    "INSERT INTO intel_version_traces(workspace_id,service,version,trace_id,stratum,failed,first_seen_ns) VALUES (?,?,?,?,?,?,?) "
+                    "ON CONFLICT(workspace_id,service,version,trace_id) DO UPDATE SET "
+                    "failed=CASE WHEN excluded.failed=1 THEN 1 ELSE intel_version_traces.failed END, "
+                    "stratum=CASE WHEN intel_version_traces.stratum='*' THEN excluded.stratum ELSE intel_version_traces.stratum END, "
+                    "first_seen_ns=CASE WHEN excluded.first_seen_ns<intel_version_traces.first_seen_ns THEN excluded.first_seen_ns ELSE intel_version_traces.first_seen_ns END",
+                    (ws, service, str(version)[:128], trace_id, stratum, int(failed), start_ns))
             parent = record.get("parent_span_id")
             if parent:
                 found = local.get(parent)

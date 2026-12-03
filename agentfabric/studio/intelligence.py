@@ -251,14 +251,6 @@ def investigate(conn, ws, trace_id):
 
 
 # --------------------------------------------------------------------------- change impact
-def _two_proportion_z(e1, n1, e2, n2):
-    if min(n1, n2) == 0:
-        return 0.0
-    p = (e1 + e2) / (n1 + n2)
-    se = math.sqrt(max(p * (1 - p) * (1 / n1 + 1 / n2), 1e-12))
-    return (e2 / n2 - e1 / n1) / se
-
-
 def _callers(conn, ws, service, depth=3):
     seen, frontier, layers = {service}, [service], []
     for level in range(depth):
@@ -301,7 +293,56 @@ def _sample_cases(conn, ws, service, limit_rows=3000, max_cases=8):
     return cases, len(traces), len(shapes)
 
 
+MIN_TRACES_PER_ARM = 30
+CONCURRENT_WINDOW_NS = 3600 * 10**9
+MIN_COVERAGE = 0.8  # share of each arm's traces that must fall in strata present in both arms
+
+
+def _arm_rows(conn, ws, service, version, lo_ns=None, hi_ns=None):
+    sql = "SELECT stratum, COUNT(*) AS n, SUM(failed) AS f FROM intel_version_traces WHERE workspace_id=? AND service=? AND version=?"
+    args = [ws, service, version]
+    if lo_ns is not None:
+        sql, args = sql + " AND first_seen_ns>=? AND first_seen_ns<=?", args + [lo_ns, hi_ns]
+    return {r["stratum"]: (r["n"], int(r["f"] or 0)) for r in conn.execute(sql + " GROUP BY stratum", args).fetchall()}
+
+
+def _stratified(before, after):
+    """Mantel-Haenszel risk difference (after minus before) over strata present in both arms, with its test statistic.
+
+    Comparing like with like: a version that simply receives a different mix of operations is not worse because of the mix."""
+    num = den = var_rd = var_cmh = excess = 0.0
+    used = 0
+    for stratum in set(before) & set(after):
+        n0, f0 = before[stratum]
+        n1, f1 = after[stratum]
+        n = n0 + n1
+        if n0 == 0 or n1 == 0 or n < 2:
+            continue
+        used += 1
+        w = n1 * n0 / n
+        p0, p1 = f0 / n0, f1 / n1
+        num += w * (p1 - p0)
+        den += w
+        var_rd += w * w * (p1 * (1 - p1) / n1 + p0 * (1 - p0) / n0)
+        failures, successes = f0 + f1, n - f0 - f1
+        excess += f1 - n1 * failures / n
+        var_cmh += n1 * n0 * failures * successes / (n * n * (n - 1))
+    if not used or den == 0:
+        return None
+    rd = num / den
+    se = math.sqrt(var_rd) / den if var_rd > 0 else 0.0
+    z = excess / math.sqrt(var_cmh) if var_cmh > 0 else 0.0
+    return {"risk_difference": rd, "ci95": [rd - 1.96 * se, rd + 1.96 * se], "z": z, "strata": used}
+
+
 def change_impact(conn, ws, service=None):
+    """Version changes, reported as three different things that must not be conflated:
+      predicted_impact     graph reachability from observed calls; nothing is measured
+      observed_impact      an *observational* comparison of trace failure rates between versions; a signal, never a causal finding
+      experimental_impact  a controlled evaluation of the change; none is linked here, so it is always ``none_linked``
+    The unit is the trace (spans of one trace are correlated, a propagating error would otherwise count many times); arms are
+    stratified by the trace's root operation; when both versions served at the same time the comparison is restricted to that
+    overlap; other services changing within the hour makes the signal confounded rather than a regression."""
     rows = conn.execute("SELECT * FROM intel_service_versions WHERE workspace_id=? ORDER BY service, first_seen_ns", (ws,)).fetchall()
     by_service = {}
     for row in rows:
@@ -311,27 +352,60 @@ def change_impact(conn, ws, service=None):
         if service and svc != service or len(versions) < 2:
             continue
         for before, after in zip(versions, versions[1:]):
-            z = _two_proportion_z(before["errors"], before["spans"], after["errors"], after["spans"])
-            rate_b, rate_a = before["errors"] / max(before["spans"], 1), after["errors"] / max(after["spans"], 1)
-            enough = before["spans"] >= 30 and after["spans"] >= 30
-            established = ("insufficient_evidence" if not enough else "regression_established" if z >= 2.58 and rate_a - rate_b >= 0.02
-                           else "improvement_observed" if z <= -2.58 else "no_difference_detected")
+            overlap_lo, overlap_hi = after["first_seen_ns"], min(before["last_seen_ns"], after["last_seen_ns"])
+            contemporaneous = before["last_seen_ns"] > after["first_seen_ns"]
+            if contemporaneous:
+                arm_before = _arm_rows(conn, ws, svc, before["version"], overlap_lo, overlap_hi)
+                arm_after = _arm_rows(conn, ws, svc, after["version"], overlap_lo, overlap_hi)
+            else:
+                arm_before, arm_after = _arm_rows(conn, ws, svc, before["version"]), _arm_rows(conn, ws, svc, after["version"])
+            n0, f0 = sum(v[0] for v in arm_before.values()), sum(v[1] for v in arm_before.values())
+            n1, f1 = sum(v[0] for v in arm_after.values()), sum(v[1] for v in arm_after.values())
+            shared = set(arm_before) & set(arm_after)
+            cov0 = sum(arm_before[s][0] for s in shared) / n0 if n0 else 0.0
+            cov1 = sum(arm_after[s][0] for s in shared) / n1 if n1 else 0.0
+            concurrent = [{"service": other["service"], "from_version": None, "to_version": other["version"], "first_seen_ns": other["first_seen_ns"]}
+                          for other in rows if other["service"] != svc and by_service[other["service"]][0]["version"] != other["version"]
+                          and abs(other["first_seen_ns"] - after["first_seen_ns"]) <= CONCURRENT_WINDOW_NS]
+            stat = _stratified(arm_before, arm_after) if min(n0, n1) else None
+            if min(n0, n1) < MIN_TRACES_PER_ARM:
+                status = "insufficient_evidence"
+            elif stat is None or min(cov0, cov1) < MIN_COVERAGE:
+                status = "workload_not_comparable"
+            elif concurrent:
+                status = "confounded_by_concurrent_changes"
+            elif stat["z"] >= 2.58 and stat["risk_difference"] >= 0.02:
+                status = "regression_signal"
+            elif stat["z"] <= -2.58 and stat["risk_difference"] <= -0.02:
+                status = "improvement_signal"
+            else:
+                status = "no_difference_detected"
             callers = _callers(conn, ws, svc)
             cases, traces_seen, paths = _sample_cases(conn, ws, svc)
+            design = "contemporaneous_versions" if contemporaneous else "sequential_before_after"
             changes.append({
                 "service": svc, "change": "service_version", "from_version": before["version"], "to_version": after["version"],
                 "observed_at": after["first_seen"],
                 "predicted_impact": {"basis": "graph reachability from observed calls; not measured",
                                      "callers": callers, "callees": [{"service": e["dst"], "observed_calls": e["calls"]} for e in conn.execute(
                                          "SELECT dst,calls FROM intel_edges WHERE workspace_id=? AND src=? ORDER BY calls DESC", (ws, svc)).fetchall()]},
-                "established_impact": {"basis": "observed span error rates before vs after; observational, not a controlled experiment",
-                                       "status": established, "before": {"spans": before["spans"], "errors": before["errors"], "error_rate": round(rate_b, 4)},
-                                       "after": {"spans": after["spans"], "errors": after["errors"], "error_rate": round(rate_a, 4)}, "z": round(z, 2),
-                                       "minimum_spans_per_version": 30,
-                                       "caveat": "Traffic mix, time of day and other concurrent changes can explain a difference."},
+                "observed_impact": {
+                    "basis": ("observed trace failure rates compared within the period both versions served (contemporaneous), stratified by root operation"
+                              if contemporaneous else "observed trace failure rates before vs after, stratified by root operation (sequential, time-confounded)"),
+                    "unit": "trace", "design": design, "status": status, "causal_status": "not_established",
+                    "before": {"traces": n0, "failing_traces": f0, "failure_rate": round(f0 / n0, 4) if n0 else None},
+                    "after": {"traces": n1, "failing_traces": f1, "failure_rate": round(f1 / n1, 4) if n1 else None},
+                    "strata_compared": stat["strata"] if stat else 0,
+                    "coverage": {"before": round(cov0, 3), "after": round(cov1, 3), "required": MIN_COVERAGE},
+                    "adjusted_risk_difference": round(stat["risk_difference"], 4) if stat else None,
+                    "ci95": [round(x, 4) for x in stat["ci95"]] if stat else None, "z": round(stat["z"], 2) if stat else None,
+                    "minimum_traces_per_version": MIN_TRACES_PER_ARM, "concurrent_changes": concurrent,
+                    "caveat": ("Sequential comparison: time of day, traffic and any other change between the periods can explain a difference. "
+                               if not contemporaneous else "") + "Observational data cannot establish that the change caused the difference."},
+                "experimental_impact": {"status": "none_linked", "reason": "No controlled evaluation (paired regression run or release check) is linked to this change."},
                 "regression_recommendation": {"cases": cases, "traces_examined": traces_seen, "distinct_paths": paths,
                                               "note": "Replay these representative cases, not every historical execution; none has been replayed."}})
-    return {"changes": changes, "note": "Predicted impact and established impact are reported separately and must not be conflated."}
+    return {"changes": changes, "note": "Predicted, observed and experimental impact are separate and must not be conflated."}
 
 
 # --------------------------------------------------------------------------- outcome assurance

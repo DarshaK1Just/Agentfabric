@@ -172,41 +172,6 @@ class DiagnosisTests(IntelligenceCase):
         self.assertEqual((before["watermark"], after["watermark"], after["integrity_verified"]), (4, 4, True))
 
 
-class ChangeImpactTests(IntelligenceCase):
-    def test_regression_after_a_version_change_is_established_only_with_enough_evidence_and_predicts_callers_separately(self):
-        for i in range(40):  # payments v1 healthy
-            self.checkout(300 + i, gateway_version="v1", start_ms=i * 500)
-        for i in range(40):  # payments v2 fails often
-            failing = i % 2 == 0
-            self.checkout(400 + i, gateway_version="v2", store_error="SchemaDrift" if failing else None, store_status=500 if failing else None,
-                          message="field renamed" if failing else "", start_ms=100_000 + i * 500)
-        self.project()
-        result = self.get("/v1/intelligence/changes?service=payments").json()
-        change = result["changes"][0]
-        self.assertEqual((change["from_version"], change["to_version"]), ("v1", "v2"))
-        established = change["established_impact"]
-        self.assertEqual(established["status"], "regression_established")
-        self.assertEqual((established["before"]["errors"], established["after"]["errors"]), (0, 20))
-        self.assertIn("observational", established["basis"])
-        callers = {c["service"]: c["distance"] for c in change["predicted_impact"]["callers"]}
-        self.assertEqual(callers, {"orders": 1, "frontend": 2})
-        self.assertIn("not measured", change["predicted_impact"]["basis"])
-        cases = change["regression_recommendation"]["cases"]
-        self.assertTrue(cases and all(c["replayed"] is False and c["status"] == "recommended" for c in cases))
-        self.assertEqual(len(cases), 2, "representatives per distinct path and outcome, not every one of the 80 executions")
-        self.assertEqual(change["regression_recommendation"]["distinct_paths"], 1)
-        self.assertEqual({c["observed_outcome"] for c in cases}, {"failed", "no_error_observed"}, "one failing and one passing representative")
-
-    def test_small_samples_are_reported_as_insufficient_not_as_a_result(self):
-        for i in range(3):
-            self.checkout(500 + i, gateway_version="v1")
-        for i in range(3):
-            self.checkout(600 + i, gateway_version="v2", store_error="Timeout", store_status=504)
-        self.project()
-        status = self.get("/v1/intelligence/changes?service=payments").json()["changes"][0]["established_impact"]["status"]
-        self.assertEqual(status, "insufficient_evidence")
-
-
 @secrets_required
 class AssuranceTests(IntelligenceCase):
     connector_allow_private = True
@@ -395,3 +360,117 @@ class ProjectionOwnershipTests(IntelligenceCase):
     def test_projection_is_operator_only(self):
         _, _, viewer = self.make_workspace("viewers")
         self.assertIn(self.post("/v1/intelligence/project", key=viewer).status_code, (401, 403))
+
+
+class ChangeImpactCorrectnessTests(IntelligenceCase):
+    """AF-M4-03: observational signals are not causal findings, and the unit of analysis is the trace, not the span."""
+
+    def root(self, n, *, version, route, fail, start_ms, extra_services=None):
+        """frontend -> payments(version). A failing trace has FIVE correlated error spans (propagation), a passing one none."""
+        t, base = tid(n), n * 100
+        spans = [sp(t, sid(base + 1), "frontend", route, start_ms, 400, status=500 if fail else 200, error="UpstreamFailure" if fail else None, **(extra_services or {})),
+                 sp(t, sid(base + 2), "payments", "charge", start_ms + 10, 300, parent=sid(base + 1), version=version, status=500 if fail else 200,
+                    error="Timeout" if fail else None)]
+        if fail:
+            for k in range(3):
+                spans.append(sp(t, sid(base + 3 + k), "payments", f"retry {k}", start_ms + 20 + k, 50, parent=sid(base + 2), version=version, status=500, error="Timeout"))
+        self.send(*spans)
+
+    def change(self, service="payments"):
+        self.project()
+        result = self.get(f"/v1/intelligence/changes?service={service}").json()
+        return result["changes"][0]
+
+    def test_the_unit_is_the_trace_so_correlated_error_spans_are_not_counted_as_independent_evidence(self):
+        for i in range(40):
+            self.root(1000 + i, version="v1", route="POST /pay", fail=False, start_ms=i * 100)
+        for i in range(40):  # 10 of 40 traces fail, each with 5 error spans: 50 error spans against 10 failing traces
+            self.root(2000 + i, version="v2", route="POST /pay", fail=i < 10, start_ms=100_000 + i * 100)
+        observed = self.change()["observed_impact"]
+        self.assertEqual(observed["unit"], "trace")
+        self.assertEqual((observed["before"]["traces"], observed["before"]["failing_traces"]), (40, 0))
+        self.assertEqual((observed["after"]["traces"], observed["after"]["failing_traces"]), (40, 10))
+        self.assertEqual(observed["status"], "regression_signal")
+
+    def test_a_workload_mix_shift_with_identical_per_route_rates_is_not_reported_as_a_regression(self):
+        # route A never fails, route B fails half the time in BOTH versions; v2 simply receives mostly route B (Simpson's paradox)
+        n = 3000
+        for version, mix, base_ms in (("v1", (36, 4), 0), ("v2", (4, 36), 100_000)):
+            for route, count in zip(("POST /a", "POST /b"), mix):
+                for i in range(count):
+                    n += 1
+                    self.root(n, version=version, route=route, fail=route == "POST /b" and i % 2 == 0, start_ms=base_ms + n * 10)
+        observed = self.change()["observed_impact"]
+        naive_before = observed["before"]["failing_traces"] / observed["before"]["traces"]
+        naive_after = observed["after"]["failing_traces"] / observed["after"]["traces"]
+        self.assertGreater(naive_after - naive_before, 0.3, "the unadjusted difference is large")
+        self.assertEqual(observed["status"], "no_difference_detected", "adjusting for the route removes it")
+        self.assertEqual(observed["strata_compared"], 2)
+
+    def test_non_overlapping_workloads_cannot_be_compared(self):
+        for i in range(40):
+            self.root(4000 + i, version="v1", route="POST /a", fail=False, start_ms=i * 100)
+        for i in range(40):
+            self.root(5000 + i, version="v2", route="POST /b", fail=True, start_ms=100_000 + i * 100)
+        observed = self.change()["observed_impact"]
+        self.assertEqual(observed["status"], "workload_not_comparable")
+        self.assertEqual(observed["strata_compared"], 0)
+
+    def test_a_concurrent_change_elsewhere_makes_the_signal_confounded(self):
+        for i in range(40):
+            self.root(6000 + i, version="v1", route="POST /pay", fail=False, start_ms=i * 100)
+        for i in range(40):
+            self.root(7000 + i, version="v2", route="POST /pay", fail=i % 2 == 0, start_ms=100_000 + i * 100)
+        t = tid(7500)
+        self.send(sp(t, sid(750001), "inventory", "reserve", 100_050, 30, version="v9"))  # an unrelated service ships within the hour
+        self.send(sp(tid(7501), sid(750101), "inventory", "reserve", 10, 30, version="v8"))
+        change = self.change()
+        self.assertEqual(change["observed_impact"]["status"], "confounded_by_concurrent_changes")
+        self.assertIn("inventory", [c["service"] for c in change["observed_impact"]["concurrent_changes"]])
+        self.assertEqual(change["observed_impact"]["causal_status"], "not_established")
+
+    def test_overlapping_versions_are_compared_within_the_overlap_and_labelled_contemporaneous(self):
+        for i in range(90):  # a canary: v1 and v2 serve interleaved for the same period
+            version = "v2" if i % 2 else "v1"
+            self.root(8000 + i, version=version, route="POST /pay", fail=version == "v2" and i % 4 == 1, start_ms=i * 100)
+        observed = self.change()["observed_impact"]
+        self.assertEqual(observed["design"], "contemporaneous_versions")
+        self.assertEqual(observed["status"], "regression_signal")
+        self.assertIn("contemporaneous", observed["basis"])
+
+    def test_sequential_before_after_is_labelled_time_confounded_and_no_experiment_is_linked(self):
+        for i in range(40):
+            self.root(9000 + i, version="v1", route="POST /pay", fail=False, start_ms=i * 100)
+        for i in range(40):
+            self.root(9500 + i, version="v2", route="POST /pay", fail=i % 2 == 0, start_ms=100_000 + i * 100)
+        change = self.change()
+        self.assertEqual(change["observed_impact"]["design"], "sequential_before_after")
+        self.assertIn("time", change["observed_impact"]["caveat"])
+        self.assertEqual(change["experimental_impact"]["status"], "none_linked")
+        self.assertIn("predicted_impact", change)
+        self.assertNotIn("established_impact", change, "an observational signal is no longer called established")
+
+    def test_few_traces_are_insufficient_evidence(self):
+        for i in range(5):
+            self.root(9900 + i, version="v1", route="POST /pay", fail=False, start_ms=i * 100)
+        for i in range(5):
+            self.root(9950 + i, version="v2", route="POST /pay", fail=True, start_ms=100_000 + i * 100)
+        self.assertEqual(self.change()["observed_impact"]["status"], "insufficient_evidence")
+
+
+class PredictedImpactTests(IntelligenceCase):
+    def test_callers_and_targeted_regression_cases_are_reported_apart_from_the_observed_signal(self):
+        for i in range(40):
+            self.checkout(300 + i, gateway_version="v1", start_ms=i * 500)
+        for i in range(40):
+            failing = i % 2 == 0
+            self.checkout(400 + i, gateway_version="v2", store_error="SchemaDrift" if failing else None, store_status=500 if failing else None,
+                          message="field renamed" if failing else "", start_ms=100_000 + i * 500)
+        self.project()
+        change = self.get("/v1/intelligence/changes?service=payments").json()["changes"][0]
+        self.assertEqual({c["service"]: c["distance"] for c in change["predicted_impact"]["callers"]}, {"orders": 1, "frontend": 2})
+        self.assertIn("not measured", change["predicted_impact"]["basis"])
+        self.assertEqual(change["observed_impact"]["status"], "regression_signal")
+        cases = change["regression_recommendation"]["cases"]
+        self.assertEqual((len(cases), {c["observed_outcome"] for c in cases}), (2, {"failed", "no_error_observed"}))
+        self.assertTrue(all(c["replayed"] is False and c["status"] == "recommended" for c in cases))
