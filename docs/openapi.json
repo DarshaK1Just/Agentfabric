@@ -1517,6 +1517,24 @@
         "title": "ConnectorCreate",
         "type": "object"
       },
+      "ConnectorExchanges": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ConnectorExchanges",
+        "type": "object"
+      },
       "ConnectorGrant": {
         "additionalProperties": false,
         "properties": {
@@ -1622,6 +1640,24 @@
         "title": "ConnectorImportResult",
         "type": "object"
       },
+      "ConnectorInvalidations": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ConnectorInvalidations",
+        "type": "object"
+      },
       "ConnectorList": {
         "additionalProperties": false,
         "properties": {
@@ -1639,6 +1675,108 @@
         "title": "ConnectorList",
         "type": "object"
       },
+      "ConnectorObservations": {
+        "additionalProperties": false,
+        "properties": {
+          "business_outcome": {
+            "const": "unverified",
+            "title": "Business Outcome",
+            "type": "string"
+          },
+          "evidence_class": {
+            "const": "connector_observation",
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "integrity_verified": {
+            "title": "Integrity Verified",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          }
+        },
+        "required": [
+          "items",
+          "integrity_verified",
+          "evidence_class",
+          "business_outcome"
+        ],
+        "title": "ConnectorObservations",
+        "type": "object"
+      },
+      "ConnectorUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential"
+          },
+          "expected_account": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Account"
+          },
+          "expected_environment": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Environment"
+          }
+        },
+        "title": "ConnectorUpdate",
+        "type": "object"
+      },
       "ConnectorView": {
         "additionalProperties": true,
         "properties": {
@@ -1646,9 +1784,47 @@
             "title": "Authenticated",
             "type": "boolean"
           },
+          "authority": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority"
+          },
           "base_url": {
             "title": "Base Url",
             "type": "string"
+          },
+          "bound_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bound Account"
+          },
+          "bound_environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bound Environment"
+          },
+          "config_revision": {
+            "title": "Config Revision",
+            "type": "integer"
           },
           "created_at": {
             "title": "Created At",
@@ -1657,6 +1833,10 @@
           "credential_configured": {
             "title": "Credential Configured",
             "type": "boolean"
+          },
+          "credential_revision": {
+            "title": "Credential Revision",
+            "type": "integer"
           },
           "credential_state": {
             "anyOf": [
@@ -1726,6 +1906,10 @@
             ],
             "title": "Last Check At"
           },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
           "mechanism": {
             "anyOf": [
               {
@@ -1740,6 +1924,22 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "pull": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull"
+          },
+          "pull_resumable": {
+            "title": "Pull Resumable",
+            "type": "boolean"
           },
           "pulled": {
             "anyOf": [
@@ -1801,7 +2001,11 @@
           "executed",
           "exchange_count",
           "records_observed",
-          "created_at"
+          "created_at",
+          "config_revision",
+          "credential_revision",
+          "manifest_digest",
+          "pull_resumable"
         ],
         "title": "ConnectorView",
         "type": "object"
@@ -7888,6 +8092,57 @@
         "tags": [
           "connectors"
         ]
+      },
+      "patch": {
+        "description": "Change endpoint, credential or expected authority. A real change invalidates verification and grants (back to L1).",
+        "operationId": "update_connector_v1_connectors__connector_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Connector",
+        "tags": [
+          "connectors"
+        ]
       }
     },
     "/v1/connectors/{connector_id}/check": {
@@ -7928,6 +8183,48 @@
           }
         },
         "summary": "Check Connector",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/v1/connectors/{connector_id}/exchanges": {
+      "get": {
+        "operationId": "connector_exchanges_v1_connectors__connector_id__exchanges_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorExchanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connector Exchanges",
         "tags": [
           "connectors"
         ]
@@ -7981,6 +8278,114 @@
           }
         },
         "summary": "Grant Connector",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/v1/connectors/{connector_id}/invalidations": {
+      "get": {
+        "operationId": "connector_invalidations_v1_connectors__connector_id__invalidations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorInvalidations"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connector Invalidations",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/v1/connectors/{connector_id}/observations": {
+      "get": {
+        "description": "Durable records read from the endpoint, with exchange provenance and recomputed integrity. Observations, not verified outcomes.",
+        "operationId": "connector_observations_v1_connectors__connector_id__observations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorObservations"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connector Observations",
         "tags": [
           "connectors"
         ]
