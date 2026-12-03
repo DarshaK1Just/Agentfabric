@@ -34,7 +34,9 @@ from . import release as rel
 from .provider_adapters import STRIPE_BASE, TEST_KEY, StripeTestProvider, load_providers
 from . import incidents as inc
 from . import otlp
+from . import connectors as cx
 from . import telemetry
+from ..connectors.kit import EgressPolicy
 from . import repro
 from .sandbox import get_sandbox
 from . import evals, jobs, schemas, verify, views
@@ -903,6 +905,10 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                                                 account_verified=bool(row["account_verified"]), workspace_credential=True)
             except SecretUnreadable:
                 found["stripe"] = StripeTestProvider(None, base.base_url if base is not None else STRIPE_BASE)  # blocked, never silent
+        try:
+            found.update(cx.verifier_providers(conn, workspace_id, vault=vault, policy=egress, taken=tuple(found)))
+        except Exception:  # a broken connector must never take down evaluation of the built-in providers
+            pass
         return found
 
     def secret_view(row):
@@ -917,6 +923,81 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             raise AuthError("forbidden", 403)
         if vault is None:
             raise ApiError("secrets_unconfigured", 503, "Secret storage is not configured on this deployment")
+
+
+    # ------------------------------------------------------------ connectors
+    egress = EgressPolicy(allow_private=settings.connector_allow_private)
+
+    def connector_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except cx.ConnectorError as exc:
+            raise ApiError(exc.code, exc.status, exc.message) from None
+
+    @app.post("/v1/connectors/catalog/import", response_model=schemas.ConnectorImportResult, tags=["connectors"])
+    def import_connector_catalog(body: schemas.ConnectorImport, principal=Depends(operator), conn=Depends(get_conn)):
+        """Validate and record manifests. Importing makes an integration discoverable; it connects nothing."""
+        return connector_call(cx.import_catalog, conn, principal.workspace_id, body.entries)
+
+    @app.get("/v1/connectors/catalog", response_model=schemas.ConnectorCatalogList, tags=["connectors"])
+    def list_connector_catalog(status: Optional[str] = Query(None, pattern="^(schema_valid|invalid)$"), category: Optional[str] = Query(None, max_length=40),
+                               mechanism: Optional[str] = Query(None, max_length=40), q: Optional[str] = Query(None, max_length=60),
+                               limit: int = Query(100, ge=1, le=500), principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": cx.list_catalog(conn, principal.workspace_id, status=status, category=category, mechanism=mechanism, q=q, limit=limit),
+                "counts": cx.counts(conn, principal.workspace_id)}
+
+    @app.get("/v1/connectors/counts", response_model=schemas.ConnectorCounts, tags=["connectors"])
+    def connector_counts(principal=Depends(reader), conn=Depends(get_conn)):
+        return cx.counts(conn, principal.workspace_id)
+
+    @app.get("/v1/connectors", response_model=schemas.ConnectorList, tags=["connectors"])
+    def list_connectors(principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": cx.list_instances(conn, principal.workspace_id)}
+
+    @app.post("/v1/connectors", response_model=schemas.ConnectorView, status_code=201, tags=["connectors"])
+    def create_connector(body: schemas.ConnectorCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        """Configure an instance of a schema-valid catalog entry. A credential is write-only and needs the ``secrets`` permission."""
+        if body.credential is not None:
+            require_secrets_permission(conn, principal, "connector.create", body.name)
+        with_audit = connector_call(cx.create_instance, conn, principal.workspace_id, body.model_dump(), vault=vault, policy=egress)
+        with tx(conn):
+            audit(conn, principal, "connector.create", with_audit["id"], detail={"entry": body.entry_id})
+        return with_audit
+
+    @app.get("/v1/connectors/{connector_id}", response_model=schemas.ConnectorView, tags=["connectors"])
+    def get_connector(connector_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return connector_call(cx.get_instance, conn, principal.workspace_id, connector_id)
+
+    @app.post("/v1/connectors/{connector_id}/check", response_model=schemas.ConnectorView, tags=["connectors"])
+    def check_connector(connector_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """Run the manifest's health check against the real endpoint and report a diagnosis (policy, network, auth, protocol)."""
+        return connector_call(cx.check, conn, principal.workspace_id, connector_id, vault=vault, policy=egress)
+
+    @app.post("/v1/connectors/{connector_id}/pull", response_model=schemas.ConnectorView, tags=["connectors"])
+    def pull_connector(connector_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """L1 Observe: read the declared observe endpoint across pages and count the records. Read-only; confers no authority."""
+        return connector_call(cx.pull, conn, principal.workspace_id, connector_id, vault=vault, policy=egress)
+
+    @app.post("/v1/connectors/{connector_id}/verify", response_model=schemas.ConnectorView, tags=["connectors"])
+    def verify_connector(connector_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """L3 probe: ask the provider whose credential this is and compare with the declared account and environment."""
+        return connector_call(cx.verify_probe, conn, principal.workspace_id, connector_id, vault=vault, policy=egress)
+
+    @app.post("/v1/connectors/{connector_id}/grant", response_model=schemas.ConnectorView, tags=["connectors"])
+    def grant_connector(connector_id: str, body: schemas.ConnectorGrant, principal=Depends(operator), conn=Depends(get_conn)):
+        """Grant a capability level. Each level needs its own evidence; observation alone never raises authority."""
+        result = connector_call(cx.grant, conn, principal.workspace_id, connector_id, body.level)
+        with tx(conn):
+            audit(conn, principal, "connector.grant", connector_id, detail={"level": body.level})
+        return result
+
+    @app.delete("/v1/connectors/{connector_id}", status_code=204, tags=["connectors"])
+    def delete_connector(connector_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        connector_call(cx.get_instance, conn, principal.workspace_id, connector_id)
+        with tx(conn):
+            conn.execute("DELETE FROM connector_instances WHERE id=? AND workspace_id=?", (connector_id, principal.workspace_id))
+            audit(conn, principal, "connector.delete", connector_id)
+        return Response(status_code=204)
 
     @app.get("/v1/secrets", response_model=schemas.SecretList, tags=["secrets"])
     def list_secrets(principal=Depends(operator), conn=Depends(get_conn)):
