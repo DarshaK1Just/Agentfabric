@@ -3765,10 +3765,6 @@
           "discrepancy": {
             "anyOf": [
               {
-                "enum": [
-                  "claimed_success_contradicted_by_provider",
-                  "failure_reported_but_effect_present"
-                ],
                 "type": "string"
               },
               {
@@ -3802,7 +3798,9 @@
               "unverified",
               "verified_success",
               "verified_failure",
-              "verified_absent"
+              "verified_absent",
+              "unconfirmed_at_provider",
+              "verified_other_state"
             ],
             "title": "Independent Outcome",
             "type": "string"
@@ -3857,6 +3855,15 @@
             ],
             "title": "Reason"
           },
+          "repeat_guidance": {
+            "enum": [
+              "provider_confirms_effect_absent",
+              "do_not_repeat_until_resolved",
+              "unknown"
+            ],
+            "title": "Repeat Guidance",
+            "type": "string"
+          },
           "trace_id": {
             "title": "Trace Id",
             "type": "string"
@@ -3878,6 +3885,7 @@
           "object",
           "provider_field",
           "expected_value",
+          "repeat_guidance",
           "uncertainty",
           "read_only",
           "note"
