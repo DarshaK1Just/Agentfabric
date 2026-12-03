@@ -1,6 +1,6 @@
 # Revision-bound performance baseline
 
-**State: BLOCKED for AgentFabric backend qualification.** The checkpoint is `31f0f73e07865ed41bf5ab38115b0cd38debda7e`. The isolated performance branch is `codex/m2-performance-qualification`. Claude's worktree was not edited. Existing 10K PostgreSQL results are compatibility and readback evidence, but their source identity, durability mode, host contention, and independent arrival fidelity are insufficient for a performance baseline. They used a single inline readback loop.
+**State: BLOCKED for AgentFabric backend qualification pending the exclusive host window.** The stable M1 baseline is `b239110b433051bafba026319ff5d03cb44edec9` from [PR #17](https://github.com/DarshaK1Just/Agentfabric/pull/17). The isolated performance branch `codex/m2-performance-qualification` is rebased onto that exact commit; Claude's worktree was not edited. Existing 10K PostgreSQL results are compatibility and readback evidence, but their source identity, durability mode, host contention, and independent arrival fidelity are insufficient for a performance baseline. They used a single inline readback loop.
 
 The first clean-revision result in this branch is the local reference-driver validation at `26739cad8f2cdc40054b66cef3d43f21aee4de18`; it is **not** an AgentFabric baseline. Its full metadata and raw per-request records are under `evidence/`. No physically durable PostgreSQL or temporary-filesystem PostgreSQL result was produced in this task.
 
