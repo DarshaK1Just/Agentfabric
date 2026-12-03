@@ -14,20 +14,21 @@ def verify(args):
     summary = json.loads((args.run / "summary.json").read_text())
     if sha256(args.corpus) != summary["dataset_sha256"]:
         raise ValueError("dataset differs from ingestion run")
-    accepted = {}
+    requests = {}
     with (args.run / "requests.jsonl").open() as stream:
         for line in stream:
             row = json.loads(line)
-            if row["lane"] == "ingest" and row["sent"] and row["status"] == 200:
-                accepted[row["index"]] = row
+            if row["lane"] == "ingest":
+                requests[row["index"]] = row
     out = args.run / "readbacks.jsonl"
     if out.exists():
         raise FileExistsError(out)
-    verified = mismatched = missing = 0
+    verified = acknowledged_verified = unacknowledged_visible = mismatched = missing = 0
     with httpx.Client(base_url=args.url, timeout=args.timeout) as client, out.open("w") as sink:
         for index, doc in enumerate(documents(args.corpus, summary["config"]["count"])):
-            if index not in accepted:
+            if index not in requests:
                 continue
+            request = requests[index]
             expected = source_spans(doc)
             trace_id = next(iter(expected.values()))["trace_id"]
             try:
@@ -52,20 +53,30 @@ def verify(args):
                         errors.append(sid + ":scope")
                     if view.get("integrity_verified") is True and not any(item.startswith(sid + ":") for item in errors):
                         verified += 1
+                        if request["sent"] and request["status"] == 200:
+                            acknowledged_verified += 1
+                        else:
+                            unacknowledged_visible += 1
                 errors.extend(sid + ":unexpected" for sid in set(observed) - set(expected))
                 if view.get("integrity_verified") is not True:
                     errors.append("integrity_not_verified")
                 mismatched += len(errors)
                 row = {"index": index, "trace_id": trace_id, "status": 200,
+                       "request_sent": request["sent"], "request_status": request.get("status"),
                        "expected_spans": len(expected), "observed_spans": len(observed),
                        "integrity_verified": view.get("integrity_verified"), "errors": errors}
             except (httpx.RequestError, ValueError, KeyError) as exc:
                 missing += len(expected)
                 row = {"index": index, "trace_id": trace_id, "status": 0,
+                       "request_sent": request["sent"], "request_status": request.get("status"),
                        "expected_spans": len(expected), "errors": [type(exc).__name__ + ":" + str(exc)[:100]]}
             sink.write(json.dumps(row, separators=(",", ":")) + "\n")
-    result = {"accepted_requests": len(accepted), "accepted_spans": summary["counts"]["accepted"],
-              "readback_verified_spans": verified, "missing_spans": missing,
+    result = {"acknowledged_requests": sum(x["sent"] and x.get("status") == 200 for x in requests.values()),
+              "acknowledged_spans": summary["counts"]["accepted"],
+              "readback_verified_spans": verified,
+              "acknowledged_verified_spans": acknowledged_verified,
+              "unacknowledged_visible_spans": unacknowledged_visible,
+              "missing_spans": missing,
               "mismatches": mismatched, "readbacks_sha256": sha256(out)}
     (args.run / "verification.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))

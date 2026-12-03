@@ -15,6 +15,10 @@ from tests.test_open_loop_driver import ReferenceHandler, envelope
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--senders", type=int, default=4)
+    parser.add_argument("--rate", type=float, default=100)
+    parser.add_argument("--queue", type=int, default=100)
+    parser.add_argument("--timeout", type=float, default=2)
     args = parser.parse_args()
     if args.out.exists():
         raise FileExistsError(args.out)
@@ -28,8 +32,8 @@ def main():
     try:
         url = f"http://127.0.0.1:{server.server_port}"
         run(Namespace(url=url, ingest_token="reference", query_token="reference",
-            corpus=corpus, out=args.out / "run", count=100, rate=100, senders=4,
-            queue=100, timeout=2, seed=0, query_rate=0, query_senders=0,
+            corpus=corpus, out=args.out / "run", count=100, rate=args.rate, senders=args.senders,
+            queue=args.queue, timeout=args.timeout, seed=0, query_rate=0, query_senders=0,
             ingest_path="/ingest", query_path="/trace/{trace_id}", environment=None))
         verify(Namespace(run=args.out / "run", corpus=corpus, url=url,
             query_token="reference", timeout=2, query_path="/trace/{trace_id}"))
