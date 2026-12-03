@@ -34,6 +34,9 @@ def sha256_text(text):
 
 
 _SECRET_KEY = re.compile(r"(authorization|api[_-]?key|password|passwd|secret|token|credential|cookie)", re.I)
+# A numeric LLM usage counter (gen_ai.usage.input_tokens, llm.token_count.prompt, max_tokens ...) is a count, not a credential.
+# Only a plural "tokens" / "token_count" key holding a number is exempt; "token", "access_token" etc. stay redacted.
+_COUNTER_KEY = re.compile(r"(?:^|[._-])(?:\w*_)?tokens$|token_count(?:[._-]\w+)?$", re.I)
 _SECRET_VALUE = re.compile(r"(afk_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})")
 REDACTED = "[REDACTED]"
 
@@ -46,7 +49,9 @@ def redact(value, _depth=0):
     if isinstance(value, dict):
         clean = {}
         for key, item in value.items():
-            if isinstance(key, str) and _SECRET_KEY.search(key):
+            if isinstance(key, str) and _SECRET_KEY.search(key) and not (
+                    _COUNTER_KEY.search(key) and isinstance(item, (int, float, str)) and not isinstance(item, bool)
+                    and re.fullmatch(r"\d{1,12}", str(item))):
                 clean[key] = REDACTED
                 changed = True
             else:

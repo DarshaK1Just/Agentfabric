@@ -376,6 +376,30 @@ MIGRATIONS = [
         UNIQUE(workspace_id, name));
     CREATE INDEX connector_instances_ws ON connector_instances(workspace_id, status);
     """,
+    # --- 20: evidence relationship model, projected incrementally from native observations (off the ingest path).
+    """
+    CREATE TABLE intel_checkpoint(
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, projected_seq INTEGER NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id));
+    CREATE TABLE intel_entities(
+        workspace_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, spans INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0, duration_ns_total BIGINT NOT NULL DEFAULT 0,
+        input_tokens BIGINT NOT NULL DEFAULT 0, output_tokens BIGINT NOT NULL DEFAULT 0,
+        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY(workspace_id, kind, name));
+    CREATE TABLE intel_edges(
+        workspace_id TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0, duration_ns_total BIGINT NOT NULL DEFAULT 0,
+        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, sample_trace_id TEXT NOT NULL, PRIMARY KEY(workspace_id, src, dst));
+    CREATE TABLE intel_service_versions(
+        workspace_id TEXT NOT NULL, service TEXT NOT NULL, version TEXT NOT NULL, spans INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+        first_seen_ns BIGINT NOT NULL, PRIMARY KEY(workspace_id, service, version));
+    CREATE TABLE intel_pending(
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, child_span_id TEXT NOT NULL, parent_span_id TEXT NOT NULL,
+        child_service TEXT NOT NULL, child_error INTEGER NOT NULL, child_duration_ns BIGINT NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id, child_span_id));
+    CREATE INDEX intel_pending_parent ON intel_pending(workspace_id, trace_id, parent_span_id);
+    """,
 ]
 
 

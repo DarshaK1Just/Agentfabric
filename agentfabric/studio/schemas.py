@@ -1077,3 +1077,68 @@ class ConnectorList(Strict):
 class ConnectorWebhookResult(Strict):
     accepted: int
     duplicates: int
+
+
+# ---- intelligence
+class IntelProjection(Strict):
+    projected_spans: int
+    projected_traces: int
+    traces_remaining: int
+    complete: bool
+
+
+class IntelGraph(Loose):
+    entities: list[dict[str, Any]]
+    edges: list[dict[str, Any]]
+    service_versions: list[dict[str, Any]]
+    note: str
+    projection: IntelProjection
+
+
+class IntelInvestigation(Loose):
+    trace_id: str
+    evidence_class: Literal["telemetry_observation"]
+    verdict: Literal["failure_observed", "incomplete_telemetry", "no_failure_observed"]
+    business_outcome: Literal["unverified"]
+    span_count: int
+    services: list[dict[str, Any]]
+    error_origins: list[dict[str, Any]]
+    hypotheses: list[dict[str, Any]]
+    contradictions: list[dict[str, Any]]
+    missing_telemetry: list[dict[str, Any]]
+    uncertainty: list[str]
+    linked_telemetry_incidents: list[str]
+    linked_executions: list[str]
+    next_steps: list[str]
+    cause: Literal["not_established"]
+
+
+class IntelChanges(Loose):
+    changes: list[dict[str, Any]]
+    note: str
+    projection: IntelProjection
+
+
+class IntelAssurance(Loose):
+    trace_id: str
+    observed_application_outcome: Literal["failure_observed", "success_claimed", "indeterminate"]
+    evidence_integrity: dict[str, Any]
+    independent_outcome: Literal["unverified", "verified_success", "verified_failure", "verified_absent"]
+    provider: str
+    object: str
+    identifier: Optional[str] = None
+    provider_field: str
+    provider_value: Optional[Any] = None
+    expected_value: str
+    reason: Optional[str] = None
+    discrepancy: Optional[Literal["claimed_success_contradicted_by_provider", "failure_reported_but_effect_present"]] = None
+    uncertainty: list[str]
+    read_only: Literal[True]
+    note: str
+
+
+class IntelOptimization(Loose):
+    recommendations: list[dict[str, Any]]
+    traces_sampled: int
+    note: str
+    projection: IntelProjection

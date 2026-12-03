@@ -1,0 +1,270 @@
+"""Evidence relationship model, diagnosis, change impact, assurance and optimization over native observations."""
+import json
+
+from .helpers import StudioCase, has_module, secrets_required, studio_required
+from .test_connectors import TOKEN, Servers, Service, manifest
+
+if has_module("fastapi"):
+    from agentfabric.studio.auth import create_key
+    from agentfabric.studio.vault import generate_key
+
+T0 = 1_800_000_000 * 10**9
+
+
+def sp(trace, span_id, service, name, start_ms, dur_ms, parent="", error=None, status=None, version="v1", attrs=None, message=""):
+    start = T0 + start_ms * 10**6
+    attributes = [{"key": k, "value": {"stringValue": str(v)}} for k, v in (attrs or {}).items()]
+    if status is not None:
+        attributes.append({"key": "http.response.status_code", "value": {"stringValue": str(status)}})
+    raw = {"traceId": trace, "spanId": span_id, "name": name, "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + dur_ms * 10**6),
+           "status": {"code": 2 if error else 1, "message": message}, "attributes": attributes}
+    if parent:
+        raw["parentSpanId"] = parent
+    if error:
+        raw["events"] = [{"timeUnixNano": str(start), "name": "exception", "attributes": [
+            {"key": "exception.type", "value": {"stringValue": error}}, {"key": "exception.message", "value": {"stringValue": message}}]}]
+    return {"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}},
+                                        {"key": "service.version", "value": {"stringValue": version}}]},
+            "scopeSpans": [{"scope": {"name": "t"}, "spans": [raw]}]}
+
+
+def tid(n):
+    return f"{n:032x}"
+
+
+def sid(n):
+    return f"{n:016x}"
+
+
+@studio_required
+class IntelligenceCase(StudioCase):
+    def setUp(self):
+        super().setUp()
+        self.token = self.post("/v1/connections", {"kind": "python_sdk", "name": "native"}).json()["ingest_token"]
+
+    def send(self, *resource_spans):
+        r = self.client.post("/v1/otlp/v1/traces", content=json.dumps({"resourceSpans": list(resource_spans)}).encode(),
+                             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def investigate(self, trace):
+        r = self.get(f"/v1/intelligence/traces/{tid(trace)}/investigation")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def checkout(self, n, *, store_error=None, store_status=None, message="", version="v1", gateway_version="v1", start_ms=0):
+        """frontend -> orders -> payments (+ inventory): a real multi-service call tree."""
+        t = tid(n)
+        base = n * 100
+        self.send(sp(t, sid(base + 1), "frontend", "POST /checkout", start_ms, 400, status=500 if store_error else 200, error="UpstreamFailure" if store_error else None),
+                  sp(t, sid(base + 2), "orders", "create order", start_ms + 5, 380, parent=sid(base + 1), version=version, status=500 if store_error else 200,
+                     error="UpstreamFailure" if store_error else None),
+                  sp(t, sid(base + 3), "payments", "charge card", start_ms + 20, 300, parent=sid(base + 2), version=gateway_version, status=store_status or 200,
+                     error=store_error, message=message),
+                  sp(t, sid(base + 4), "inventory", "reserve", start_ms + 330, 40, parent=sid(base + 2)))
+
+
+class ProjectionTests(IntelligenceCase):
+    def test_graph_has_dependency_edges_models_tools_and_versions_and_counts_each_span_once(self):
+        self.checkout(1)
+        self.checkout(2, store_error="ConnectionReset", store_status=503)
+        self.send(sp(tid(3), sid(301), "agent", "plan", 0, 900, attrs={"gen_ai.request.model": "model-a", "gen_ai.usage.input_tokens": 100, "gen_ai.usage.output_tokens": 20}),
+                  sp(tid(3), sid(302), "agent", "use tool", 100, 50, parent=sid(301), attrs={"gen_ai.tool.name": "search", "db.system": "postgresql"}))
+        first = self.get("/v1/intelligence/graph").json()
+        again = self.get("/v1/intelligence/graph").json()
+        self.assertEqual((first["projection"]["complete"], again["projection"]["projected_spans"]), (True, 0), "a second read projects nothing new")
+        edges = {(e["from"], e["to"]): e for e in first["edges"]}
+        self.assertEqual({k: (v["calls"], v["errors"]) for k, v in edges.items()},
+                         {("frontend", "orders"): (2, 1), ("orders", "payments"): (2, 1), ("orders", "inventory"): (2, 0)})
+        kinds = {(e["kind"], e["name"]): e for e in first["entities"]}
+        self.assertEqual(kinds[("model", "model-a")]["input_tokens"], 100)
+        self.assertIn(("tool", "search"), kinds)
+        self.assertIn(("dependency", "postgresql"), kinds)
+        self.assertEqual(kinds[("service", "payments")]["spans"], 2)
+        self.assertEqual(kinds[("service", "payments")]["errors"], 1)
+
+    def test_a_child_exported_before_its_parent_still_yields_its_edge_exactly_once(self):
+        t = tid(9)
+        self.send(sp(t, sid(902), "worker", "job", 10, 50, parent=sid(901)))
+        self.get("/v1/intelligence/graph")  # projected while the parent is missing: parked, not lost
+        self.send(sp(t, sid(901), "api", "request", 0, 100))
+        edges = self.get("/v1/intelligence/graph").json()["edges"]
+        self.assertEqual([(e["from"], e["to"], e["calls"]) for e in edges], [("api", "worker", 1)])
+        self.get("/v1/intelligence/graph")
+        self.assertEqual(self.get("/v1/intelligence/graph").json()["edges"][0]["calls"], 1)
+
+    def test_tenants_do_not_see_each_others_model(self):
+        self.checkout(1)
+        _, _, other_viewer = self.make_workspace("other-tenant")
+        graph = self.get("/v1/intelligence/graph", key=other_viewer).json()
+        self.assertEqual((graph["entities"], graph["edges"]), ([], []))
+
+
+class DiagnosisTests(IntelligenceCase):
+    def top(self, trace):
+        return self.investigate(trace)["hypotheses"]
+
+    def test_credential_policy_rate_limit_and_dependency_failures_are_classified_with_evidence(self):
+        cases = {11: ("CredentialExpired", 401, "token expired", "configuration_or_credential"),
+                 12: ("PolicyDenied", 403, "anomalous request rejected", "policy_or_authorization"),
+                 13: ("RateLimited", 429, "slow down", "tool_or_provider_failure"),
+                 14: ("ConnectionReset", 503, "peer reset", "infrastructure_or_resource"),
+                 15: ("SchemaDrift", 500, "field renamed", "schema_or_config_change")}
+        for n, (error, status, message, _) in cases.items():
+            self.checkout(n, store_error=error, store_status=status, message=message)
+        for n, (_, _, _, category) in cases.items():
+            result = self.investigate(n)
+            best = result["hypotheses"][0]
+            self.assertEqual((best["category"], best["origin_service"]), (category, "payments"), (n, result["hypotheses"][:2]))
+            self.assertEqual(result["error_origins"][0]["service"], "payments")
+            self.assertEqual((result["verdict"], result["business_outcome"], result["cause"]), ("failure_observed", "unverified", "not_established"))
+            self.assertTrue(best["evidence"] and best["alternatives"] and best["next_steps"] and best["confidence"] in ("high", "medium", "low"))
+            self.assertTrue(any("propagating" in e["fact"] for e in best["evidence"]), "ancestor errors are cited as supporting evidence")
+
+    def test_healthy_trace_makes_no_causal_claim_and_says_the_outcome_is_unverified(self):
+        self.checkout(20)
+        result = self.investigate(20)
+        self.assertEqual((result["verdict"], result["hypotheses"], result["error_origins"]), ("no_failure_observed", [], []))
+        self.assertTrue(any("unverified" in u for u in result["uncertainty"]))
+
+    def test_masked_failure_missing_parent_and_clock_contradiction_are_reported(self):
+        t = tid(21)
+        self.send(sp(t, sid(2101), "frontend", "GET /", 0, 300, status=200),
+                  sp(t, sid(2102), "payments", "charge", 10, 100, parent=sid(2101), error="Timeout", status=504, message="upstream timed out"))
+        masked = self.investigate(21)
+        self.assertIn("masked_failure", [c["kind"] for c in masked["contradictions"]])
+        self.assertIn("partial_or_inconsistent_outcome", [h["category"] for h in masked["hypotheses"]])
+        t2 = tid(22)
+        self.send(sp(t2, sid(2201), "worker", "job", 0, 50, parent=sid(2299)))
+        orphan = self.investigate(22)
+        self.assertEqual(orphan["verdict"], "incomplete_telemetry")
+        self.assertEqual(orphan["hypotheses"][0]["category"], "missing_or_contradictory_telemetry")
+        t3 = tid(23)
+        self.send(sp(t3, sid(2301), "a", "root", 1000, 100), sp(t3, sid(2302), "b", "child", 400, 100, parent=sid(2301)))
+        skew = self.investigate(23)
+        self.assertIn("child_outside_parent_window", [c["kind"] for c in skew["contradictions"]])
+
+    def test_queue_delay_is_flagged_only_against_the_workspaces_own_baseline(self):
+        for i in range(40):
+            t = tid(100 + i)
+            self.send(sp(t, sid(10000 + i), "api", "request", i * 10, 50, attrs={"queue.wait_ms": 2 + i % 5}))
+        self.send(sp(tid(200), sid(20000), "api", "request", 0, 900, attrs={"queue.wait_ms": 700}))
+        result = self.investigate(200)
+        self.assertEqual(result["hypotheses"][0]["category"], "infrastructure_bottleneck")
+        self.assertIn("p95", result["hypotheses"][0]["evidence"][0]["fact"])
+        self.assertEqual(self.investigate(101)["hypotheses"], [], "an ordinary request is not flagged")
+
+    def test_unknown_trace_is_404_and_investigation_never_changes_evidence(self):
+        self.assertEqual(self.get(f"/v1/intelligence/traces/{tid(999)}/investigation").status_code, 404)
+        self.checkout(30, store_error="Timeout", store_status=504)
+        before = self.get(f"/v1/telemetry/traces/{tid(30)}").json()
+        self.investigate(30)
+        after = self.get(f"/v1/telemetry/traces/{tid(30)}").json()
+        self.assertEqual((before["watermark"], after["watermark"], after["integrity_verified"]), (4, 4, True))
+
+
+class ChangeImpactTests(IntelligenceCase):
+    def test_regression_after_a_version_change_is_established_only_with_enough_evidence_and_predicts_callers_separately(self):
+        for i in range(40):  # payments v1 healthy
+            self.checkout(300 + i, gateway_version="v1", start_ms=i * 500)
+        for i in range(40):  # payments v2 fails often
+            failing = i % 2 == 0
+            self.checkout(400 + i, gateway_version="v2", store_error="SchemaDrift" if failing else None, store_status=500 if failing else None,
+                          message="field renamed" if failing else "", start_ms=100_000 + i * 500)
+        result = self.get("/v1/intelligence/changes?service=payments").json()
+        change = result["changes"][0]
+        self.assertEqual((change["from_version"], change["to_version"]), ("v1", "v2"))
+        established = change["established_impact"]
+        self.assertEqual(established["status"], "regression_established")
+        self.assertEqual((established["before"]["errors"], established["after"]["errors"]), (0, 20))
+        self.assertIn("observational", established["basis"])
+        callers = {c["service"]: c["distance"] for c in change["predicted_impact"]["callers"]}
+        self.assertEqual(callers, {"orders": 1, "frontend": 2})
+        self.assertIn("not measured", change["predicted_impact"]["basis"])
+        cases = change["regression_recommendation"]["cases"]
+        self.assertTrue(cases and all(c["replayed"] is False and c["status"] == "recommended" for c in cases))
+        self.assertEqual(len(cases), 2, "representatives per distinct path and outcome, not every one of the 80 executions")
+        self.assertEqual(change["regression_recommendation"]["distinct_paths"], 1)
+        self.assertEqual({c["observed_outcome"] for c in cases}, {"failed", "no_error_observed"}, "one failing and one passing representative")
+
+    def test_small_samples_are_reported_as_insufficient_not_as_a_result(self):
+        for i in range(3):
+            self.checkout(500 + i, gateway_version="v1")
+        for i in range(3):
+            self.checkout(600 + i, gateway_version="v2", store_error="Timeout", store_status=504)
+        status = self.get("/v1/intelligence/changes?service=payments").json()["changes"][0]["established_impact"]["status"]
+        self.assertEqual(status, "insufficient_evidence")
+
+
+@secrets_required
+class AssuranceTests(IntelligenceCase):
+    connector_allow_private = True
+    secret_keys = "k1:" + (generate_key() if has_module("cryptography") else "")
+
+    def setUp(self):
+        super().setUp()
+        self.svc = Servers()
+        self.addCleanup(self.svc.close)
+        _, admin = create_key(self.conn, self.workspace, "operator", "secrets-admin", permissions=["secrets"])
+        self.post("/v1/connectors/catalog/import", {"entries": [manifest()]}, key=admin)
+        cx = self.post("/v1/connectors", {"entry_id": "acme.orders", "name": "ledger", "base_url": self.svc.url, "credential": TOKEN,
+                                          "expected_account": "acct_alpha", "expected_environment": "test"}, key=admin).json()
+        self.post(f"/v1/connectors/{cx['id']}/check", key=admin)
+        self.post(f"/v1/connectors/{cx['id']}/grant", {"level": "L2"}, key=admin)
+        self.post(f"/v1/connectors/{cx['id']}/verify", key=admin)
+        self.post(f"/v1/connectors/{cx['id']}/grant", {"level": "L3"}, key=admin)
+
+    def assure(self, trace, **over):
+        q = {"provider": "ledger", "object": "order", "id_attribute": "order.id", "field": "status", "expected": "paid", **over}
+        r = self.get(f"/v1/intelligence/traces/{tid(trace)}/assurance", params=q)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_success_claim_is_contradicted_by_an_independent_readback_and_only_reads(self):
+        # ord_0003 is "refunded" in the independent service: the application's own telemetry says everything succeeded
+        self.send(sp(tid(700), sid(70001), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0003"}))
+        bad = self.assure(700)
+        self.assertEqual((bad["observed_application_outcome"], bad["independent_outcome"], bad["discrepancy"]),
+                         ("success_claimed", "verified_failure", "claimed_success_contradicted_by_provider"))
+        self.assertTrue(bad["evidence_integrity"]["verified"])
+        self.send(sp(tid(701), sid(70101), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0001"}))
+        good = self.assure(701)
+        self.assertEqual((good["independent_outcome"], good["discrepancy"]), ("verified_success", None))
+        self.send(sp(tid(702), sid(70201), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_9999"}))
+        self.assertEqual(self.assure(702)["independent_outcome"], "verified_absent")
+        self.assertEqual(Service.writes, [], "assurance never writes to the provider")
+
+    def test_without_a_usable_provider_or_identifier_the_outcome_stays_unverified(self):
+        self.send(sp(tid(710), sid(71001), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0001"}))
+        unknown = self.assure(710, provider="nothing")
+        self.assertEqual((unknown["independent_outcome"], unknown["reason"]), ("unverified", "provider_not_available_to_this_workspace"))
+        self.send(sp(tid(711), sid(71101), "frontend", "POST /pay", 0, 100, status=200))
+        self.assertEqual(self.assure(711)["reason"], "trace_has_no_identifier_for_the_declared_attribute")
+        self.assertTrue(self.assure(711)["uncertainty"])
+
+    def test_reported_failure_with_the_effect_present_is_a_different_discrepancy(self):
+        self.send(sp(tid(720), sid(72001), "frontend", "POST /pay", 0, 100, status=504, error="Timeout", attrs={"order.id": "ord_0001"}))
+        self.assertEqual(self.assure(720)["discrepancy"], "failure_reported_but_effect_present")
+
+
+class OptimizationTests(IntelligenceCase):
+    def test_sequential_independent_calls_and_retry_storms_yield_assumption_labelled_recommendations(self):
+        for i in range(6):
+            t = tid(800 + i)
+            b = 8000 + i * 10
+            self.send(sp(t, sid(b + 1), "gateway", "handle", 0, 1000),
+                      sp(t, sid(b + 2), "profile", "load profile", 10, 300, parent=sid(b + 1)),
+                      sp(t, sid(b + 3), "pricing", "load prices", 320, 300, parent=sid(b + 1)),
+                      sp(t, sid(b + 4), "search", "load recs", 630, 300, parent=sid(b + 1)))
+        t = tid(850)
+        self.send(sp(t, sid(85001), "gateway", "handle", 0, 900),
+                  *[sp(t, sid(85010 + k), "payments", "charge", 10 + k * 100, 80, parent=sid(85001), error="Timeout" if k < 2 else None, status=504 if k < 2 else 200) for k in range(3)])
+        result = self.get("/v1/intelligence/optimization").json()
+        kinds = {r["kind"]: r for r in result["recommendations"]}
+        parallel = kinds["parallelization_candidate"]
+        self.assertEqual(parallel["estimated_effect"]["upper_bound_ms_saved"], 600.0)
+        self.assertIn("children are independent", parallel["estimated_effect"]["assumptions"])
+        self.assertIn("retry_pattern", kinds)
+        for rec in result["recommendations"]:
+            self.assertIs(rec["auto_apply"], False)
+            self.assertIn("controlled environment", rec["before_adoption"])
