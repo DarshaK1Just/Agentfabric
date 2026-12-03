@@ -61,8 +61,7 @@ only on these unmerged branches and have never been applied outside tests; 21 wa
 8. Enumerations that may grow: `discrepancy`, `independent_outcome`, `repeat_guidance`, hypothesis `category`, gap `kind`, step `blocked_by`;
    render unknown values verbatim. Reads may return 429 under the per-key limiter; handle it.
 
-## Open items (not done: the benchmark window forbids running anything)
-- `docs/openapi.json` was regenerated and `studio_tests.test_contract` passed at each code head before the window opened (M3 `1c315b3`,
-  M4 `cfdadca`, evidence gaps `56e8b16`); later commits are documentation only. It has not been re-checked on the merged final heads.
-- The full SQLite, PostgreSQL and core suites have **not** been run on any of these heads. PostgreSQL has not executed migrations 20-23
-  or the code that uses them (static review only). Only targeted SQLite modules ran, and they passed.
+## Verification state
+CI is green on the heads below (core, Studio on SQLite and on PostgreSQL 16, OpenAPI contract current, image build). The host has not been used. Not
+yet done: the development-split evaluation, any held-out test, independent acceptance. Heads at this checkpoint: M3 `f6a7654`, M4 `a2cb0f6`,
+evidence gaps `1a8ff9f` (or its successors if CI-driven fixes follow; the pull request head is authoritative).

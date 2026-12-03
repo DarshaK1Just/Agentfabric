@@ -38,6 +38,8 @@ jobs:
         run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock -r requirements-postgres.lock -r requirements-s3.lock -r requirements-s3-test.lock -r requirements-secrets.lock
       - name: Core runtime tests
         run: python -m unittest discover -s tests -v
+      - name: End-to-end demonstration (real OpenTelemetry SDK, real HTTP services, approval-gated read-only verification; asserts every claim it prints)
+        run: python examples/unified_reliability_demo.py --out "$RUNNER_TEMP/demo"
       - name: Studio tests (real worker processes, real SQLite + PostgreSQL concurrency and migration tests, real OpenTelemetry exporter, real Docker sandbox)
         # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL). The outcome is read from
         # unittest's own summary (scripts/check_unittest_result.py), not scraped for words: test names contain "skipped" and "Error".
