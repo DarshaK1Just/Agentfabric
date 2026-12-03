@@ -166,6 +166,7 @@ class DiagnosisTests(IntelligenceCase):
 
     def test_unknown_trace_is_404_and_investigation_never_changes_evidence(self):
         self.assertEqual(self.get(f"/v1/intelligence/traces/{tid(999)}/investigation").status_code, 404)
+        self.assertEqual(self.get(f"/v1/intelligence/traces/{tid(999)}/verification-evidence").status_code, 404, "never an empty 200 for a trace the caller cannot see")
         self.checkout(30, store_error="Timeout", store_status=504)
         before = self.get(f"/v1/telemetry/traces/{tid(30)}").json()
         self.investigate(30)
