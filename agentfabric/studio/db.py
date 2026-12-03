@@ -446,6 +446,20 @@ MIGRATIONS = [
         state_value TEXT, classification TEXT, reason TEXT, observed_at TEXT NOT NULL, plan_id TEXT, step_id TEXT, evidence_hash TEXT NOT NULL);
     CREATE INDEX verification_evidence_trace ON verification_evidence(workspace_id, trace_id, observed_at);
     """,
+    # --- 23: evidence-gap verification plans and their approval-gated, read-only steps.
+    """
+    CREATE TABLE verification_plans(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), trace_id TEXT NOT NULL, trace_watermark INTEGER NOT NULL,
+        status TEXT NOT NULL, gaps_json TEXT NOT NULL, abstention_json TEXT, plan_digest TEXT NOT NULL, created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+    CREATE INDEX verification_plans_trace ON verification_plans(workspace_id, trace_id, created_at);
+    CREATE TABLE verification_steps(
+        id TEXT PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES verification_plans(id), workspace_id TEXT NOT NULL, seq INTEGER NOT NULL,
+        action TEXT NOT NULL, binding_id TEXT, connector_id TEXT, connector_fingerprint TEXT, provider TEXT, object TEXT, identifier TEXT,
+        identifier_key TEXT, resolves TEXT NOT NULL, cost_requests INTEGER NOT NULL DEFAULT 0, authorization_state TEXT NOT NULL DEFAULT 'not_requested',
+        approved_by TEXT, approved_at TEXT, approval_expires_at TEXT, status TEXT NOT NULL DEFAULT 'proposed', result_json TEXT,
+        evidence_id TEXT, executed_at TEXT, started_at TEXT, UNIQUE(plan_id, seq));
+    """,
 ]
 
 

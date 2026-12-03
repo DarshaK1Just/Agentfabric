@@ -37,6 +37,7 @@ from . import otlp
 from . import connectors as cx
 from . import intel_projection, intelligence
 from . import verification as vf
+from . import evidence_gaps as eg
 from . import telemetry
 from ..connectors.kit import EgressPolicy
 from . import repro
@@ -1060,6 +1061,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         result = intelligence.investigate(conn, principal.workspace_id, trace_id.lower())
         if result is None:
             raise ApiError("not_found", 404, "Trace not found")
+        result["open_evidence_gaps"] = gap_summary(conn, principal.workspace_id, trace_id.lower())
         return result
 
     @app.get("/v1/intelligence/changes", response_model=schemas.IntelChanges, tags=["intelligence"])
@@ -1079,6 +1081,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             raise ApiError(exc.code, exc.status, exc.message) from None
         if result is None:
             raise ApiError("not_found", 404, "Trace not found")
+        result["open_evidence_gaps"] = gap_summary(conn, principal.workspace_id, trace_id.lower())
         return result
 
     @app.get("/v1/intelligence/traces/{trace_id}/verification-evidence", response_model=schemas.IntelVerificationEvidenceList, tags=["intelligence"])
@@ -1110,6 +1113,65 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         with tx(conn):
             audit(conn, principal, "verification_binding.delete", binding_id)
         return Response(status_code=204)
+
+    def gap_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except eg.GapError as exc:
+            raise ApiError(exc.code, exc.status, exc.message) from None
+
+    def gap_summary(conn, workspace_id, trace_id):
+        computed = eg.compute(conn, workspace_id, trace_id)
+        return [{"kind": g["kind"], "blocks": g["blocks"]} for g in computed[0]["gaps"]] if computed else []
+
+    @app.get("/v1/intelligence/traces/{trace_id}/evidence-gaps", response_model=schemas.IntelEvidenceGapReport, tags=["intelligence"])
+    def intelligence_evidence_gaps(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        """What the stored evidence cannot establish, which conclusion each gap blocks, and a *proposed* read-only verification plan.
+        Read-only: nothing is saved, authorized or run. The report abstains when no authorized source can resolve a blocking gap."""
+        computed = eg.compute(conn, principal.workspace_id, trace_id.lower())
+        if computed is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        report, steps = computed
+        return {**report, "plan": eg.proposed_plan(steps)}
+
+    @app.post("/v1/intelligence/traces/{trace_id}/verification-plans", response_model=schemas.IntelVerificationPlan, status_code=201, tags=["intelligence"])
+    def create_verification_plan(trace_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """Save the proposed plan (pinned to the trace snapshot, expires in 24 h). Saving authorizes nothing."""
+        result = gap_call(eg.create_plan, conn, principal.workspace_id, principal, trace_id.lower())
+        with tx(conn):
+            audit(conn, principal, "verification_plan.create", result["plan"]["plan_id"], detail={"trace": result["trace_id"], "steps": len(result["plan"]["steps"])})
+        return result
+
+    @app.get("/v1/intelligence/verification-plans/{plan_id}", response_model=schemas.IntelVerificationPlan, tags=["intelligence"])
+    def get_verification_plan(plan_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return gap_call(eg.get_plan, conn, principal.workspace_id, plan_id)
+
+    @app.post("/v1/intelligence/verification-plans/{plan_id}/steps/{step_id}/approve", response_model=schemas.IntelVerificationPlan, tags=["intelligence"])
+    def approve_verification_step(plan_id: str, step_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """Approve exactly this read-only step for one hour. Authority is re-checked now and again at execution."""
+        try:
+            result = eg.approve_step(conn, principal.workspace_id, principal, plan_id, step_id)
+        except eg.GapError as exc:
+            with tx(conn):
+                audit(conn, principal, "verification_step.approve", step_id, "denied", detail={"reason": exc.code})
+            raise ApiError(exc.code, exc.status, exc.message) from None
+        with tx(conn):
+            audit(conn, principal, "verification_step.approve", step_id, detail={"plan": plan_id})
+        return result
+
+    @app.post("/v1/intelligence/verification-plans/{plan_id}/steps/{step_id}/execute", response_model=schemas.IntelVerificationPlan, tags=["intelligence"])
+    def execute_verification_step(plan_id: str, step_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        """Run one approved read-only step; the result is recorded as new evidence. Idempotent: it never reads the provider twice."""
+        try:
+            result = eg.execute_step(conn, principal.workspace_id, principal, plan_id, step_id, workspace_providers(conn, principal.workspace_id))
+        except eg.GapError as exc:
+            with tx(conn):
+                audit(conn, principal, "verification_step.execute", step_id, "denied", detail={"reason": exc.code})
+            raise ApiError(exc.code, exc.status, exc.message) from None
+        if not result.get("already_executed"):
+            with tx(conn):
+                audit(conn, principal, "verification_step.execute", step_id, detail={"plan": plan_id})
+        return result
 
     @app.get("/v1/intelligence/optimization", response_model=schemas.IntelOptimization, tags=["intelligence"])
     def intelligence_optimization(principal=Depends(reader), conn=Depends(get_conn)):

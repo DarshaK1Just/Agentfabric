@@ -4089,6 +4089,15 @@
             "title": "Observed Outcome Reason",
             "type": "string"
           },
+          "open_evidence_gaps": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Open Evidence Gaps",
+            "type": "array"
+          },
           "provider": {
             "anyOf": [
               {
@@ -4408,6 +4417,62 @@
         "title": "IntelChanges",
         "type": "object"
       },
+      "IntelEvidenceGapReport": {
+        "additionalProperties": true,
+        "properties": {
+          "abstention": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstention"
+          },
+          "gaps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "observed_application_outcome": {
+            "enum": [
+              "failure_observed",
+              "success_claimed",
+              "indeterminate"
+            ],
+            "title": "Observed Application Outcome",
+            "type": "string"
+          },
+          "plan": {
+            "additionalProperties": true,
+            "title": "Plan",
+            "type": "object"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trace_watermark": {
+            "title": "Trace Watermark",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trace_id",
+          "trace_watermark",
+          "observed_application_outcome",
+          "gaps",
+          "plan"
+        ],
+        "title": "IntelEvidenceGapReport",
+        "type": "object"
+      },
       "IntelGraph": {
         "additionalProperties": true,
         "properties": {
@@ -4522,6 +4587,15 @@
               "type": "string"
             },
             "title": "Next Steps",
+            "type": "array"
+          },
+          "open_evidence_gaps": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Open Evidence Gaps",
             "type": "array"
           },
           "services": {
@@ -4654,6 +4728,63 @@
           "items"
         ],
         "title": "IntelVerificationEvidenceList",
+        "type": "object"
+      },
+      "IntelVerificationPlan": {
+        "additionalProperties": true,
+        "properties": {
+          "abstention": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstention"
+          },
+          "already_executed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Already Executed"
+          },
+          "gaps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "plan": {
+            "additionalProperties": true,
+            "title": "Plan",
+            "type": "object"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trace_watermark": {
+            "title": "Trace Watermark",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trace_id",
+          "trace_watermark",
+          "gaps",
+          "plan"
+        ],
+        "title": "IntelVerificationPlan",
         "type": "object"
       },
       "JobAccepted": {
@@ -10863,6 +10994,49 @@
         ]
       }
     },
+    "/v1/intelligence/traces/{trace_id}/evidence-gaps": {
+      "get": {
+        "description": "What the stored evidence cannot establish, which conclusion each gap blocks, and a *proposed* read-only verification plan.\nRead-only: nothing is saved, authorized or run. The report abstains when no authorized source can resolve a blocking gap.",
+        "operationId": "intelligence_evidence_gaps_v1_intelligence_traces__trace_id__evidence_gaps_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelEvidenceGapReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Evidence Gaps",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
     "/v1/intelligence/traces/{trace_id}/investigation": {
       "get": {
         "description": "Evidence-backed diagnosis of one trace: ranked hypotheses with supporting spans, alternatives, uncertainty and next steps.",
@@ -10943,6 +11117,195 @@
           }
         },
         "summary": "Intelligence Verification Evidence",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/traces/{trace_id}/verification-plans": {
+      "post": {
+        "description": "Save the proposed plan (pinned to the trace snapshot, expires in 24 h). Saving authorizes nothing.",
+        "operationId": "create_verification_plan_v1_intelligence_traces__trace_id__verification_plans_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelVerificationPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Verification Plan",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/verification-plans/{plan_id}": {
+      "get": {
+        "operationId": "get_verification_plan_v1_intelligence_verification_plans__plan_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelVerificationPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Verification Plan",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/verification-plans/{plan_id}/steps/{step_id}/approve": {
+      "post": {
+        "description": "Approve exactly this read-only step for one hour. Authority is re-checked now and again at execution.",
+        "operationId": "approve_verification_step_v1_intelligence_verification_plans__plan_id__steps__step_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "step_id",
+            "required": true,
+            "schema": {
+              "title": "Step Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelVerificationPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Verification Step",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/verification-plans/{plan_id}/steps/{step_id}/execute": {
+      "post": {
+        "description": "Run one approved read-only step; the result is recorded as new evidence. Idempotent: it never reads the provider twice.",
+        "operationId": "execute_verification_step_v1_intelligence_verification_plans__plan_id__steps__step_id__execute_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "step_id",
+            "required": true,
+            "schema": {
+              "title": "Step Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelVerificationPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Verification Step",
         "tags": [
           "intelligence"
         ]
