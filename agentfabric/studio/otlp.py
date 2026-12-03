@@ -120,9 +120,25 @@ def _attributes(key_values, depth=0):
     return out
 
 
-def _decode_span(raw, resource, scope):
+def _decode_link(raw):
+    link = {"trace_id": "", "span_id": "", "attributes": {}}
+    attrs = []
+    for number, wire, value in _fields(raw):
+        if number == 1 and wire == 2:
+            link["trace_id"] = value.hex()
+        elif number == 2 and wire == 2:
+            link["span_id"] = value.hex()
+        elif number == 4 and wire == 2:
+            attrs.append(value)
+    link["attributes"] = _attributes(attrs)
+    return link
+
+
+def _decode_span(raw, resource, scope, scope_version="", scope_attributes=None, resource_schema_url="", scope_schema_url=""):
     span = {"trace_id": "", "span_id": "", "parent_span_id": "", "name": "", "kind": 0, "start_ns": 0, "end_ns": 0,
-            "status_code": 0, "status_message": "", "events": [], "resource": resource, "scope": scope}
+            "status_code": 0, "status_message": "", "events": [], "links": [], "resource": resource, "scope": scope,
+            "scope_version": scope_version, "scope_attributes": scope_attributes or {},
+            "resource_schema_url": resource_schema_url, "scope_schema_url": scope_schema_url, "flags": 0}
     attrs = []
     for number, wire, value in _fields(raw):
         if number == 1 and wire == 2:
@@ -141,6 +157,10 @@ def _decode_span(raw, resource, scope):
             span["end_ns"] = value
         elif number == 9 and wire == 2:
             attrs.append(value)
+        elif number == 13 and wire == 2 and len(span["links"]) < 64:
+            span["links"].append(_decode_link(value))
+        elif number == 16 and wire == 5:
+            span["flags"] = value
         elif number == 11 and wire == 2 and len(span["events"]) < 64:
             event = {"time_ns": 0, "name": "", "attributes": {}}
             ev_attrs = []
@@ -168,21 +188,34 @@ def decode_protobuf(data):
     for number, wire, resource_spans in _fields(data):
         if number != 1 or wire != 2:
             continue
-        resource, scope_blocks = {}, []
+        resource, scope_blocks, resource_schema_url = {}, [], ""
         for n, w, v in _fields(resource_spans):
             if n == 1 and w == 2:
                 resource = _attributes([x for nn, ww, x in _fields(v) if nn == 1 and ww == 2])
             elif n == 2 and w == 2:
                 scope_blocks.append(v)
+            elif n == 3 and w == 2:
+                resource_schema_url = _text(v)
         for block in scope_blocks:
-            scope, raw_spans = "", []
+            scope, scope_version, scope_attrs, scope_schema_url, raw_spans = "", "", {}, "", []
             for n, w, v in _fields(block):
                 if n == 1 and w == 2:
-                    scope = next((_text(x) for nn, ww, x in _fields(v) if nn == 1 and ww == 2), "")
+                    scope_attrs = []
+                    for nn, ww, x in _fields(v):
+                        if nn == 1 and ww == 2:
+                            scope = _text(x)
+                        elif nn == 2 and ww == 2:
+                            scope_version = _text(x)
+                        elif nn == 3 and ww == 2:
+                            scope_attrs.append(x)
+                    scope_attrs = _attributes(scope_attrs)
                 elif n == 2 and w == 2:
                     raw_spans.append(v)
+                elif n == 3 and w == 2:
+                    scope_schema_url = _text(v)
             for raw in raw_spans:
-                spans.append(_decode_span(raw, resource, scope))
+                spans.append(_decode_span(raw, resource, scope, scope_version, scope_attrs,
+                                          resource_schema_url, scope_schema_url))
                 if len(spans) > MAX_SPANS:
                     raise OtlpError("too_many_spans", 413)
     return spans
@@ -214,8 +247,14 @@ def _json_value(node, depth=0):
 
 def _json_attributes(items, depth=0):
     out = {}
-    for item in (items or [])[:MAX_ATTRS]:
-        if isinstance(item, dict) and isinstance(item.get("key"), str):
+    if items is None:
+        return out
+    if not isinstance(items, list):
+        raise OtlpError("malformed_json")
+    for item in items[:MAX_ATTRS]:
+        if not isinstance(item, dict):
+            raise OtlpError("malformed_json")
+        if isinstance(item.get("key"), str):
             out[item["key"][:200]] = _json_value(item.get("value") or {}, depth)
     return out
 
@@ -235,12 +274,32 @@ def decode_json(data):
     if not isinstance(doc, dict):
         raise OtlpError("malformed_json")
     spans = []
+    if not isinstance(doc.get("resourceSpans", []), list):
+        raise OtlpError("malformed_json")
     for rs in doc.get("resourceSpans") or []:
-        resource = _json_attributes((rs.get("resource") or {}).get("attributes"))
+        if not isinstance(rs, dict) or not isinstance(rs.get("scopeSpans", []), list):
+            raise OtlpError("malformed_json")
+        resource_node = rs.get("resource") or {}
+        if not isinstance(resource_node, dict):
+            raise OtlpError("malformed_json")
+        resource = _json_attributes(resource_node.get("attributes"))
         for ss in rs.get("scopeSpans") or []:
-            scope = str((ss.get("scope") or {}).get("name", ""))[:MAX_STRING]
+            if not isinstance(ss, dict) or not isinstance(ss.get("spans", []), list):
+                raise OtlpError("malformed_json")
+            scope_node = ss.get("scope") or {}
+            if not isinstance(scope_node, dict):
+                raise OtlpError("malformed_json")
+            scope = str(scope_node.get("name", ""))[:MAX_STRING]
             for raw in ss.get("spans") or []:
+                if not isinstance(raw, dict):
+                    raise OtlpError("malformed_json")
                 status = raw.get("status") or {}
+                if not isinstance(status, dict):
+                    raise OtlpError("malformed_json")
+                event_nodes, link_nodes = raw.get("events") or [], raw.get("links") or []
+                if (not isinstance(event_nodes, list) or not all(isinstance(x, dict) for x in event_nodes)
+                        or not isinstance(link_nodes, list) or not all(isinstance(x, dict) for x in link_nodes)):
+                    raise OtlpError("malformed_json")
                 code = status.get("code", 0)
                 code = {"STATUS_CODE_UNSET": 0, "STATUS_CODE_OK": 1, "STATUS_CODE_ERROR": 2}.get(code, code)
                 spans.append({
@@ -250,8 +309,15 @@ def decode_json(data):
                     "end_ns": _int(raw.get("endTimeUnixNano")), "attributes": _json_attributes(raw.get("attributes")),
                     "status_code": _int(code), "status_message": str(status.get("message", ""))[:MAX_STRING],
                     "events": [{"time_ns": _int(e.get("timeUnixNano")), "name": str(e.get("name", ""))[:MAX_STRING],
-                                "attributes": _json_attributes(e.get("attributes"))} for e in (raw.get("events") or [])[:64]],
-                    "resource": resource, "scope": scope})
+                                "attributes": _json_attributes(e.get("attributes"))} for e in event_nodes[:64]],
+                    "links": [{"trace_id": str(x.get("traceId", "")).lower(),
+                               "span_id": str(x.get("spanId", "")).lower(),
+                               "attributes": _json_attributes(x.get("attributes"))} for x in link_nodes[:64]],
+                    "resource": resource, "scope": scope,
+                    "scope_version": str(scope_node.get("version", ""))[:MAX_STRING],
+                    "scope_attributes": _json_attributes(scope_node.get("attributes")),
+                    "resource_schema_url": str(rs.get("schemaUrl", ""))[:MAX_STRING],
+                    "scope_schema_url": str(ss.get("schemaUrl", ""))[:MAX_STRING], "flags": _int(raw.get("flags"))})
                 if len(spans) > MAX_SPANS:
                     raise OtlpError("too_many_spans", 413)
     return spans
@@ -365,3 +431,33 @@ def empty_response(content_type):
     """A valid, empty ExportTraceServiceResponse in the request's encoding."""
     return (b"{}", "application/json") if content_type.split(";")[0].strip().lower() == "application/json" \
         else (b"", "application/x-protobuf")
+
+
+def export_response(content_type, rejected=0, message="invalid span observation"):
+    """OTLP success or partial success; diagnostics never echo customer data."""
+    if not rejected:
+        return empty_response(content_type)
+    if content_type.split(";")[0].strip().lower() == "application/json":
+        return (json.dumps({"partialSuccess": {"rejectedSpans": str(rejected),
+                                               "errorMessage": message}}).encode(), "application/json")
+
+    def varint(value):
+        out = bytearray()
+        while value >= 128:
+            out.append((value & 127) | 128)
+            value >>= 7
+        out.append(value)
+        return bytes(out)
+
+    text = message.encode()[:200]
+    body = b"\x08" + varint(rejected) + b"\x12" + varint(len(text)) + text
+    return b"\x0a" + varint(len(body)) + body, "application/x-protobuf"
+
+
+def status_response(content_type, code):
+    """Encode a bounded google.rpc.Status failure in the request's supported OTLP format."""
+    message = code[:128]
+    if content_type.split(";")[0].strip().lower() == "application/x-protobuf":
+        raw = message.encode("utf-8")
+        return b"\x12" + bytes([len(raw)]) + raw, "application/x-protobuf"
+    return json.dumps({"message": message}).encode(), "application/json"

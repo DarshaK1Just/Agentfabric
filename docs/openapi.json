@@ -5514,6 +5514,440 @@
         "title": "SuiteView",
         "type": "object"
       },
+      "TelemetryIncidentDetail": {
+        "additionalProperties": true,
+        "properties": {
+          "business_outcome": {
+            "const": "unverified",
+            "title": "Business Outcome",
+            "type": "string"
+          },
+          "cause": {
+            "const": "not_established",
+            "title": "Cause",
+            "type": "string"
+          },
+          "classification": {
+            "const": "observed_service_error",
+            "title": "Classification",
+            "type": "string"
+          },
+          "error_type": {
+            "title": "Error Type",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "evidence_class": {
+            "const": "telemetry_observation",
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "occurrence_count": {
+            "title": "Occurrence Count",
+            "type": "integer"
+          },
+          "sample_span_id": {
+            "title": "Sample Span Id",
+            "type": "string"
+          },
+          "sample_trace_id": {
+            "title": "Sample Trace Id",
+            "type": "string"
+          },
+          "service_name": {
+            "title": "Service Name",
+            "type": "string"
+          },
+          "span_name": {
+            "title": "Span Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "uncertainty": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncertainty",
+            "type": "array"
+          },
+          "verification": {
+            "const": "none",
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "classification",
+          "evidence_class",
+          "business_outcome",
+          "service_name",
+          "span_name",
+          "error_type",
+          "message",
+          "status",
+          "occurrence_count",
+          "sample_trace_id",
+          "sample_span_id",
+          "first_seen_at",
+          "last_seen_at",
+          "evidence",
+          "uncertainty",
+          "cause",
+          "verification"
+        ],
+        "title": "TelemetryIncidentDetail",
+        "type": "object"
+      },
+      "TelemetryIncidentList": {
+        "additionalProperties": false,
+        "properties": {
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryIncidentSummary"
+            },
+            "title": "Incidents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "incidents"
+        ],
+        "title": "TelemetryIncidentList",
+        "type": "object"
+      },
+      "TelemetryIncidentSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "business_outcome": {
+            "const": "unverified",
+            "title": "Business Outcome",
+            "type": "string"
+          },
+          "classification": {
+            "const": "observed_service_error",
+            "title": "Classification",
+            "type": "string"
+          },
+          "error_type": {
+            "title": "Error Type",
+            "type": "string"
+          },
+          "evidence_class": {
+            "const": "telemetry_observation",
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "occurrence_count": {
+            "title": "Occurrence Count",
+            "type": "integer"
+          },
+          "sample_span_id": {
+            "title": "Sample Span Id",
+            "type": "string"
+          },
+          "sample_trace_id": {
+            "title": "Sample Trace Id",
+            "type": "string"
+          },
+          "service_name": {
+            "title": "Service Name",
+            "type": "string"
+          },
+          "span_name": {
+            "title": "Span Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "classification",
+          "evidence_class",
+          "business_outcome",
+          "service_name",
+          "span_name",
+          "error_type",
+          "message",
+          "status",
+          "occurrence_count",
+          "sample_trace_id",
+          "sample_span_id",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "TelemetryIncidentSummary",
+        "type": "object"
+      },
+      "TelemetryTrace": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "integer"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "business_outcome": {
+            "const": "unverified",
+            "title": "Business Outcome",
+            "type": "string"
+          },
+          "complete_readback": {
+            "title": "Complete Readback",
+            "type": "boolean"
+          },
+          "completion": {
+            "const": "unknown",
+            "title": "Completion",
+            "type": "string"
+          },
+          "conflicting_offers": {
+            "title": "Conflicting Offers",
+            "type": "integer"
+          },
+          "continue_from": {
+            "title": "Continue From",
+            "type": "integer"
+          },
+          "integrity_verified": {
+            "title": "Integrity Verified",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "missing_parent_span_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Parent Span Ids",
+            "type": "array"
+          },
+          "newer_available": {
+            "title": "Newer Available",
+            "type": "boolean"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next After"
+          },
+          "normalization": {
+            "title": "Normalization",
+            "type": "string"
+          },
+          "page_integrity_verified": {
+            "title": "Page Integrity Verified",
+            "type": "boolean"
+          },
+          "root_spans_seen": {
+            "title": "Root Spans Seen",
+            "type": "integer"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "span_count_returned": {
+            "title": "Span Count Returned",
+            "type": "integer"
+          },
+          "spans": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "structure": {
+            "enum": [
+              "connected",
+              "partial"
+            ],
+            "title": "Structure",
+            "type": "string"
+          },
+          "total_span_count": {
+            "title": "Total Span Count",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trust_class": {
+            "const": "telemetry_observation",
+            "title": "Trust Class",
+            "type": "string"
+          },
+          "watermark": {
+            "title": "Watermark",
+            "type": "integer"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "workspace_id",
+          "trust_class",
+          "schema_version",
+          "normalization",
+          "business_outcome",
+          "completion",
+          "structure",
+          "root_spans_seen",
+          "missing_parent_span_ids",
+          "span_count_returned",
+          "total_span_count",
+          "as_of",
+          "conflicting_offers",
+          "watermark",
+          "after",
+          "newer_available",
+          "continue_from",
+          "limit",
+          "complete_readback",
+          "page_integrity_verified",
+          "integrity_verified",
+          "spans"
+        ],
+        "title": "TelemetryTrace",
+        "type": "object"
+      },
+      "TelemetryVerify": {
+        "additionalProperties": true,
+        "properties": {
+          "business_outcome": {
+            "anyOf": [
+              {
+                "const": "unverified",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Outcome"
+          },
+          "checked_spans": {
+            "title": "Checked Spans",
+            "type": "integer"
+          },
+          "integrity_verified": {
+            "title": "Integrity Verified",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "total_span_count": {
+            "title": "Total Span Count",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trust_class": {
+            "anyOf": [
+              {
+                "const": "telemetry_observation",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust Class"
+          },
+          "watermark": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark"
+          }
+        },
+        "required": [
+          "trace_id",
+          "integrity_verified",
+          "checked_spans",
+          "total_span_count"
+        ],
+        "title": "TelemetryVerify",
+        "type": "object"
+      },
       "UncertainEffects": {
         "properties": {
           "items": {
@@ -8296,13 +8730,29 @@
         ]
       }
     },
+    "/v1/otlp/legacy/v1/traces": {
+      "post": {
+        "deprecated": true,
+        "description": "Explicit compatibility route for pre-v2 single-agent projections; not native trace assurance.",
+        "operationId": "legacy_otlp_traces_v1_otlp_legacy_v1_traces_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Legacy Otlp Traces",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
     "/v1/otlp/v1/traces": {
       "post": {
-        "description": "OTLP/HTTP trace ingestion (protobuf or JSON, optionally gzip). Authenticate with an ingest token.",
+        "description": "Store native OTLP observations without asserting execution or business authority.",
         "operationId": "otlp_traces_v1_otlp_v1_traces_post",
         "responses": {
           "200": {
-            "description": "Spans accepted (an empty ExportTraceServiceResponse)"
+            "description": "Native span observations committed; counts in response headers"
           }
         },
         "summary": "Otlp Traces",
@@ -9490,6 +9940,252 @@
         "summary": "Create Suite",
         "tags": [
           "release"
+        ]
+      }
+    },
+    "/v1/telemetry/incidents": {
+      "get": {
+        "description": "Failures observed in native traces, grouped by service, span and error. Observations, not verified business failures.",
+        "operationId": "list_telemetry_incidents_v1_telemetry_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(open|resolved|ignored)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryIncidentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Telemetry Incidents",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/v1/telemetry/incidents/{incident_id}": {
+      "get": {
+        "operationId": "get_telemetry_incident_v1_telemetry_incidents__incident_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryIncidentDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry Incident",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/v1/telemetry/traces/{trace_id}": {
+      "get": {
+        "operationId": "get_telemetry_trace_v1_telemetry_traces__trace_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "watermark",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Watermark"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryTrace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry Trace",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/v1/telemetry/traces/{trace_id}/verify": {
+      "get": {
+        "operationId": "verify_telemetry_trace_v1_telemetry_traces__trace_id__verify_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryVerify"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Telemetry Trace",
+        "tags": [
+          "telemetry"
         ]
       }
     }

@@ -7,6 +7,7 @@ echo request bodies.
 """
 
 import json
+import hashlib
 import os
 import re
 import time
@@ -33,6 +34,7 @@ from . import release as rel
 from .provider_adapters import STRIPE_BASE, TEST_KEY, StripeTestProvider, load_providers
 from . import incidents as inc
 from . import otlp
+from . import telemetry
 from . import repro
 from .sandbox import get_sandbox
 from . import evals, jobs, schemas, verify, views
@@ -684,9 +686,36 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         return ingest_events(conn, principal, [e.model_dump() for e in body.events])
 
     @app.post("/v1/otlp/v1/traces", response_class=Response, tags=["ingest"],
-              responses={200: {"description": "Spans accepted (an empty ExportTraceServiceResponse)"}})
+              responses={200: {"description": "Native span observations committed; counts in response headers"}})
     async def otlp_traces(request: Request, principal=Depends(ingester), conn=Depends(get_conn)):
-        """OTLP/HTTP trace ingestion (protobuf or JSON, optionally gzip). Authenticate with an ingest token."""
+        """Store native OTLP observations without asserting execution or business authority."""
+        body = await request.body()
+        content_type = request.headers.get("content-type", "")
+        try:
+            spans = otlp.decode(body, content_type, request.headers.get("content-encoding"))
+        except otlp.OtlpError as exc:
+            payload, media = otlp.status_response(content_type, exc.code)
+            return Response(content=payload, media_type=media, status_code=exc.status)
+        try:
+            counts = await run_in_threadpool(telemetry.ingest, conn, principal, spans,
+                                             store_content=settings.store_content, raw_sha256=hashlib.sha256(body).hexdigest())
+        except IngestError as exc:
+            payload, media = otlp.status_response(content_type, exc.code)
+            return Response(content=payload, media_type=media, status_code=exc.status,
+                            headers={"X-AgentFabric-Accepted-Spans": "0", "X-AgentFabric-Duplicate-Spans": "0",
+                                     "X-AgentFabric-Rejected-Spans": str(len(spans))})
+        message = (f"{counts['invalid']} invalid span(s), {counts['conflicts']} conflicting with stored evidence"
+                   if counts["conflicts"] else "invalid span observation")
+        payload, media = otlp.export_response(content_type, counts["rejected"], message)
+        return Response(content=payload, media_type=media, headers={
+            "X-AgentFabric-Conflicting-Spans": str(counts["conflicts"]),
+            "X-AgentFabric-Accepted-Spans": str(counts["accepted"]),
+            "X-AgentFabric-Duplicate-Spans": str(counts["duplicates"]),
+            "X-AgentFabric-Rejected-Spans": str(counts["rejected"]), "X-AgentFabric-Observation-Schema": "1"})
+
+    @app.post("/v1/otlp/legacy/v1/traces", response_class=Response, tags=["ingest"], deprecated=True)
+    async def legacy_otlp_traces(request: Request, principal=Depends(ingester), conn=Depends(get_conn)):
+        """Explicit compatibility route for pre-v2 single-agent projections; not native trace assurance."""
         body = await request.body()
         content_type = request.headers.get("content-type", "")
         try:
@@ -702,6 +731,35 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         await run_in_threadpool(store)
         payload, media = otlp.empty_response(content_type)
         return Response(content=payload, media_type=media)
+
+    @app.get("/v1/telemetry/traces/{trace_id}", response_model=schemas.TelemetryTrace, tags=["telemetry"])
+    def get_telemetry_trace(trace_id: str, after: int = Query(0, ge=0), watermark: int | None = Query(None, ge=0), limit: int = Query(1000, ge=1, le=1000),
+                            principal=Depends(reader), conn=Depends(get_conn)):
+        result = telemetry.view(conn, principal.workspace_id, trace_id.lower(), after=after, watermark=watermark, limit=limit)
+        if result is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return result
+
+    @app.get("/v1/telemetry/incidents", response_model=schemas.TelemetryIncidentList, tags=["telemetry"])
+    def list_telemetry_incidents(status: Optional[str] = Query(None, pattern="^(open|resolved|ignored)$"),
+                                 service: Optional[str] = Query(None, max_length=128), limit: int = Query(100, ge=1, le=200),
+                                 principal=Depends(reader), conn=Depends(get_conn)):
+        """Failures observed in native traces, grouped by service, span and error. Observations, not verified business failures."""
+        return {"incidents": telemetry.list_incidents(conn, principal.workspace_id, status=status, service=service, limit=limit)}
+
+    @app.get("/v1/telemetry/incidents/{incident_id}", response_model=schemas.TelemetryIncidentDetail, tags=["telemetry"])
+    def get_telemetry_incident(incident_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        result = telemetry.incident_detail(conn, principal.workspace_id, incident_id)
+        if result is None:
+            raise ApiError("not_found", 404, "Incident not found")
+        return result
+
+    @app.get("/v1/telemetry/traces/{trace_id}/verify", response_model=schemas.TelemetryVerify, tags=["telemetry"])
+    def verify_telemetry_trace(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        result = telemetry.verify_trace(conn, principal.workspace_id, trace_id.lower())
+        if result is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return result
 
     @app.get("/v1/external-executions", response_model=schemas.ExternalExecutionList, tags=["external"])
     def list_external(principal=Depends(reader), conn=Depends(get_conn)):
