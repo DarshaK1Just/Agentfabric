@@ -133,6 +133,21 @@ class OpenLoopDriverTest(unittest.TestCase):
                 tail_counts = json.loads((args.out / "summary.json").read_text())["counts"]
                 self.assertEqual(tail_counts["scheduled"], tail_counts["sent"] + tail_counts["unsent"])
                 self.assertGreater(tail_counts["unsent"], 0)
+                new_corpus = base / "new_corpus.jsonl"
+                new_corpus.write_text("".join(json.dumps(envelope(i)) + "\n" for i in range(50, 100)))
+                args.out = base / "mixed_run"
+                args.corpus = new_corpus
+                args.query_corpus = corpus
+                args.lane = "mixed"
+                args.rate = 100
+                args.senders = 4
+                args.query_rate = 100
+                args.query_senders = 4
+                args.max_tail_s = 30
+                run(args)
+                mixed = json.loads((args.out / "summary.json").read_text())
+                self.assertEqual(mixed["counts"]["accepted"], 50)
+                self.assertEqual(mixed["query_counts"]["successful"], 50)
         finally:
             server.shutdown()
             server.server_close()

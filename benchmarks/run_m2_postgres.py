@@ -135,14 +135,18 @@ def run_trial(args):
                             headers={"Authorization": f"Bearer {operator}"})
                         response.raise_for_status()
                         ingest_token = response.json()["ingest_token"]
-                        if args.lane == "query":
+                        if args.lane in ("query", "mixed"):
+                            query_corpus = args.query_corpus or args.corpus
+                            if args.lane == "mixed" and args.query_corpus is None:
+                                raise ValueError("mixed lane requires separate --query-corpus")
                             accepted = 0
-                            for doc in documents(args.corpus, args.count):
+                            for doc in documents(query_corpus, args.count):
                                 response = client.post("/v1/otlp/v1/traces", json=doc,
                                     headers={"Authorization": f"Bearer {ingest_token}"})
                                 response.raise_for_status()
                                 accepted += int(response.headers.get("X-AgentFabric-Accepted-Spans", 0))
-                            (args.out / "query_preload.json").write_text(json.dumps({"accepted_spans": accepted}) + "\n")
+                            (args.out / "query_preload.json").write_text(json.dumps({
+                                "accepted_spans": accepted, "corpus_sha256": sha256(query_corpus)}) + "\n")
                     workload = args.out / "workload"
                     environment = {
                         "db_version": db_settings["server_version"], "db_settings": db_settings,
@@ -167,6 +171,7 @@ def run_trial(args):
                     try:
                         run(Namespace(url=url, ingest_token=ingest_token, query_token=reader,
                             corpus=args.corpus, out=workload, count=args.count, rate=args.rate,
+                            query_corpus=args.query_corpus,
                             senders=args.senders, queue=args.queue, timeout=args.timeout,
                             max_tail_s=args.max_tail_s,
                             seed=args.seed, query_rate=args.query_rate, query_senders=args.query_senders,
@@ -216,6 +221,7 @@ if __name__ == "__main__":
     parser.add_argument("--database-url-env", default="AF_M2_DATABASE_URL")
     parser.add_argument("--storage-kind", choices=("physical", "tmpfs"), required=True)
     parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--query-corpus", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--rate", type=float, required=True)

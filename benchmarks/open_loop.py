@@ -178,7 +178,8 @@ def run(args):
 
     def produce_queries():
         try:
-            for index, doc in enumerate(documents(args.corpus, args.count)):
+            query_corpus = getattr(args, "query_corpus", None) or args.corpus
+            for index, doc in enumerate(documents(query_corpus, args.count)):
                 scheduled = start + index / args.query_rate
                 delay = scheduled - time.monotonic()
                 if delay > 0:
@@ -261,6 +262,8 @@ def run(args):
                     "unsent": sum(row["lane"] == "query" and not row["sent"] for row in records)}
     report = {"schema": "agentfabric.open-loop/1", "source": git_identity(),
               "dataset_sha256": sha256(args.corpus), "dataset": str(args.corpus),
+              "query_dataset_sha256": sha256(args.query_corpus) if getattr(args, "query_corpus", None) else None,
+              "query_dataset": str(args.query_corpus) if getattr(args, "query_corpus", None) else None,
               "seed": args.seed, "url": args.url, "ingest_path": args.ingest_path,
               "environment": environment,
               "missing_environment_fields": missing_environment,
@@ -297,6 +300,7 @@ if __name__ == "__main__":
     parser.add_argument("--query-token-env", default="AF_BENCH_QUERY_TOKEN")
     parser.add_argument("--environment", type=Path, help="JSON with DB, durability, workers, pools, limits, competing workloads")
     parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--query-corpus", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--rate", type=float, default=20)
