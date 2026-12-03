@@ -72,7 +72,7 @@ def graph(conn, ws):
 
 # --------------------------------------------------------------------------- investigation / diagnosis
 def _baseline_queue(conn, ws, exclude_trace):
-    rows = conn.execute("SELECT record_json FROM telemetry_spans WHERE workspace_id=? AND trace_id<>? ORDER BY ingest_seq DESC LIMIT 600",
+    rows = conn.execute("SELECT record_json FROM telemetry_spans WHERE workspace_id=? AND trace_id<>? ORDER BY received_at DESC, trace_id DESC LIMIT 2000",
                         (ws, exclude_trace)).fetchall()
     values = []
     for row in rows:
@@ -275,7 +275,7 @@ def _callers(conn, ws, service, depth=3):
 
 def _sample_cases(conn, ws, service, limit_rows=3000, max_cases=8):
     rows = conn.execute("SELECT trace_id, record_json FROM telemetry_spans WHERE workspace_id=? AND record_json LIKE ? "
-                        "ORDER BY ingest_seq DESC LIMIT ?", (ws, f'%"service_name":"{service}"%', limit_rows)).fetchall()
+                        "ORDER BY received_at DESC, trace_id DESC LIMIT ?", (ws, f'%"service_name":"{service}"%', limit_rows)).fetchall()
     traces = []
     for row in rows:
         if row["trace_id"] not in traces:
