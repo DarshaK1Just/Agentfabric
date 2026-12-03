@@ -1142,6 +1142,7 @@ class IntelInvestigation(Loose):
     linked_executions: list[str]
     next_steps: list[str]
     cause: Literal["not_established"]
+    open_evidence_gaps: list[dict[str, Any]] = []
 
 
 class IntelChanges(Loose):
@@ -1175,6 +1176,7 @@ class IntelAssurance(Loose):
     uncertainty: list[str]
     read_only: Literal[True]
     note: str
+    open_evidence_gaps: list[dict[str, Any]] = []
 
 
 class IntelBindingCreate(Strict):
@@ -1218,3 +1220,21 @@ class IntelOptimization(Loose):
     traces_sampled: int
     note: str
     projection: IntelProjection
+
+
+class IntelEvidenceGapReport(Loose):
+    trace_id: str
+    trace_watermark: int
+    observed_application_outcome: Literal["failure_observed", "success_claimed", "indeterminate"]
+    gaps: list[dict[str, Any]]
+    abstention: Optional[dict[str, Any]] = None
+    plan: dict[str, Any]
+
+
+class IntelVerificationPlan(Loose):
+    trace_id: str
+    trace_watermark: int
+    gaps: list[dict[str, Any]]
+    abstention: Optional[dict[str, Any]] = None
+    plan: dict[str, Any]
+    already_executed: Optional[bool] = None

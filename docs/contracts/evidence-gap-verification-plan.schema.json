@@ -214,18 +214,70 @@
                     "identifier_absent",
                     "credential_expired",
                     "not_authorized",
-                    "provider_unavailable"
+                    "provider_unavailable",
+                    "manual_action",
+                    "plan_expired"
                   ]
                 }
               },
               "result": {
                 "type": "object",
                 "description": "present only after execution; new evidence, never a rewrite of the telemetry verdict"
+              },
+              "status": {
+                "enum": [
+                  "proposed",
+                  "approved",
+                  "running",
+                  "done",
+                  "failed",
+                  "refused"
+                ]
+              },
+              "binding_id": {
+                "type": "string"
+              },
+              "identifier": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }
+        },
+        "plan_digest": {
+          "type": "string"
+        },
+        "created_by": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
         }
       }
+    },
+    "trace_watermark": {
+      "type": "integer"
+    },
+    "abstention": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "observed_application_outcome": {
+      "enum": [
+        "failure_observed",
+        "success_claimed",
+        "indeterminate"
+      ]
+    },
+    "already_executed": {
+      "type": "boolean"
     }
   }
 }
