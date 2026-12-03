@@ -40,6 +40,7 @@ class Settings:
     quotas: str = ""
     secret_keys: str = ""
     shared_provider_credentials: bool = False
+    connector_allow_private: bool = False  # local development and tests only: lets connectors reach loopback/private hosts
     rate_limit_mode: str = "process"
     dispatch_quiescence_seconds: float = 300.0
     execution_secret: str = ""
@@ -100,6 +101,7 @@ def load_settings(env=None):
         dispatch_quiescence_seconds=float(env.get("AGENTFABRIC_DISPATCH_QUIESCENCE_SECONDS", "300")),
         rate_limit_mode=env.get("AGENTFABRIC_RATE_LIMIT_MODE", "process").strip().lower(),
         shared_provider_credentials=env.get("AGENTFABRIC_SHARED_PROVIDER_CREDENTIALS", "0") == "1",
+        connector_allow_private=env.get("AGENTFABRIC_CONNECTOR_ALLOW_PRIVATE", "0") == "1",
     )
 
 

@@ -990,3 +990,121 @@ class TelemetryIncidentDetail(TelemetryIncidentSummary):
     uncertainty: list[str]
     cause: Literal["not_established"]
     verification: Literal["none"]
+
+
+# ---- connectors
+class ConnectorImport(Strict):
+    entries: list[dict[str, Any]] = Field(min_length=1, max_length=5000)
+
+
+class ConnectorCounts(Strict):
+    discoverable: int
+    schema_valid: int
+    connected: int
+    authenticated: int
+    executed: int
+    verified: int
+    note: str
+
+
+class ConnectorImportEntry(Strict):
+    index: int
+    id: Optional[str] = None
+    status: Literal["schema_valid", "invalid"]
+    problems: list[dict[str, Any]]
+
+
+class ConnectorImportResult(Strict):
+    results: list[ConnectorImportEntry]
+    counts: ConnectorCounts
+
+
+class ConnectorCatalogItem(Strict):
+    id: str
+    version: str
+    mechanism: str
+    category: str
+    status: Literal["schema_valid", "invalid"]
+    problems: list[dict[str, Any]]
+    manifest_digest: str
+
+
+class ConnectorCatalogList(Strict):
+    items: list[ConnectorCatalogItem]
+    counts: ConnectorCounts
+
+
+class ConnectorCreate(Strict):
+    entry_id: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=1, max_length=48, pattern=r"^[a-z][a-z0-9_-]{0,47}$")
+    base_url: Optional[str] = Field(default=None, max_length=500)
+    credential: Optional[str] = Field(default=None, min_length=1, max_length=2048)
+    expected_account: Optional[str] = Field(default=None, max_length=128)
+    expected_environment: Optional[str] = Field(default=None, max_length=64)
+
+
+class ConnectorGrant(Strict):
+    level: Literal["L1", "L2", "L3", "L4", "L5"]
+
+
+class ConnectorView(Loose):
+    id: str
+    entry_id: str
+    name: str
+    base_url: str
+    status: Literal["configured", "connected", "failing"]
+    mechanism: Optional[str] = None
+    declared_level: Optional[str] = None
+    granted_levels: list[str]
+    credential_configured: bool
+    credential_state: Optional[str] = None
+    authenticated: bool
+    executed: bool
+    exchange_count: int
+    records_observed: int
+    verified_level: Optional[str] = None
+    health: Optional[dict[str, Any]] = None
+    last_check_at: Optional[str] = None
+    created_at: str
+    verification: Optional[dict[str, Any]] = None
+    pulled: Optional[int] = None
+    pull: Optional[dict[str, Any]] = None
+    config_revision: int
+    credential_revision: int
+    manifest_digest: str
+    bound_account: Optional[str] = None
+    bound_environment: Optional[str] = None
+    authority: Optional[dict[str, Any]] = None
+    pull_resumable: bool
+
+
+class ConnectorUpdate(Strict):
+    base_url: Optional[str] = Field(default=None, max_length=500)
+    credential: Optional[str] = Field(default=None, min_length=1, max_length=2048)
+    expected_account: Optional[str] = Field(default=None, max_length=128)
+    expected_environment: Optional[str] = Field(default=None, max_length=64)
+
+
+class ConnectorInvalidations(Strict):
+    items: list[dict[str, Any]]
+
+
+class ConnectorObservations(Strict):
+    items: list[dict[str, Any]]
+    next_after: Optional[int] = None
+    integrity_verified: bool
+    evidence_class: Literal["connector_observation"]
+    business_outcome: Literal["unverified"]
+
+
+class ConnectorExchanges(Strict):
+    items: list[dict[str, Any]]
+
+
+class ConnectorList(Strict):
+    items: list[ConnectorView]
+
+
+class ConnectorWebhookResult(Strict):
+    accepted: int
+    duplicates: int
