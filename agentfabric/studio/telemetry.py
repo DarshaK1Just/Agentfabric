@@ -153,12 +153,16 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             rejected += 1
     accepted = duplicates = source_additions = conflicts = 0
     with tx(conn):
+        seen_traces = set()
+        updated_traces = {}
         for record in records:
             workspace, trace_id, span_id = principal.workspace_id, record["trace_id"], record["span_id"]
             now = now_iso()
-            conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,created_at,updated_at) "
-                         "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,trace_id) DO NOTHING",
-                         (workspace, trace_id, SCHEMA_VERSION, now, now))
+            if trace_id not in seen_traces:
+                conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,created_at,updated_at) "
+                             "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,trace_id) DO NOTHING",
+                             (workspace, trace_id, SCHEMA_VERSION, now, now))
+                seen_traces.add(trace_id)
             digest = _record_hash(workspace, trace_id, span_id, record)
             old = conn.execute("SELECT record_hash FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id=?",
                                (workspace, trace_id, span_id)).fetchone()
@@ -190,8 +194,10 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
                 source_additions += 1
                 conn.execute("UPDATE telemetry_spans SET source_count=source_count+1 "
                              "WHERE workspace_id=? AND trace_id=? AND span_id=?", (workspace, trace_id, span_id))
+            updated_traces[trace_id] = now
+        for trace_id, updated_at in updated_traces.items():
             conn.execute("UPDATE telemetry_traces SET updated_at=? WHERE workspace_id=? AND trace_id=?",
-                         (now, workspace, trace_id))
+                         (updated_at, principal.workspace_id, trace_id))
         if records:
             conn.execute("UPDATE connections SET status='receiving', last_event_at=? WHERE id=?",
                          (now_iso(), connection["id"]))
