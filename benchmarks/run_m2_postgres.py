@@ -81,7 +81,10 @@ def run_trial(args):
         raise ValueError("pass --exclusive-confirmed only after Claude has released the measurement window")
     if args.storage_kind not in ("physical", "tmpfs"):
         raise ValueError("declare physical or tmpfs PostgreSQL storage")
-    if psutil.disk_usage(str(args.out.parent)).free < 12 * 1024**3:
+    storage_parent = args.out.parent
+    while not storage_parent.exists():
+        storage_parent = storage_parent.parent
+    if psutil.disk_usage(str(storage_parent)).free < 12 * 1024**3:
         raise RuntimeError("less than 12 GiB free at output storage")
     if psutil.virtual_memory().available < 8 * 1024**3:
         raise RuntimeError("less than 8 GiB available RAM")
