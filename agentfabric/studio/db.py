@@ -432,6 +432,20 @@ MIGRATIONS = [
         PRIMARY KEY(workspace_id, trace_id, child_span_id));
     CREATE INDEX intel_pending_parent ON intel_pending(workspace_id, trace_id, parent_span_id);
     """,
+    # --- 22: explicit, authorized verification bindings and immutable verification evidence.
+    """
+    CREATE TABLE verification_bindings(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL, connector_id TEXT NOT NULL,
+        connector_name TEXT NOT NULL, object TEXT NOT NULL, id_attribute TEXT NOT NULL, field TEXT NOT NULL, expected TEXT NOT NULL,
+        failure_values TEXT NOT NULL, unknown_values TEXT NOT NULL, connector_fingerprint TEXT NOT NULL, connector_config_revision INTEGER NOT NULL,
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(workspace_id, name));
+    CREATE TABLE verification_evidence(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), trace_id TEXT NOT NULL, trace_watermark INTEGER NOT NULL,
+        binding_id TEXT NOT NULL, connector_id TEXT NOT NULL, connector_fingerprint TEXT NOT NULL, connector_config_revision INTEGER NOT NULL,
+        provider_account TEXT, provider_environment TEXT, object TEXT NOT NULL, identifier TEXT NOT NULL, status TEXT NOT NULL,
+        state_value TEXT, classification TEXT, reason TEXT, observed_at TEXT NOT NULL, plan_id TEXT, step_id TEXT, evidence_hash TEXT NOT NULL);
+    CREATE INDEX verification_evidence_trace ON verification_evidence(workspace_id, trace_id, observed_at);
+    """,
 ]
 
 

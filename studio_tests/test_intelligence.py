@@ -5,6 +5,7 @@ from .helpers import StudioCase, has_module, secrets_required, studio_required
 from .test_connectors import TOKEN, Servers, Service, manifest
 
 if has_module("fastapi"):
+    from agentfabric.studio import intelligence
     from agentfabric.studio.auth import create_key
     from agentfabric.studio.vault import generate_key
 
@@ -174,55 +175,169 @@ class DiagnosisTests(IntelligenceCase):
 
 @secrets_required
 class AssuranceTests(IntelligenceCase):
+    """AF-M4-02: an independent outcome needs an explicit binding to current authority and a recorded read; completeness is separate."""
     connector_allow_private = True
     secret_keys = "k1:" + (generate_key() if has_module("cryptography") else "")
 
     def setUp(self):
         super().setUp()
+        from agentfabric.studio import vault as V
         self.svc = Servers()
         self.addCleanup(self.svc.close)
-        _, admin = create_key(self.conn, self.workspace, "operator", "secrets-admin", permissions=["secrets"])
-        self.post("/v1/connectors/catalog/import", {"entries": [manifest()]}, key=admin)
+        self.vault = V.Vault(V.parse_keys(self.secret_keys))
+        _, self.admin = create_key(self.conn, self.workspace, "operator", "secrets-admin", permissions=["secrets"])
+        self.post("/v1/connectors/catalog/import", {"entries": [manifest()]}, key=self.admin)
         cx = self.post("/v1/connectors", {"entry_id": "acme.orders", "name": "ledger", "base_url": self.svc.url, "credential": TOKEN,
-                                          "expected_account": "acct_alpha", "expected_environment": "test"}, key=admin).json()
-        self.post(f"/v1/connectors/{cx['id']}/pull", key=admin)
-        self.post(f"/v1/connectors/{cx['id']}/grant", {"level": "L2"}, key=admin)
-        self.post(f"/v1/connectors/{cx['id']}/verify", key=admin)
-        self.post(f"/v1/connectors/{cx['id']}/grant", {"level": "L3"}, key=admin)
+                                          "expected_account": "acct_alpha", "expected_environment": "test"}, key=self.admin).json()
+        self.cid = cx["id"]
+        self.post(f"/v1/connectors/{self.cid}/pull", key=self.admin)
+        self.post(f"/v1/connectors/{self.cid}/grant", {"level": "L2"}, key=self.admin)
+        self.post(f"/v1/connectors/{self.cid}/verify", key=self.admin)
+        self.post(f"/v1/connectors/{self.cid}/grant", {"level": "L3"}, key=self.admin)
+        self.binding = self.bind()
 
-    def assure(self, trace, **over):
-        q = {"provider": "ledger", "object": "order", "id_attribute": "order.id", "field": "status", "expected": "paid", **over}
+    def bind(self, **over):
+        body = {"name": "orders-paid", "connector_id": self.cid, "object": "order", "id_attribute": "order.id", "field": "status", "expected": "paid", **over}
+        r = self.post("/v1/intelligence/bindings", body)
+        self.assertEqual(r.status_code, 201, r.text)
+        return r.json()
+
+    def record(self, trace, binding=None, identifier=None):
+        """What an approved verification step does: one read-only read through the binding, recorded as evidence."""
+        from agentfabric.connectors.kit import EgressPolicy
+        from agentfabric.studio import connectors as cxm
+        from agentfabric.studio import verification as vf
+        providers = cxm.verifier_providers(self.conn, self.workspace, vault=self.vault, policy=EgressPolicy(allow_private=True))
+        row = vf.get_binding_row(self.conn, self.workspace, (binding or self.binding)["id"])
+        head = self.get(f"/v1/telemetry/traces/{tid(trace)}").json()
+        return vf.read_and_record(self.conn, self.workspace, row, tid(trace), head["watermark"], identifier or "ord_0001", providers)
+
+    def assure(self, trace, binding="default"):
+        q = {} if binding is None else {"binding": (self.binding["id"] if binding == "default" else binding)}
         r = self.get(f"/v1/intelligence/traces/{tid(trace)}/assurance", params=q)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
-    def test_success_claim_is_contradicted_by_an_independent_readback_and_only_reads(self):
-        # ord_0003 is "refunded" in the independent service: the application's own telemetry says everything succeeded.
-        # "refunded" is neither the expected "paid" nor a known failure word, so it is reported as its own state, not rounded.
-        self.send(sp(tid(700), sid(70001), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0003"}))
-        bad = self.assure(700)
-        self.assertEqual((bad["observed_application_outcome"], bad["independent_outcome"], bad["discrepancy"]),
-                         ("success_claimed", "verified_other_state", "claimed_success_differs_from_provider_state"))
-        self.assertEqual((bad["provider_value"], bad["repeat_guidance"]), ("refunded", "do_not_repeat_until_resolved"))
-        self.assertTrue(bad["evidence_integrity"]["verified"])
-        self.send(sp(tid(701), sid(70101), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0001"}))
-        good = self.assure(701)
-        self.assertEqual((good["independent_outcome"], good["discrepancy"]), ("verified_success", None))
-        self.send(sp(tid(702), sid(70201), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_9999"}))
-        self.assertEqual(self.assure(702)["independent_outcome"], "verified_absent")
-        self.assertEqual(Service.writes, [], "assurance never writes to the provider")
+    def ok_trace(self, n, order, status=200, **kw):
+        self.send(sp(tid(n), sid(n * 10 + 1), "frontend", "POST /pay", 0, 100, status=status, attrs={"order.id": order}, **kw))
 
-    def test_without_a_usable_provider_or_identifier_the_outcome_stays_unverified(self):
-        self.send(sp(tid(710), sid(71001), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0001"}))
-        unknown = self.assure(710, provider="nothing")
-        self.assertEqual((unknown["independent_outcome"], unknown["reason"]), ("unverified", "provider_not_available_to_this_workspace"))
-        self.send(sp(tid(711), sid(71101), "frontend", "POST /pay", 0, 100, status=200))
-        self.assertEqual(self.assure(711)["reason"], "trace_has_no_identifier_for_the_declared_attribute")
-        self.assertTrue(self.assure(711)["uncertainty"])
+    def test_without_a_named_binding_nothing_independent_is_established(self):
+        self.ok_trace(700, "ord_0001")
+        out = self.assure(700, binding=None)
+        self.assertEqual((out["independent_outcome"], out["reason"], out["bindings_available"]), ("unverified", "binding_required", [self.binding["id"]]))
+        self.assertEqual(out["observed_application_outcome"], "success_claimed")
+        self.assertFalse(out["evidence_completeness"]["proven_complete"])
 
-    def test_reported_failure_with_the_effect_present_is_a_different_discrepancy(self):
-        self.send(sp(tid(720), sid(72001), "frontend", "POST /pay", 0, 100, status=504, error="Timeout", attrs={"order.id": "ord_0001"}))
-        self.assertEqual(self.assure(720)["discrepancy"], "failure_reported_but_effect_present")
+    def test_a_binding_alone_is_not_verification_a_recorded_read_is(self):
+        self.ok_trace(701, "ord_0001")
+        out = self.assure(701)
+        self.assertEqual((out["independent_outcome"], out["reason"]), ("unverified", "no_verification_performed"))
+        self.record(701)
+        out = self.assure(701)
+        self.assertEqual((out["independent_outcome"], out["discrepancy"], out["repeat_guidance"]), ("verified_success", None, "do_not_repeat_until_resolved"))
+        self.assertIsNotNone(out["verification_evidence_id"])
+        self.assertEqual(Service.writes, [], "no operation was ever sent to the provider")
+
+    def test_success_claim_contradicted_or_unconfirmed_by_recorded_reads(self):
+        self.ok_trace(702, "ord_0003")
+        self.record(702, identifier="ord_0003")  # refunded in the independent service
+        bad = self.assure(702)
+        self.assertEqual((bad["observed_application_outcome"], bad["independent_outcome"], bad["discrepancy"], bad["provider_value"]),
+                         ("success_claimed", "verified_other_state", "claimed_success_differs_from_provider_state", "refunded"))
+        self.ok_trace(703, "ord_9999")
+        self.record(703, identifier="ord_9999")
+        self.assertEqual(self.assure(703)["independent_outcome"], "verified_absent")
+        self.send(sp(tid(704), sid(70401), "frontend", "POST /pay", 0, 100, status=504, error="Timeout", attrs={"order.id": "ord_0001"}))
+        self.record(704)
+        self.assertEqual(self.assure(704)["discrepancy"], "failure_reported_but_effect_present")
+
+    def test_an_incomplete_trace_never_establishes_a_successful_application_outcome(self):
+        t = tid(710)
+        self.send(sp(t, sid(71002), "worker", "job", 5, 50, parent=sid(71001), attrs={"order.id": "ord_0003"}))  # root never arrived
+        self.record(710, identifier="ord_0003")
+        out = self.assure(710)
+        self.assertEqual(out["observed_application_outcome"], "indeterminate")
+        self.assertIn("no_root_span_observed", out["evidence_completeness"]["reasons"])
+        self.assertEqual(out["evidence_completeness"]["state"], "gaps_observed")
+        self.assertEqual((out["independent_outcome"], out["discrepancy"]), ("verified_other_state", None),
+                         "the provider state is shown, but no success/failure verdict is drawn from an incomplete trace")
+        self.assertTrue(any("indeterminate" in u for u in out["uncertainty"]))
+
+    def test_a_trace_longer_than_the_analysis_limit_is_indeterminate_not_successful(self):
+        from unittest import mock
+        self.send(sp(tid(711), sid(71101), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0001"}),
+                  *[sp(tid(711), sid(71110 + k), "frontend", f"step {k}", 5 + k, 1, parent=sid(71101)) for k in range(6)])
+        with mock.patch.object(intelligence, "MAX_TRACE_SPANS", 3):
+            out = self.assure(711)
+        self.assertEqual(out["observed_application_outcome"], "indeterminate")
+        self.assertIn("analysis_truncated_at_span_limit", out["evidence_completeness"]["reasons"])
+
+    def test_a_changed_connector_stops_supporting_the_binding_and_old_reads(self):
+        self.ok_trace(720, "ord_0001")
+        self.record(720)
+        self.assertEqual(self.assure(720)["independent_outcome"], "verified_success")
+        self.client.patch(f"/v1/connectors/{self.cid}", json={"expected_environment": "live"}, headers={"Authorization": f"Bearer {self.admin}"})
+        out = self.assure(720)
+        self.assertEqual((out["independent_outcome"], out["reason"], out["authority_current"]), ("unverified", "binding_not_valid", False))
+        listed = self.get("/v1/intelligence/bindings").json()["items"][0]
+        self.assertFalse(listed["valid"])
+        from agentfabric.studio import verification as vf
+        with self.assertRaises(vf.VerificationError) as caught:
+            self.record(720)
+        self.assertEqual(caught.exception.code, "binding_not_valid")
+        self.assertEqual(len(self.get(f"/v1/intelligence/traces/{tid(720)}/verification-evidence").json()["items"]), 1, "a refused read records nothing")
+
+    def test_even_after_reverification_an_old_binding_and_old_reads_do_not_silently_revive(self):
+        self.ok_trace(721, "ord_0001")
+        self.record(721)
+        self.client.patch(f"/v1/connectors/{self.cid}", json={"expected_environment": "test", "credential": TOKEN}, headers={"Authorization": f"Bearer {self.admin}"})
+        for step, body in (("pull", None), ("verify", None)):
+            self.post(f"/v1/connectors/{self.cid}/{step}", body, key=self.admin)
+        self.post(f"/v1/connectors/{self.cid}/grant", {"level": "L2"}, key=self.admin)
+        self.post(f"/v1/connectors/{self.cid}/grant", {"level": "L3"}, key=self.admin)
+        out = self.assure(721)
+        self.assertEqual((out["independent_outcome"], out["reason"]), ("unverified", "binding_not_valid"))
+        again = self.post("/v1/intelligence/bindings", {"name": "orders-paid-2", "connector_id": self.cid, "object": "order", "id_attribute": "order.id",
+                                                         "field": "status", "expected": "paid"})
+        self.assertEqual(again.status_code, 201, "a new, explicit binding is the way back")
+
+    def test_observation_only_or_unverified_connectors_cannot_back_a_binding(self):
+        self.post("/v1/connectors/catalog/import", {"entries": [manifest(id="acme.other")]}, key=self.admin)
+        other = self.post("/v1/connectors", {"entry_id": "acme.other", "name": "observer", "base_url": self.svc.url, "credential": TOKEN}, key=self.admin).json()
+        self.post(f"/v1/connectors/{other['id']}/pull", key=self.admin)
+        self.post(f"/v1/connectors/{other['id']}/grant", {"level": "L2"}, key=self.admin)
+        r = self.post("/v1/intelligence/bindings", {"name": "observer-paid", "connector_id": other["id"], "object": "order", "id_attribute": "order.id",
+                                                     "field": "status", "expected": "paid"})
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "connector_not_authorized_for_verification"))
+        r = self.post("/v1/intelligence/bindings", {"name": "bad-object", "connector_id": self.cid, "object": "customer", "id_attribute": "x", "field": "status", "expected": "paid"})
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "object_not_declared"))
+
+    def test_bindings_and_evidence_are_tenant_scoped_and_operator_gated(self):
+        self.ok_trace(730, "ord_0001")
+        self.record(730)
+        _, other_op, other_viewer = self.make_workspace("other-tenant")
+        self.assertEqual(self.get("/v1/intelligence/bindings", key=other_viewer).json()["items"], [])
+        self.assertEqual(self.get(f"/v1/intelligence/traces/{tid(730)}/assurance?binding={self.binding['id']}", key=other_viewer).status_code, 404)
+        self.assertIn(self.post("/v1/intelligence/bindings", {"name": "v", "connector_id": self.cid, "object": "order", "id_attribute": "x", "field": "status",
+                                                              "expected": "paid"}, key=other_viewer).status_code, (401, 403))
+        self.assertEqual(self.client.delete(f"/v1/intelligence/bindings/{self.binding['id']}", headers={"Authorization": f"Bearer {other_op}"}).status_code, 404)
+
+    def test_tampered_verification_evidence_is_detected_and_not_used(self):
+        self.ok_trace(731, "ord_0001")
+        self.record(731)
+        self.conn.execute("UPDATE verification_evidence SET state_value='paid', classification='success' WHERE trace_id=?", (tid(731),))
+        self.conn.execute("UPDATE verification_evidence SET evidence_hash='0' WHERE trace_id=?", (tid(731),))
+        self.conn.commit()
+        out = self.assure(731)
+        self.assertEqual((out["independent_outcome"], out["reason"]), ("unverified", "verification_evidence_failed_integrity_check"))
+
+    def test_an_unavailable_provider_yields_unverified_with_the_reason(self):
+        self.ok_trace(732, "ord_0001")
+        self.svc.close()
+        self.record(732)
+        out = self.assure(732)
+        self.assertEqual(out["independent_outcome"], "unverified")
+        self.assertTrue(out["reason"])
 
 
 class OptimizationTests(IntelligenceCase):

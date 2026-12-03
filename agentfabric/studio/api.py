@@ -36,6 +36,7 @@ from . import incidents as inc
 from . import otlp
 from . import connectors as cx
 from . import intel_projection, intelligence
+from . import verification as vf
 from . import telemetry
 from ..connectors.kit import EgressPolicy
 from . import repro
@@ -1068,16 +1069,47 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         return {**intelligence.change_impact(conn, principal.workspace_id, service), "projection": status}
 
     @app.get("/v1/intelligence/traces/{trace_id}/assurance", response_model=schemas.IntelAssurance, tags=["intelligence"])
-    def intelligence_assurance(trace_id: str, provider: str = Query(..., pattern="^[a-z][a-z0-9_-]{0,47}$"),
-                               object: str = Query(..., pattern="^[a-z][a-z0-9_]{0,31}$"), id_attribute: str = Query(..., max_length=128),
-                               field: str = Query("state", max_length=64), expected: str = Query("succeeded", max_length=64),
+    def intelligence_assurance(trace_id: str, binding: Optional[str] = Query(None, max_length=64),
                                principal=Depends(reader), conn=Depends(get_conn)):
-        """Compare the observed outcome with an independent read-only read-back. Reads only; nothing is repeated or changed."""
-        result = intelligence.assurance(conn, principal.workspace_id, trace_id.lower(), providers=workspace_providers(conn, principal.workspace_id),
-                                        provider=provider, obj=object, id_attribute=id_attribute, field=field, expected=expected)
+        """Observed outcome, evidence completeness, evidence integrity and independently verified outcome, as separate statements.
+        The independent outcome comes only from a recorded read made through an explicit verification binding; this route reads no provider."""
+        try:
+            result = intelligence.assurance(conn, principal.workspace_id, trace_id.lower(), binding_id=binding)
+        except vf.VerificationError as exc:
+            raise ApiError(exc.code, exc.status, exc.message) from None
         if result is None:
             raise ApiError("not_found", 404, "Trace not found")
         return result
+
+    @app.get("/v1/intelligence/traces/{trace_id}/verification-evidence", response_model=schemas.IntelVerificationEvidenceList, tags=["intelligence"])
+    def intelligence_verification_evidence(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": vf.list_evidence(conn, principal.workspace_id, trace_id.lower())}
+
+    def binding_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except vf.VerificationError as exc:
+            raise ApiError(exc.code, exc.status, exc.message) from None
+
+    @app.get("/v1/intelligence/bindings", response_model=schemas.IntelBindingList, tags=["intelligence"])
+    def list_verification_bindings(principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": vf.list_bindings(conn, principal.workspace_id)}
+
+    @app.post("/v1/intelligence/bindings", response_model=schemas.IntelBinding, status_code=201, tags=["intelligence"])
+    def create_verification_binding(body: schemas.IntelBindingCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        """Authorize one connector object as the independent source for traces carrying an identifier attribute. Needs a connector
+        that is granted L3 with current authority; the binding stops counting when that authority changes."""
+        result = binding_call(vf.create_binding, conn, principal.workspace_id, principal, body.model_dump())
+        with tx(conn):
+            audit(conn, principal, "verification_binding.create", result["id"], detail={"connector": result["connector_id"], "object": result["object"]})
+        return result
+
+    @app.delete("/v1/intelligence/bindings/{binding_id}", status_code=204, tags=["intelligence"])
+    def delete_verification_binding(binding_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        binding_call(vf.delete_binding, conn, principal.workspace_id, binding_id)
+        with tx(conn):
+            audit(conn, principal, "verification_binding.delete", binding_id)
+        return Response(status_code=204)
 
     @app.get("/v1/intelligence/optimization", response_model=schemas.IntelOptimization, tags=["intelligence"])
     def intelligence_optimization(principal=Depends(reader), conn=Depends(get_conn)):
