@@ -492,7 +492,6 @@ class ConnectorLifecycleTests(StudioCase):
     def test_an_expired_credential_is_never_sent_and_removes_verifier_authority(self):
         self.granted_l3()
         self.conn.execute("UPDATE connector_instances SET credential_set_at='2020-01-01T00:00:00Z' WHERE id=?", (self.cid,))
-        self.conn.commit()
         Service.requests.clear()
         checked = self.call("check").json()
         self.assertEqual((checked["status"], checked["health"]["code"]), ("failing", "credential_expired"))
@@ -574,7 +573,6 @@ class ConnectorEvidenceTests(ConnectorLifecycleTests):
         out = self.call("pull").json()["pull"]
         self.assertEqual((out["new_records"], out["rejected_records"], out["rejected_reasons"]), (248, 2, {"invalid_key": 2}))
         self.conn.execute("UPDATE connector_observations SET record_json='{\"id\":\"ord_0004\",\"status\":\"forged\"}' WHERE record_key='ord_0004'")
-        self.conn.commit()
         stored = self.observations()
         self.assertFalse(stored["integrity_verified"])
         self.assertFalse(next(i for i in stored["items"] if i["key"] == "ord_0004")["integrity"])
