@@ -26,6 +26,8 @@ def analyze(paths):
             if q["successful"] != q["scheduled"]:
                 reasons.append("query_failure_or_unsent")
         else:
+            if lane == "mixed" and summary["query_counts"]["successful"] != summary["query_counts"]["scheduled"]:
+                reasons.append("mixed_query_failure_or_unsent")
             if counts["sent"] + counts["unsent"] != counts["scheduled"]:
                 reasons.append("unaccounted_offer")
             if counts["unsent"] or counts["timed_out"] or counts["rejected"]:
@@ -41,6 +43,7 @@ def analyze(paths):
                    else summary["query_counts"]["successful"]) / duration if duration > 0 else 0
         rows.append({"path": str(path), "source": summary["source"],
             "dataset_sha256": summary["dataset_sha256"], "storage_kind": resource["storage_kind"],
+            "query_dataset_sha256": summary.get("query_dataset_sha256"),
             "lane": lane, "offered_rate": config["query_rate"] if lane == "query" else config["rate"],
             "request_count": config["count"],
             "senders": config["query_senders"] if lane == "query" else config["senders"],
@@ -55,14 +58,14 @@ def analyze(paths):
             "reasons": reasons})
     groups = defaultdict(list)
     for row in rows:
-        key = (row["source"]["commit"], row["dataset_sha256"], row["storage_kind"],
+        key = (row["source"]["commit"], row["dataset_sha256"], row["query_dataset_sha256"], row["storage_kind"],
                row["lane"], row["offered_rate"], row["senders"], row["request_count"],
                row["rate_limits"], json.dumps(row["db_settings"], sort_keys=True))
         groups[key].append(row)
     comparisons = []
     for key, group in groups.items():
         qualified = [row for row in group if row["qualification"] == "QUALIFIED"]
-        latency_key = "query_request" if key[3] == "query" else "ingest_request"
+        latency_key = "query_request" if key[4] == "query" else "ingest_request"
         comparisons.append({"key": key, "trials": len(group), "qualified_trials": len(qualified),
             "claim_ready": len(group) >= 3 and len(qualified) == len(group),
             "median_p95_ms": statistics.median(row[latency_key]["p95_ms"] for row in qualified)
