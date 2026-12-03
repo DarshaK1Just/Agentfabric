@@ -1806,6 +1806,25 @@
         "title": "ConnectorView",
         "type": "object"
       },
+      "ConnectorWebhookResult": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted",
+          "duplicates"
+        ],
+        "title": "ConnectorWebhookResult",
+        "type": "object"
+      },
       "ContractCreate": {
         "additionalProperties": false,
         "properties": {
@@ -8048,6 +8067,49 @@
           }
         },
         "summary": "Verify Connector",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/v1/connectors/{connector_id}/webhook": {
+      "post": {
+        "description": "Signed inbound events. No API key: authenticated by HMAC-SHA256 of the exact body in ``X-AgentFabric-Signature``.",
+        "operationId": "connector_webhook_v1_connectors__connector_id__webhook_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorWebhookResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connector Webhook",
         "tags": [
           "connectors"
         ]

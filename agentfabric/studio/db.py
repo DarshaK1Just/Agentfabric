@@ -372,6 +372,7 @@ MIGRATIONS = [
         health_json TEXT, last_check_at TEXT, authenticated_at TEXT,
         first_exchange_at TEXT, exchange_count INTEGER NOT NULL DEFAULT 0, records_observed INTEGER NOT NULL DEFAULT 0,
         verified_level TEXT, verified_at TEXT, verification_json TEXT, created_at TEXT NOT NULL,
+        ingest_connection_id TEXT, ingest_key_id TEXT,
         UNIQUE(workspace_id, name));
     CREATE INDEX connector_instances_ws ON connector_instances(workspace_id, status);
     """,

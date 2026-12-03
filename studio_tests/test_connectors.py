@@ -295,3 +295,63 @@ class ConnectorTests(StudioCase):
         self.assertEqual(self.get(f"/v1/connectors/{cx['id']}", key=other_viewer).status_code, 404)
         self.assertEqual(self.post(f"/v1/connectors/{cx['id']}/check", key=other_op).status_code, 404)
         self.assertEqual(self.get("/v1/connectors/catalog", key=other_viewer).json()["items"], [])
+
+
+def webhook_manifest():
+    return {"schema": "agentfabric.connector/v1", "id": "n8n.automation", "name": "n8n automation", "version": "1.0.0",
+            "category": "automation", "mechanism": "webhook", "source": {"origin": "custom", "license": "proprietary"},
+            "auth": {"scheme": "hmac_webhook"}, "capabilities": {"L1": {"supported": True}},
+            "webhook": {"mapping": {"event_id": "$.event.id", "execution_id": "$.workflow.run_id", "kind": "$.event.type",
+                                    "occurred_at": "$.event.at", "agent": "$.workflow.name"}}}
+
+
+@secrets_required
+@studio_required
+class WebhookConnectorTests(StudioCase):
+    connector_allow_private = True
+    secret_keys = "k1:" + (generate_key() if has_module("cryptography") else "")
+    SECRET = "whsec_0123456789abcdef"
+
+    def setUp(self):
+        super().setUp()
+        _, self.admin = create_key(self.conn, self.workspace, "operator", "secrets-admin", permissions=["secrets"])
+        self.post("/v1/connectors/catalog/import", {"entries": [webhook_manifest()]}, key=self.admin)
+        r = self.post("/v1/connectors", {"entry_id": "n8n.automation", "name": "n8n", "credential": self.SECRET}, key=self.admin)
+        self.assertEqual(r.status_code, 201, r.text)
+        self.cid = r.json()["id"]
+
+    def send(self, doc, secret=None, signature=None):
+        body = json.dumps(doc).encode()
+        sig = signature if signature is not None else kit.hmac_signature(secret or self.SECRET, body)
+        return self.client.post(f"/v1/connectors/{self.cid}/webhook", content=body,
+                                headers={"X-AgentFabric-Signature": sig, "Content-Type": "application/json"})
+
+    def payload(self, event_id="e1", kind="tool_call"):
+        return {"workflow": {"run_id": "run-1", "name": "nightly-sync"},
+                "event": {"id": event_id, "type": kind, "at": "2026-12-03T10:00:00Z"}, "result": {"rows": 12}}
+
+    def test_signed_payloads_become_events_through_the_ordinary_ingest_path(self):
+        r = self.send(self.payload())
+        self.assertEqual((r.status_code, r.json()), (200, {"accepted": 1, "duplicates": 0}))
+        self.assertEqual(self.send(self.payload()).json(), {"accepted": 0, "duplicates": 1}, "redelivery is idempotent")
+        cx = self.get(f"/v1/connectors/{self.cid}").json()
+        self.assertEqual((cx["status"], cx["authenticated"], cx["executed"], cx["granted_levels"]), ("connected", True, True, ["L1"]))
+        listed = self.get("/v1/external-executions").json()["items"]
+        self.assertTrue(any(e["external_id"] == "run-1" and e["agent"] == "nightly-sync" for e in listed), listed)
+
+    def test_bad_signature_wrong_secret_and_tampered_body_are_refused_without_detail(self):
+        good = json.dumps(self.payload()).encode()
+        for signature in ("", "sha256=deadbeef", kit.hmac_signature("another-secret-value", good)):
+            r = self.client.post(f"/v1/connectors/{self.cid}/webhook", content=good, headers={"X-AgentFabric-Signature": signature})
+            self.assertEqual(r.status_code, 401)
+        tampered = self.client.post(f"/v1/connectors/{self.cid}/webhook", content=good.replace(b"e1", b"e2"),
+                                    headers={"X-AgentFabric-Signature": kit.hmac_signature(self.SECRET, good)})
+        self.assertEqual(tampered.status_code, 401)
+        unknown = self.client.post("/v1/connectors/cnx_does_not_exist/webhook", content=good, headers={"X-AgentFabric-Signature": "x"})
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(self.get("/v1/external-executions").json()["items"], [])
+
+    def test_mapping_failures_are_reported_and_store_nothing(self):
+        r = self.send(self.payload(kind="not_a_kind"))
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (422, "mapping_failed"))
+        self.assertEqual(self.get("/v1/external-executions").json()["items"], [])
