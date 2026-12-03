@@ -10,6 +10,7 @@ import os
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from argparse import Namespace
@@ -57,6 +58,20 @@ def wait_healthy(url, process):
     raise RuntimeError("API did not become healthy")
 
 
+def sample_waits(db_url, app_name, out, done, errors):
+    try:
+        with psycopg.connect(db_url, autocommit=True, application_name="af_m2_sampler") as conn, out.open("w") as sink:
+            while not done.wait(.05):
+                rows = conn.execute("SELECT wait_event_type,wait_event,state,COUNT(*) "
+                    "FROM pg_stat_activity WHERE application_name=%s "
+                    "GROUP BY wait_event_type,wait_event,state", (app_name,)).fetchall()
+                sink.write(json.dumps({"monotonic_ns": time.monotonic_ns(),
+                    "activity": [{"wait_type": row[0], "wait_event": row[1],
+                                  "state": row[2], "connections": row[3]} for row in rows]}) + "\n")
+    except Exception as exc:
+        errors.append(exc)
+
+
 def run_trial(args):
     if args.out.exists():
         raise FileExistsError(args.out)
@@ -101,8 +116,9 @@ def run_trial(args):
             conn.close()
             port = choose_port()
             url = f"http://127.0.0.1:{port}"
+            app_name = "af_m2_api_" + schema
             env = dict(os.environ, AGENTFABRIC_DATABASE_URL=scoped,
-                       PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+                       PYTHONPATH=str(Path(__file__).resolve().parents[1]), PGAPPNAME=app_name)
             with (args.out / "api.log").open("w") as log:
                 api = subprocess.Popen([os.sys.executable, "-m", "agentfabric.studio", "serve",
                     "--port", str(port), "--data-dir", directory], env=env,
@@ -135,12 +151,26 @@ def run_trial(args):
                     }
                     env_file = args.out / "environment.json"
                     env_file.write_text(json.dumps(environment, indent=2) + "\n")
-                    run(Namespace(url=url, ingest_token=ingest_token, query_token=reader,
-                        corpus=args.corpus, out=workload, count=args.count, rate=args.rate,
-                        senders=args.senders, queue=args.queue, timeout=args.timeout,
-                        seed=args.seed, query_rate=args.query_rate, query_senders=args.query_senders,
-                        lane=args.lane, ingest_path="/v1/otlp/v1/traces",
-                        query_path="/v1/telemetry/traces/{trace_id}", environment=env_file))
+                    done = threading.Event()
+                    sampler_errors = []
+                    sampler = threading.Thread(target=sample_waits,
+                        args=(db_url, app_name, args.out / "pg_wait_samples.jsonl", done, sampler_errors),
+                        daemon=True) if args.profile else None
+                    if sampler:
+                        sampler.start()
+                    try:
+                        run(Namespace(url=url, ingest_token=ingest_token, query_token=reader,
+                            corpus=args.corpus, out=workload, count=args.count, rate=args.rate,
+                            senders=args.senders, queue=args.queue, timeout=args.timeout,
+                            seed=args.seed, query_rate=args.query_rate, query_senders=args.query_senders,
+                            lane=args.lane, ingest_path="/v1/otlp/v1/traces",
+                            query_path="/v1/telemetry/traces/{trace_id}", environment=env_file))
+                    finally:
+                        done.set()
+                        if sampler:
+                            sampler.join(timeout=5)
+                    if sampler_errors:
+                        raise sampler_errors[0]
                     if args.lane != "query":
                         verify(Namespace(run=workload, corpus=args.corpus, url=url,
                             query_token=reader, timeout=args.timeout,
@@ -190,4 +220,5 @@ if __name__ == "__main__":
     parser.add_argument("--query-rate", type=float, default=0)
     parser.add_argument("--query-senders", type=int, default=4)
     parser.add_argument("--competing-workloads", default="none observed at trial start")
+    parser.add_argument("--profile", action="store_true", help="sample PostgreSQL API wait events; use in separate profiling trials")
     run_trial(parser.parse_args())
