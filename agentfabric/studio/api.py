@@ -35,6 +35,8 @@ from .provider_adapters import STRIPE_BASE, TEST_KEY, StripeTestProvider, load_p
 from . import incidents as inc
 from . import otlp
 from . import connectors as cx
+from . import intel_projection, intelligence
+from . import verification as vf
 from . import telemetry
 from ..connectors.kit import EgressPolicy
 from . import repro
@@ -1033,6 +1035,89 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             conn.execute("DELETE FROM connector_instances WHERE id=? AND workspace_id=?", (connector_id, principal.workspace_id))
             audit(conn, principal, "connector.delete", connector_id)
         return Response(status_code=204)
+
+
+    # ------------------------------------------------------------ intelligence (evidence relationship model)
+    def projected(conn, workspace_id):
+        """Reads never run projection (it is write work and can be large); they report how stale the model is."""
+        return intel_projection.status(conn, workspace_id)
+
+    @app.post("/v1/intelligence/project", response_model=schemas.IntelProjection, tags=["intelligence"])
+    def run_projection(principal=Depends(operator), conn=Depends(get_conn)):
+        """Project pending native observations into the relationship model (bounded; call again while ``complete`` is false).
+        Operator only: this is the one place projection runs, so ordinary reads cannot trigger expensive writes."""
+        return intel_projection.project(conn, principal.workspace_id)
+
+    @app.get("/v1/intelligence/graph", response_model=schemas.IntelGraph, tags=["intelligence"])
+    def intelligence_graph(principal=Depends(reader), conn=Depends(get_conn)):
+        status = projected(conn, principal.workspace_id)
+        return {**intelligence.graph(conn, principal.workspace_id), "projection": status}
+
+    @app.get("/v1/intelligence/traces/{trace_id}/investigation", response_model=schemas.IntelInvestigation, tags=["intelligence"])
+    def intelligence_investigation(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        """Evidence-backed diagnosis of one trace: ranked hypotheses with supporting spans, alternatives, uncertainty and next steps."""
+        projected(conn, principal.workspace_id)
+        result = intelligence.investigate(conn, principal.workspace_id, trace_id.lower())
+        if result is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return result
+
+    @app.get("/v1/intelligence/changes", response_model=schemas.IntelChanges, tags=["intelligence"])
+    def intelligence_changes(service: Optional[str] = Query(None, max_length=128), principal=Depends(reader), conn=Depends(get_conn)):
+        """Detected service version changes with predicted impact (reachability), established impact (measured) and targeted regression cases."""
+        status = projected(conn, principal.workspace_id)
+        return {**intelligence.change_impact(conn, principal.workspace_id, service), "projection": status}
+
+    @app.get("/v1/intelligence/traces/{trace_id}/assurance", response_model=schemas.IntelAssurance, tags=["intelligence"])
+    def intelligence_assurance(trace_id: str, binding: Optional[str] = Query(None, max_length=64),
+                               principal=Depends(reader), conn=Depends(get_conn)):
+        """Observed outcome, evidence completeness, evidence integrity and independently verified outcome, as separate statements.
+        The independent outcome comes only from a recorded read made through an explicit verification binding; this route reads no provider."""
+        try:
+            result = intelligence.assurance(conn, principal.workspace_id, trace_id.lower(), binding_id=binding)
+        except vf.VerificationError as exc:
+            raise ApiError(exc.code, exc.status, exc.message) from None
+        if result is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return result
+
+    @app.get("/v1/intelligence/traces/{trace_id}/verification-evidence", response_model=schemas.IntelVerificationEvidenceList, tags=["intelligence"])
+    def intelligence_verification_evidence(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        # A trace outside the caller's workspace is indistinguishable from one that does not exist: 404, never an empty 200.
+        if conn.execute("SELECT 1 FROM telemetry_traces WHERE workspace_id=? AND trace_id=?", (principal.workspace_id, trace_id.lower())).fetchone() is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return {"items": vf.list_evidence(conn, principal.workspace_id, trace_id.lower())}
+
+    def binding_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except vf.VerificationError as exc:
+            raise ApiError(exc.code, exc.status, exc.message) from None
+
+    @app.get("/v1/intelligence/bindings", response_model=schemas.IntelBindingList, tags=["intelligence"])
+    def list_verification_bindings(principal=Depends(reader), conn=Depends(get_conn)):
+        return {"items": vf.list_bindings(conn, principal.workspace_id)}
+
+    @app.post("/v1/intelligence/bindings", response_model=schemas.IntelBinding, status_code=201, tags=["intelligence"])
+    def create_verification_binding(body: schemas.IntelBindingCreate, principal=Depends(operator), conn=Depends(get_conn)):
+        """Authorize one connector object as the independent source for traces carrying an identifier attribute. Needs a connector
+        that is granted L3 with current authority; the binding stops counting when that authority changes."""
+        result = binding_call(vf.create_binding, conn, principal.workspace_id, principal, body.model_dump())
+        with tx(conn):
+            audit(conn, principal, "verification_binding.create", result["id"], detail={"connector": result["connector_id"], "object": result["object"]})
+        return result
+
+    @app.delete("/v1/intelligence/bindings/{binding_id}", status_code=204, tags=["intelligence"])
+    def delete_verification_binding(binding_id: str, principal=Depends(operator), conn=Depends(get_conn)):
+        binding_call(vf.delete_binding, conn, principal.workspace_id, binding_id)
+        with tx(conn):
+            audit(conn, principal, "verification_binding.delete", binding_id)
+        return Response(status_code=204)
+
+    @app.get("/v1/intelligence/optimization", response_model=schemas.IntelOptimization, tags=["intelligence"])
+    def intelligence_optimization(principal=Depends(reader), conn=Depends(get_conn)):
+        status = projected(conn, principal.workspace_id)
+        return {**intelligence.optimization(conn, principal.workspace_id), "projection": status}
 
     @app.get("/v1/secrets", response_model=schemas.SecretList, tags=["secrets"])
     def list_secrets(principal=Depends(operator), conn=Depends(get_conn)):

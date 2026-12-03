@@ -404,6 +404,48 @@ MIGRATIONS = [
         UNIQUE(workspace_id, connector_id, record_key, record_hash));
     CREATE INDEX connector_observations_cx ON connector_observations(workspace_id, connector_id, seq);
     """,
+    # --- 21: evidence relationship model (renumbered from 20 when M3 took 20; never applied outside tests), projected incrementally from native observations (off the ingest path).
+    """
+    CREATE TABLE intel_checkpoint(
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, projected_seq INTEGER NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id));
+    CREATE TABLE intel_entities(
+        workspace_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, spans INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0, duration_ns_total BIGINT NOT NULL DEFAULT 0,
+        input_tokens BIGINT NOT NULL DEFAULT 0, output_tokens BIGINT NOT NULL DEFAULT 0,
+        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, PRIMARY KEY(workspace_id, kind, name));
+    CREATE TABLE intel_edges(
+        workspace_id TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0, duration_ns_total BIGINT NOT NULL DEFAULT 0,
+        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, sample_trace_id TEXT NOT NULL, PRIMARY KEY(workspace_id, src, dst));
+    CREATE TABLE intel_service_versions(
+        workspace_id TEXT NOT NULL, service TEXT NOT NULL, version TEXT NOT NULL, spans INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+        first_seen_ns BIGINT NOT NULL, last_seen_ns BIGINT NOT NULL DEFAULT 0, PRIMARY KEY(workspace_id, service, version));
+    CREATE TABLE intel_version_traces(
+        workspace_id TEXT NOT NULL, service TEXT NOT NULL, version TEXT NOT NULL, trace_id TEXT NOT NULL, stratum TEXT NOT NULL,
+        failed INTEGER NOT NULL, first_seen_ns BIGINT NOT NULL, PRIMARY KEY(workspace_id, service, version, trace_id));
+    CREATE INDEX intel_version_traces_sv ON intel_version_traces(workspace_id, service, version);
+    CREATE TABLE intel_pending(
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, child_span_id TEXT NOT NULL, parent_span_id TEXT NOT NULL,
+        child_service TEXT NOT NULL, child_error INTEGER NOT NULL, child_duration_ns BIGINT NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id, child_span_id));
+    CREATE INDEX intel_pending_parent ON intel_pending(workspace_id, trace_id, parent_span_id);
+    """,
+    # --- 22: explicit, authorized verification bindings and immutable verification evidence.
+    """
+    CREATE TABLE verification_bindings(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL, connector_id TEXT NOT NULL,
+        connector_name TEXT NOT NULL, object TEXT NOT NULL, id_attribute TEXT NOT NULL, field TEXT NOT NULL, expected TEXT NOT NULL,
+        failure_values TEXT NOT NULL, unknown_values TEXT NOT NULL, connector_fingerprint TEXT NOT NULL, connector_config_revision INTEGER NOT NULL,
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(workspace_id, name));
+    CREATE TABLE verification_evidence(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), trace_id TEXT NOT NULL, trace_watermark INTEGER NOT NULL,
+        binding_id TEXT NOT NULL, connector_id TEXT NOT NULL, connector_fingerprint TEXT NOT NULL, connector_config_revision INTEGER NOT NULL,
+        provider_account TEXT, provider_environment TEXT, object TEXT NOT NULL, identifier TEXT NOT NULL, status TEXT NOT NULL,
+        state_value TEXT, classification TEXT, reason TEXT, observed_at TEXT NOT NULL, plan_id TEXT, step_id TEXT, evidence_hash TEXT NOT NULL);
+    CREATE INDEX verification_evidence_trace ON verification_evidence(workspace_id, trace_id, observed_at);
+    """,
 ]
 
 
