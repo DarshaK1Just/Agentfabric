@@ -421,7 +421,11 @@ MIGRATIONS = [
     CREATE TABLE intel_service_versions(
         workspace_id TEXT NOT NULL, service TEXT NOT NULL, version TEXT NOT NULL, spans INTEGER NOT NULL DEFAULT 0,
         errors INTEGER NOT NULL DEFAULT 0, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
-        first_seen_ns BIGINT NOT NULL, PRIMARY KEY(workspace_id, service, version));
+        first_seen_ns BIGINT NOT NULL, last_seen_ns BIGINT NOT NULL DEFAULT 0, PRIMARY KEY(workspace_id, service, version));
+    CREATE TABLE intel_version_traces(
+        workspace_id TEXT NOT NULL, service TEXT NOT NULL, version TEXT NOT NULL, trace_id TEXT NOT NULL, stratum TEXT NOT NULL,
+        failed INTEGER NOT NULL, first_seen_ns BIGINT NOT NULL, PRIMARY KEY(workspace_id, service, version, trace_id));
+    CREATE INDEX intel_version_traces_sv ON intel_version_traces(workspace_id, service, version);
     CREATE TABLE intel_pending(
         workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, child_span_id TEXT NOT NULL, parent_span_id TEXT NOT NULL,
         child_service TEXT NOT NULL, child_error INTEGER NOT NULL, child_duration_ns BIGINT NOT NULL,
