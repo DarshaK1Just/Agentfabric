@@ -3,11 +3,12 @@
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 import httpx
 
-from benchmarks.open_loop import documents, sha256, source_spans
+from benchmarks.open_loop import documents, sha256, source_spans, summary as latency_summary
 
 
 def verify(args):
@@ -33,8 +34,10 @@ def verify(args):
             expected_by_trace.setdefault(trace_id, {}).setdefault(sid, span)
             offers_by_span.setdefault((trace_id, sid), []).append(index)
     verified = acknowledged_verified = unacknowledged_visible = mismatched = missing = 0
+    readback_latencies = []
     with httpx.Client(base_url=args.url, timeout=args.timeout) as client, out.open("w") as sink:
         for trace_id, expected in expected_by_trace.items():
+            read_started = time.monotonic()
             try:
                 path = args.query_path.format(trace_id=trace_id)
                 headers = {"Authorization": f"Bearer {args.query_token}"}
@@ -100,6 +103,8 @@ def verify(args):
                 missing += len(expected)
                 row = {"trace_id": trace_id, "status": 0,
                        "expected_spans": len(expected), "errors": [type(exc).__name__ + ":" + str(exc)[:100]]}
+            row["readback_ms"] = round((time.monotonic() - read_started) * 1000, 3)
+            readback_latencies.append(row["readback_ms"])
             sink.write(json.dumps(row, separators=(",", ":")) + "\n")
     result = {"acknowledged_requests": sum(x["sent"] and x.get("status") == 200 for x in requests.values()),
               "acknowledged_spans": summary["counts"]["accepted"],
@@ -107,7 +112,9 @@ def verify(args):
               "acknowledged_verified_spans": acknowledged_verified,
               "unacknowledged_visible_spans": unacknowledged_visible,
               "missing_spans": missing,
-              "mismatches": mismatched, "readbacks_sha256": sha256(out)}
+              "mismatches": mismatched,
+              "readback_request": latency_summary(readback_latencies),
+              "readbacks_sha256": sha256(out)}
     (args.run / "verification.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))
 
