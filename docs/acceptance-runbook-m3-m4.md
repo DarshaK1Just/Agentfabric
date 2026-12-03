@@ -9,7 +9,7 @@ throwaway PostgreSQL 16 reachable through `AGENTFABRIC_TEST_DATABASE_URL`, and t
 | 0 | Revision and CI | `gh api repos/DarshaK1Just/Agentfabric/commits/<sha>/check-runs` for each head | every non-CodeRabbit check is `success`; the unittest accounting line reads `unittest accounting OK` for both Studio steps |
 | 1 | CI guard unit tests | `python -m unittest tests.test_ci_check -v` | all pass (a skip or `FAILED` is rejected, a name containing "skipped" is not) |
 | 2 | Core | `python -m unittest discover -s tests` | `OK`, no skips |
-| 3 | Studio on SQLite | `python scripts/check_unittest_result.py <(python -m unittest discover -s studio_tests -t . -v 2>&1) ...` (or run, tee, then check) | `OK`, none skipped, at least 400 tests |
+| 3 | Studio on SQLite | `python -m unittest discover -s studio_tests -t . -v 2>&1 \| tee studio.log; python scripts/check_unittest_result.py studio.log --exit-code ${PIPESTATUS[0]} --min-tests 400` (the CI step) | the checker prints `unittest accounting OK`: exit 0, bare `OK`, none skipped, at least 400 tests |
 | 4 | Studio on PostgreSQL | same with `AGENTFABRIC_STUDIO_TEST_BACKEND=postgres` | same |
 | 5 | Migrations through 23 | `studio_tests.test_native_migration` (SQLite: from 16, from a populated 17, old binary refuses newer) and `studio_tests.test_postgres.PopulatedUpgradeTests` | rows and spans preserved with watermarks, new tables present on both engines, rerun is a no-op |
 | 6 | Encrypted recovery | `studio_tests.test_recovery_m3_m4` and `test_native_migration.BackupRestoreTests` on both backends | observations, invalidations, exchanges, verification evidence, plans, bindings and assurance identical after restore; PostgreSQL backup restores into SQLite |
