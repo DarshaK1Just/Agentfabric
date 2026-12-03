@@ -232,7 +232,7 @@ def pull(conn, workspace_id, instance_id, *, vault, policy, max_items=1000):
     stamp = now_iso()
     with tx(conn):
         conn.execute("UPDATE connector_instances SET exchange_count=exchange_count+?, records_observed=records_observed+?, "
-                     "first_exchange_at=COALESCE(first_exchange_at,?), authenticated_at=CASE WHEN ? THEN ? ELSE authenticated_at END WHERE id=?",
+                     "first_exchange_at=COALESCE(first_exchange_at,?), authenticated_at=CASE WHEN ?=1 THEN ? ELSE authenticated_at END WHERE id=?",
                      (client.requests, total, stamp, 1 if _needs_credential(manifest) else 0, stamp, instance_id))
     out = view(_instance(conn, workspace_id, instance_id), manifest)
     out["pulled"] = total
@@ -253,7 +253,7 @@ def verify_probe(conn, workspace_id, instance_id, *, vault, policy):
     ok = authority["state"] == "verified"
     with tx(conn):
         conn.execute("UPDATE connector_instances SET verified_level=?, verified_at=?, verification_json=?, "
-                     "authenticated_at=CASE WHEN ? THEN ? ELSE authenticated_at END WHERE id=?",
+                     "authenticated_at=CASE WHEN ?=1 THEN ? ELSE authenticated_at END WHERE id=?",
                      ("L3" if ok else None, now_iso() if ok else None, json.dumps(result),
                       1 if ok and _needs_credential(manifest) else 0, now_iso(), instance_id))
     return view(_instance(conn, workspace_id, instance_id), manifest)
