@@ -3966,6 +3966,35 @@
       "IntelAssurance": {
         "additionalProperties": true,
         "properties": {
+          "authority_current": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority Current"
+          },
+          "binding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Id"
+          },
+          "bindings_available": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Bindings Available",
+            "type": "array"
+          },
           "discrepancy": {
             "anyOf": [
               {
@@ -3977,14 +4006,37 @@
             ],
             "title": "Discrepancy"
           },
+          "evidence_completeness": {
+            "additionalProperties": true,
+            "title": "Evidence Completeness",
+            "type": "object"
+          },
           "evidence_integrity": {
             "additionalProperties": true,
             "title": "Evidence Integrity",
             "type": "object"
           },
+          "evidence_stale_for_trace": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Stale For Trace"
+          },
           "expected_value": {
-            "title": "Expected Value",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Value"
           },
           "identifier": {
             "anyOf": [
@@ -4014,8 +4066,15 @@
             "type": "string"
           },
           "object": {
-            "title": "Object",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object"
           },
           "observed_application_outcome": {
             "enum": [
@@ -4026,13 +4085,31 @@
             "title": "Observed Application Outcome",
             "type": "string"
           },
-          "provider": {
-            "title": "Provider",
+          "observed_outcome_reason": {
+            "title": "Observed Outcome Reason",
             "type": "string"
           },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
           "provider_field": {
-            "title": "Provider Field",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Field"
           },
           "provider_value": {
             "anyOf": [
@@ -4078,23 +4155,230 @@
             },
             "title": "Uncertainty",
             "type": "array"
+          },
+          "verification_evidence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Evidence Id"
+          },
+          "verification_observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Observed At"
           }
         },
         "required": [
           "trace_id",
           "observed_application_outcome",
+          "observed_outcome_reason",
+          "evidence_completeness",
           "evidence_integrity",
           "independent_outcome",
-          "provider",
-          "object",
-          "provider_field",
-          "expected_value",
           "repeat_guidance",
+          "bindings_available",
           "uncertainty",
           "read_only",
           "note"
         ],
         "title": "IntelAssurance",
+        "type": "object"
+      },
+      "IntelBinding": {
+        "additionalProperties": true,
+        "properties": {
+          "connector_id": {
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "connector_name": {
+            "title": "Connector Name",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "expected": {
+            "title": "Expected",
+            "type": "string"
+          },
+          "failure_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failure Values",
+            "type": "array"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "id_attribute": {
+            "title": "Id Attribute",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "object": {
+            "title": "Object",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "unknown_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Values",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "connector_id",
+          "connector_name",
+          "object",
+          "id_attribute",
+          "field",
+          "expected",
+          "failure_values",
+          "unknown_values",
+          "created_by",
+          "created_at",
+          "valid",
+          "problems"
+        ],
+        "title": "IntelBinding",
+        "type": "object"
+      },
+      "IntelBindingCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "connector_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "expected": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Expected",
+            "type": "string"
+          },
+          "failure_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Values"
+          },
+          "field": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Field",
+            "type": "string"
+          },
+          "id_attribute": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Id Attribute",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 48,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "object": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$",
+            "title": "Object",
+            "type": "string"
+          },
+          "unknown_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Values"
+          }
+        },
+        "required": [
+          "name",
+          "connector_id",
+          "object",
+          "id_attribute",
+          "field",
+          "expected"
+        ],
+        "title": "IntelBindingCreate",
+        "type": "object"
+      },
+      "IntelBindingList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IntelBinding"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "IntelBindingList",
         "type": "object"
       },
       "IntelChanges": {
@@ -4352,6 +4636,24 @@
           "complete"
         ],
         "title": "IntelProjection",
+        "type": "object"
+      },
+      "IntelVerificationEvidenceList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "IntelVerificationEvidenceList",
         "type": "object"
       },
       "JobAccepted": {
@@ -10290,6 +10592,102 @@
         ]
       }
     },
+    "/v1/intelligence/bindings": {
+      "get": {
+        "operationId": "list_verification_bindings_v1_intelligence_bindings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelBindingList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Verification Bindings",
+        "tags": [
+          "intelligence"
+        ]
+      },
+      "post": {
+        "description": "Authorize one connector object as the independent source for traces carrying an identifier attribute. Needs a connector\nthat is granted L3 with current authority; the binding stops counting when that authority changes.",
+        "operationId": "create_verification_binding_v1_intelligence_bindings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntelBindingCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelBinding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Verification Binding",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/bindings/{binding_id}": {
+      "delete": {
+        "operationId": "delete_verification_binding_v1_intelligence_bindings__binding_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Verification Binding",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
     "/v1/intelligence/changes": {
       "get": {
         "description": "Detected service version changes with predicted impact (reachability), established impact (measured) and targeted regression cases.",
@@ -10407,7 +10805,7 @@
     },
     "/v1/intelligence/traces/{trace_id}/assurance": {
       "get": {
-        "description": "Compare the observed outcome with an independent read-only read-back. Reads only; nothing is repeated or changed.",
+        "description": "Observed outcome, evidence completeness, evidence integrity and independently verified outcome, as separate statements.\nThe independent outcome comes only from a recorded read made through an explicit verification binding; this route reads no provider.",
         "operationId": "intelligence_assurance_v1_intelligence_traces__trace_id__assurance_get",
         "parameters": [
           {
@@ -10421,54 +10819,19 @@
           },
           {
             "in": "query",
-            "name": "provider",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z][a-z0-9_-]{0,47}$",
-              "title": "Provider",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "object",
-            "required": true,
-            "schema": {
-              "pattern": "^[a-z][a-z0-9_]{0,31}$",
-              "title": "Object",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "id_attribute",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "title": "Id Attribute",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "field",
+            "name": "binding",
             "required": false,
             "schema": {
-              "default": "state",
-              "maxLength": 64,
-              "title": "Field",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "expected",
-            "required": false,
-            "schema": {
-              "default": "succeeded",
-              "maxLength": 64,
-              "title": "Expected",
-              "type": "string"
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Binding"
             }
           }
         ],
@@ -10538,6 +10901,48 @@
           }
         },
         "summary": "Intelligence Investigation",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/traces/{trace_id}/verification-evidence": {
+      "get": {
+        "operationId": "intelligence_verification_evidence_v1_intelligence_traces__trace_id__verification_evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelVerificationEvidenceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Verification Evidence",
         "tags": [
           "intelligence"
         ]

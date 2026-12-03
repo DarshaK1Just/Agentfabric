@@ -42,7 +42,8 @@ def is_error(record):
     return telemetry._failure(record) is not None or (code is not None and code >= 400)
 
 
-def load_trace(conn, ws, trace_id, limit=MAX_TRACE_SPANS):
+def load_trace(conn, ws, trace_id, limit=None):
+    limit = limit or MAX_TRACE_SPANS
     rows = conn.execute("SELECT record_json FROM telemetry_spans WHERE workspace_id=? AND trace_id=? ORDER BY ingest_seq LIMIT ?",
                         (ws, trace_id, limit + 1)).fetchall()
     records = [json.loads(r["record_json"]) for r in rows[:limit]]
@@ -417,59 +418,109 @@ def _dig(document, dotted):
     return document
 
 
-def assurance(conn, ws, trace_id, *, providers, provider, obj, id_attribute, field="state", expected="succeeded",
-              failure_values=("failed", "error", "rejected"), unknown_values=("unknown", "pending", "unconfirmed")):
-    """Three separate statements: what the application reported, whether the evidence is intact, what an independent
-    read-only provider says. A provider state that is neither the expected success, a known failure nor a known unknown is
-    reported as its own value, never rounded to success or failure."""
-    spans, _ = load_trace(conn, ws, trace_id, limit=500)
+def trace_completeness(conn, ws, trace_id):
+    """What the stored spans can and cannot say about completeness. Telemetry can show gaps; it can never prove there are none
+    (a sampled or dropped span leaves no trace), so the strongest state is ``no_gaps_observed``, never ``complete``."""
+    spans, truncated = load_trace(conn, ws, trace_id)
+    by_id = {s["span_id"] for s in spans}
+    roots = [s for s in spans if s.get("parent_span_id") is None]
+    missing = sorted({s["parent_span_id"] for s in spans if s.get("parent_span_id") and s["parent_span_id"] not in by_id})
+    reasons = []
+    if truncated:
+        reasons.append("analysis_truncated_at_span_limit")
+    if not roots:
+        reasons.append("no_root_span_observed")
+    if missing:
+        reasons.append("parent_spans_never_observed")
+    return {"spans": spans, "roots": roots, "missing_parents": missing, "truncated": truncated,
+            "state": "gaps_observed" if reasons else "no_gaps_observed", "reasons": reasons,
+            "proven_complete": False}
+
+
+def assurance(conn, ws, trace_id, *, binding_id=None):
+    """Four separate statements about one trace: what the application reported, how complete and intact the evidence is, and what an
+    authorized independent read-back found. The last exists only through an explicit verification binding whose connector authority
+    is current and a recorded verification read; nothing here reads a provider."""
+    from . import verification as vf
+    comp = trace_completeness(conn, ws, trace_id)
+    spans = comp["spans"]
     if not spans:
         return None
     errors = [s for s in spans if is_error(s)]
-    roots = [s for s in spans if s.get("parent_span_id") is None]
-    claim = ("failure_observed" if errors else "success_claimed" if roots else "indeterminate")
-    integrity = telemetry.verify_trace(conn, ws, trace_id)
-    identifier = next((str((s.get("attributes") or {}).get(id_attribute)) for s in roots + spans if (s.get("attributes") or {}).get(id_attribute) not in (None, "")), None)
-    outcome, reason, observed_value, kind = "unverified", None, None, None
-    prov = providers.get(provider)
-    if prov is None:
-        reason = "provider_not_available_to_this_workspace"
-    elif identifier is None:
-        reason = "trace_has_no_identifier_for_the_declared_attribute"
+    if errors:
+        claim, claim_reason = "failure_observed", "an error was observed in the stored spans"
+    elif comp["reasons"]:
+        claim, claim_reason = "indeterminate", "the stored spans have gaps (" + ", ".join(comp["reasons"]) + "), so a success cannot be asserted"
     else:
-        result = prov.get(obj, identifier)
-        if result["status"] == "ok":
-            observed_value = _dig(result["data"], field)
-            text = str(observed_value)
-            kind = ("success" if text == str(expected) else "failure" if text in failure_values
-                    else "unknown" if text in unknown_values else "other")
-            outcome = {"success": "verified_success", "failure": "verified_failure", "unknown": "unconfirmed_at_provider",
-                       "other": "verified_other_state"}[kind]
-        elif result["status"] == "not_found":
-            outcome, kind, reason = "verified_absent", "absent", "provider has no such object"
-        else:
-            reason = result["reason"] or "provider_unavailable"
-    discrepancy = None
+        claim, claim_reason = "success_claimed", "no error and no gaps were observed in the stored spans; this does not prove nothing is missing"
+    integrity = telemetry.verify_trace(conn, ws, trace_id)
+    out = {"trace_id": trace_id, "observed_application_outcome": claim, "observed_outcome_reason": claim_reason,
+           "evidence_completeness": {"state": comp["state"], "reasons": comp["reasons"], "proven_complete": False,
+                                     "spans_analysed": len(spans), "missing_parent_span_ids": comp["missing_parents"][:20]},
+           "evidence_integrity": {"verified": bool(integrity and integrity["integrity_verified"]), "checked_spans": integrity["checked_spans"] if integrity else 0},
+           "independent_outcome": "unverified", "binding_id": binding_id, "provider": None, "object": None, "identifier": None, "provider_field": None,
+           "provider_value": None, "expected_value": None, "reason": None, "discrepancy": None, "repeat_guidance": "unknown", "authority_current": None,
+           "verification_evidence_id": None, "verification_observed_at": None, "evidence_stale_for_trace": None, "bindings_available": [],
+           "uncertainty": [], "read_only": True,
+           "note": "Observed outcome, evidence completeness, evidence integrity and independently verified outcome are four different statements."}
+    attr_values = lambda key: next((str((s.get("attributes") or {}).get(key)) for s in comp["roots"] + spans if (s.get("attributes") or {}).get(key) not in (None, "")), None)
+    out["bindings_available"] = [b["id"] for b in vf.list_bindings(conn, ws) if b["valid"] and attr_values(b["id_attribute"]) is not None]
+    if binding_id is None:
+        out["reason"] = "binding_required"
+        out["uncertainty"].append("No verification binding was named: an independent outcome needs an explicit, authorized binding.")
+        return out
+    row = vf.get_binding_row(conn, ws, binding_id)
+    out.update(provider=row["connector_name"], object=row["object"], provider_field=row["field"], expected_value=row["expected"])
+    problems = vf.binding_problems(conn, ws, row)
+    out["authority_current"] = not problems
+    if problems:
+        out["reason"] = "binding_not_valid"
+        out["uncertainty"].append("The binding's connector authority is not current: " + ", ".join(problems) + ". Verify it again before relying on it.")
+        return out
+    identifier = attr_values(row["id_attribute"])
+    out["identifier"] = identifier
+    if identifier is None:
+        out["reason"] = "trace_has_no_identifier_for_the_binding_attribute"
+        out["uncertainty"].append("The trace carries no value for the binding's identifier attribute.")
+        return out
+    evidence = vf.latest_evidence(conn, ws, trace_id, binding_id)
+    if evidence is None or evidence["identifier"] != identifier:
+        out["reason"] = "no_verification_performed"
+        out["uncertainty"].append("No authorized verification read has been recorded for this trace. See the evidence-gap plan for the read that would resolve it.")
+        return out
+    connector = conn.execute("SELECT * FROM connector_instances WHERE id=? AND workspace_id=?", (row["connector_id"], ws)).fetchone()
+    from . import connectors as cx
+    out["verification_evidence_id"], out["verification_observed_at"] = evidence["id"], evidence["observed_at"]
+    out["evidence_stale_for_trace"] = evidence["trace_watermark"] < (integrity or {}).get("watermark", evidence["trace_watermark"])
+    if not evidence["integrity"]:
+        out["reason"] = "verification_evidence_failed_integrity_check"
+        return out
+    if evidence["connector_fingerprint"] != cx.fingerprint(connector):
+        out["authority_current"] = False
+        out["reason"] = "authority_changed_since_read"
+        out["uncertainty"].append("The connector's configuration changed after this read, so the read no longer counts as verification.")
+        return out
+    kind = evidence["classification"]
+    if evidence["status"] == "unavailable" or kind is None:
+        out["reason"] = evidence["reason"] or "provider_unavailable"
+        out["uncertainty"].append("The last verification read could not obtain the provider's state: " + out["reason"] + ".")
+        return out
+    out["provider_value"] = evidence["state_value"]
+    out["independent_outcome"] = {"success": "verified_success", "failure": "verified_failure", "unknown": "unconfirmed_at_provider",
+                                  "other": "verified_other_state", "absent": "verified_absent"}[kind]
     if claim == "success_claimed":
-        discrepancy = {"failure": "claimed_success_contradicted_by_provider", "absent": "claimed_success_contradicted_by_provider",
-                       "other": "claimed_success_differs_from_provider_state", "unknown": "claimed_success_unconfirmed_at_provider"}.get(kind)
+        out["discrepancy"] = {"failure": "claimed_success_contradicted_by_provider", "absent": "claimed_success_contradicted_by_provider",
+                              "other": "claimed_success_differs_from_provider_state", "unknown": "claimed_success_unconfirmed_at_provider"}.get(kind)
     elif claim == "failure_observed":
-        discrepancy = {"success": "failure_reported_but_effect_present", "unknown": "failure_reported_but_outcome_unconfirmed",
-                       "other": "failure_reported_but_provider_state_differs"}.get(kind)
-    # Never advise a repeat on telemetry alone: only a provider that confirms the effect is absent supports it.
-    guidance = ("provider_confirms_effect_absent" if outcome == "verified_absent"
-                else "do_not_repeat_until_resolved" if outcome in ("verified_success", "unconfirmed_at_provider", "verified_other_state")
-                else "unknown")
-    uncertainty = []
-    if outcome == "unverified":
-        uncertainty.append("No independent verification was possible: " + (reason or "unspecified") + ".")
-    if outcome == "unconfirmed_at_provider":
-        uncertainty.append("The provider cannot say whether the operation happened; repeating it could duplicate the effect.")
-    return {"trace_id": trace_id, "observed_application_outcome": claim, "evidence_integrity": {"verified": bool(integrity and integrity["integrity_verified"]),
-            "checked_spans": integrity["checked_spans"] if integrity else 0}, "independent_outcome": outcome, "provider": provider, "object": obj,
-            "identifier": identifier, "provider_field": field, "provider_value": observed_value, "expected_value": expected, "reason": reason,
-            "discrepancy": discrepancy, "repeat_guidance": guidance, "uncertainty": uncertainty, "read_only": True,
-            "note": "Observed outcome, evidence integrity and independently verified outcome are three different statements."}
+        out["discrepancy"] = {"success": "failure_reported_but_effect_present", "unknown": "failure_reported_but_outcome_unconfirmed",
+                              "other": "failure_reported_but_provider_state_differs"}.get(kind)
+    out["repeat_guidance"] = ("provider_confirms_effect_absent" if kind == "absent"
+                              else "do_not_repeat_until_resolved" if kind in ("success", "unknown", "other") else "unknown")
+    if kind == "unknown":
+        out["uncertainty"].append("The provider cannot say whether the operation happened; repeating it could duplicate the effect.")
+    if claim == "indeterminate":
+        out["uncertainty"].append("The application outcome itself is indeterminate (incomplete evidence); the provider state is reported without a discrepancy verdict.")
+    return out
 
 
 # --------------------------------------------------------------------------- optimization

@@ -1153,20 +1153,64 @@ class IntelChanges(Loose):
 class IntelAssurance(Loose):
     trace_id: str
     observed_application_outcome: Literal["failure_observed", "success_claimed", "indeterminate"]
+    observed_outcome_reason: str
+    evidence_completeness: dict[str, Any]
     evidence_integrity: dict[str, Any]
     independent_outcome: Literal["unverified", "verified_success", "verified_failure", "verified_absent", "unconfirmed_at_provider", "verified_other_state"]
-    provider: str
-    object: str
+    binding_id: Optional[str] = None
+    provider: Optional[str] = None
+    object: Optional[str] = None
     identifier: Optional[str] = None
-    provider_field: str
+    provider_field: Optional[str] = None
     provider_value: Optional[Any] = None
-    expected_value: str
+    expected_value: Optional[str] = None
     reason: Optional[str] = None
     discrepancy: Optional[str] = None
     repeat_guidance: Literal["provider_confirms_effect_absent", "do_not_repeat_until_resolved", "unknown"]
+    authority_current: Optional[bool] = None
+    verification_evidence_id: Optional[str] = None
+    verification_observed_at: Optional[str] = None
+    evidence_stale_for_trace: Optional[bool] = None
+    bindings_available: list[str]
     uncertainty: list[str]
     read_only: Literal[True]
     note: str
+
+
+class IntelBindingCreate(Strict):
+    name: str = Field(min_length=1, max_length=48, pattern=r"^[a-z][a-z0-9_-]{0,47}$")
+    connector_id: str = Field(min_length=1, max_length=64)
+    object: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    id_attribute: str = Field(min_length=1, max_length=128)
+    field: str = Field(min_length=1, max_length=64)
+    expected: str = Field(min_length=1, max_length=64)
+    failure_values: Optional[list[str]] = Field(default=None, max_length=20)
+    unknown_values: Optional[list[str]] = Field(default=None, max_length=20)
+
+
+class IntelBinding(Loose):
+    id: str
+    name: str
+    connector_id: str
+    connector_name: str
+    object: str
+    id_attribute: str
+    field: str
+    expected: str
+    failure_values: list[str]
+    unknown_values: list[str]
+    created_by: str
+    created_at: str
+    valid: bool
+    problems: list[str]
+
+
+class IntelBindingList(Strict):
+    items: list[IntelBinding]
+
+
+class IntelVerificationEvidenceList(Strict):
+    items: list[dict[str, Any]]
 
 
 class IntelOptimization(Loose):
