@@ -88,6 +88,16 @@ class OpenLoopDriverTest(unittest.TestCase):
                 check = json.loads((args.out / "verification.json").read_text())
                 self.assertEqual(check["readback_verified_spans"], 50)
                 self.assertEqual(check["mismatches"], 0)
+                args.out = base / "query_run"
+                args.lane = "query"
+                args.query_rate = 100
+                args.query_senders = 4
+                run(args)
+                query_report = json.loads((args.out / "summary.json").read_text())
+                self.assertEqual(query_report["counts"]["scheduled"], 0)
+                query_rows = [json.loads(line) for line in (args.out / "requests.jsonl").read_text().splitlines()]
+                self.assertEqual(len(query_rows), 50)
+                self.assertTrue(all(row["status"] == 200 for row in query_rows))
         finally:
             server.shutdown()
             server.server_close()
