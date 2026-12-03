@@ -103,6 +103,18 @@ def run(args):
     query_jobs = queue.Queue(maxsize=args.queue)
     stop = object()
     producer_errors = []
+    driver_process = psutil.Process()
+    driver_cpu_before = driver_process.cpu_times()
+    driver_rss_before = driver_process.memory_info().rss
+    driver_peak_rss = [driver_rss_before]
+    monitor_done = threading.Event()
+
+    def sample_driver():
+        while not monitor_done.wait(.05):
+            driver_peak_rss[0] = max(driver_peak_rss[0], driver_process.memory_info().rss)
+
+    monitor = threading.Thread(target=sample_driver, daemon=True)
+    monitor.start()
     start = time.monotonic() + .1
     counts = {"scheduled": 0, "sent": 0, "accepted": 0, "duplicated": 0,
               "rejected": 0, "conflicting": 0, "timed_out": 0, "unsent": 0, "offered_spans": 0}
@@ -214,6 +226,10 @@ def run(args):
                 thread.join()
     if producer_errors:
         raise producer_errors[0]
+    monitor_done.set()
+    monitor.join()
+    driver_cpu_after = driver_process.cpu_times()
+    driver_peak_rss[0] = max(driver_peak_rss[0], driver_process.memory_info().rss)
     elapsed = time.monotonic() - start
     ingest = [row for row in records if row["lane"] == "ingest" and row["sent"]]
     queries = [row for row in records if row["lane"] == "query" and row["sent"]]
@@ -236,7 +252,13 @@ def run(args):
               "host": {"platform": platform.platform(), "cpu_logical": psutil.cpu_count(),
                        "cpu_physical": psutil.cpu_count(logical=False),
                        "ram_bytes": psutil.virtual_memory().total,
-                       "storage": str(args.out.stat().st_dev)},
+                       "storage": str(args.out.stat().st_dev),
+                       "storage_free_bytes": psutil.disk_usage(str(args.out)).free},
+              "driver_resources": {"rss_before_bytes": driver_rss_before,
+                  "rss_peak_bytes": driver_peak_rss[0],
+                  "rss_after_bytes": driver_process.memory_info().rss,
+                  "cpu_seconds": round((driver_cpu_after.user + driver_cpu_after.system) -
+                                       (driver_cpu_before.user + driver_cpu_before.system), 3)},
               "config": {"lane": lane, "rate": args.rate, "senders": args.senders, "queue": args.queue,
                          "query_rate": args.query_rate, "query_senders": args.query_senders,
                          "timeout_s": args.timeout, "count": args.count},

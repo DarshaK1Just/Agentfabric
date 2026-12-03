@@ -15,6 +15,7 @@ from tests.test_open_loop_driver import ReferenceHandler, envelope
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--senders", type=int, default=4)
     parser.add_argument("--rate", type=float, default=100)
     parser.add_argument("--queue", type=int, default=100)
@@ -24,7 +25,7 @@ def main():
         raise FileExistsError(args.out)
     args.out.mkdir(parents=True)
     corpus = args.out / "corpus.jsonl"
-    corpus.write_text("".join(json.dumps(envelope(i)) + "\n" for i in range(100)))
+    corpus.write_text("".join(json.dumps(envelope(i)) + "\n" for i in range(args.count)))
     ReferenceHandler.stored = {}
     server = ThreadingHTTPServer(("127.0.0.1", 0), ReferenceHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -32,7 +33,7 @@ def main():
     try:
         url = f"http://127.0.0.1:{server.server_port}"
         run(Namespace(url=url, ingest_token="reference", query_token="reference",
-            corpus=corpus, out=args.out / "run", count=100, rate=args.rate, senders=args.senders,
+            corpus=corpus, out=args.out / "run", count=args.count, rate=args.rate, senders=args.senders,
             queue=args.queue, timeout=args.timeout, seed=0, query_rate=0, query_senders=0,
             ingest_path="/ingest", query_path="/trace/{trace_id}", environment=None))
         verify(Namespace(run=args.out / "run", corpus=corpus, url=url,
