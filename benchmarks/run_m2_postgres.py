@@ -162,6 +162,7 @@ def run_trial(args):
                         run(Namespace(url=url, ingest_token=ingest_token, query_token=reader,
                             corpus=args.corpus, out=workload, count=args.count, rate=args.rate,
                             senders=args.senders, queue=args.queue, timeout=args.timeout,
+                            max_tail_s=args.max_tail_s,
                             seed=args.seed, query_rate=args.query_rate, query_senders=args.query_senders,
                             lane=args.lane, ingest_path="/v1/otlp/v1/traces",
                             query_path="/v1/telemetry/traces/{trace_id}", environment=env_file))
@@ -215,6 +216,7 @@ if __name__ == "__main__":
     parser.add_argument("--senders", type=int, default=8)
     parser.add_argument("--queue", type=int, default=1000)
     parser.add_argument("--timeout", type=float, default=5)
+    parser.add_argument("--max-tail-s", type=float, default=30)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--lane", choices=("ingest", "query", "mixed"), default="ingest")
     parser.add_argument("--query-rate", type=float, default=0)
