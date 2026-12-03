@@ -95,11 +95,16 @@ def compute(conn, ws, trace_id):
         runnable.append((b, identifier, evidence))
 
     claim_open = not errors  # a success (or an indeterminate outcome) is what needs independent confirmation; a failure is already an observation
-    if not resolved_by_evidence and (claim_open or any(e for _, _, e in runnable)):
+    if not resolved_by_evidence and (claim_open or runnable):
         if runnable:
-            gap = _gap("no_independent_outcome" if all(e is None for _, _, e in runnable) else "unconfirmed_at_provider", ["business_outcome"],
-                       "No authorized independent read-back has established the business outcome" if all(e is None for _, _, e in runnable)
-                       else "The last independent read could not confirm the outcome (unknown or stale state).", ["readonly_provider_read"],
+            first_read = all(e is None for _, _, e in runnable)
+            # A reported failure still needs a read when a usable binding exists: whether the effect happened anyway decides if a retry
+            # would duplicate it. With no usable binding a reported failure raises no gap (nothing could be proposed, and it is already an observation).
+            why = ("A failure was reported but nothing independent shows whether the effect happened anyway; a retry could duplicate it."
+                   if errors and first_read else
+                   "No authorized independent read-back has established the business outcome." if first_read else
+                   "The last independent read could not confirm the outcome (unknown or stale state).")
+            gap = _gap("no_independent_outcome" if first_read else "unconfirmed_at_provider", ["business_outcome"], why, ["readonly_provider_read"],
                        {"trace_id": trace_id})
             gaps.append(gap)
             for b, identifier, _ in runnable:
