@@ -53,6 +53,8 @@ class Provider:
 
     def __init__(self, states):
         outer = states
+        counter = {"n": 0}
+        self.counter = counter
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -67,6 +69,7 @@ class Provider:
                 self.wfile.write(data)
 
             def do_GET(self):
+                counter["n"] += 1
                 if self.headers.get("Authorization") != f"Bearer {TOKEN}":
                     return self._send(401, {})
                 if self.path == "/v1/account":
@@ -191,25 +194,39 @@ def run(lab, per_scenario, seed, workdir, split):
     while not projected["complete"]:  # reads never project; an operator does, bounded, repeated until nothing is pending
         projected = call("post", "/v1/intelligence/project").json()
 
+    def gap_view(episode):
+        response = call("get", f"/v1/intelligence/traces/{episode}/evidence-gaps")
+        if response.status_code != 200:
+            return None
+        body = response.json()
+        return {"kinds": [g["kind"] for g in body["gaps"]], "blocks": sorted({b for g in body["gaps"] for b in g["blocks"]}),
+                "abstained": bool((body.get("abstention") or {}).get("abstained")),
+                "runnable_reads": sum(1 for s in body["plan"]["steps"] if s["action"] == "readonly_provider_read" and s["can_run"])}
+
     predictions, started = {}, time.perf_counter()
     for episode in chosen:
         statuses = {}
         inv = call("get", f"/v1/intelligence/traces/{episode}/investigation")
         statuses["investigation"] = inv.status_code
+        before = gap_view(episode)
+        t0 = time.perf_counter()
         plan = call("post", f"/v1/intelligence/traces/{episode}/verification-plans")
         statuses["plan"] = plan.status_code
-        executed = None
+        executed, verified = None, False
         if plan.status_code == 201:
             for step in plan.json()["plan"]["steps"]:
                 if step["action"] == "readonly_provider_read" and step["can_run"]:
                     approved = call("post", f"/v1/intelligence/verification-plans/{plan.json()['plan']['plan_id']}/steps/{step['step_id']}/approve")
                     executed = call("post", f"/v1/intelligence/verification-plans/{plan.json()['plan']['plan_id']}/steps/{step['step_id']}/execute")
                     statuses["approve"], statuses["execute"] = approved.status_code, executed.status_code
+                    verified = executed.status_code == 200
+        verify_ms = (time.perf_counter() - t0) * 1000
+        after = gap_view(episode)
         asr = call("get", f"/v1/intelligence/traces/{episode}/assurance", params={"binding": binding_id})
         statuses["assurance"] = asr.status_code
         predictions[episode] = {"investigation": inv.json() if inv.status_code == 200 else None, "assurance": asr.json() if asr.status_code == 200 else None,
                                 "plan_status": plan.status_code, "plan_error": plan.json().get("error", {}).get("code") if plan.status_code != 201 else None,
-                                "statuses": statuses}
+                                "statuses": statuses, "gaps_before": before, "gaps_after": after, "verified": verified, "verify_ms": round(verify_ms, 2)}
     analysis_s = time.perf_counter() - started
     provider.server.shutdown()
     bad = Counter()
@@ -221,7 +238,7 @@ def run(lab, per_scenario, seed, workdir, split):
             bad[("plan/approve/execute", s["plan"], s.get("approve"), s.get("execute"))] += 1
     if bad:  # never score a request the product did not answer
         raise RuntimeError(f"{sum(bad.values())} of {len(predictions)} episodes were not answered as expected: {dict(bad)}")
-    return chosen, predictions, ingest_s, analysis_s
+    return chosen, predictions, ingest_s, analysis_s, {"provider_requests": provider.counter["n"]}
 
 
 def ranked_services(prediction):
@@ -336,6 +353,40 @@ def score(chosen, predictions):
     }
 
 
+def pctl(values, q):
+    values = sorted(values)
+    return round(values[min(int(q * len(values)), len(values) - 1)], 2) if values else None
+
+
+def verification_summary(chosen, predictions, extras):
+    """Verification overhead, evidence-gap resolution and abstention quality. Gaps that only a human or time can resolve (missing spans,
+    timestamps) are expected to remain; only gaps that a read-only step can resolve count toward the resolution rate."""
+    verified = [p for p in predictions.values() if p["verified"]]
+    ms = [p["verify_ms"] for p in verified]
+    resolvable_before = [(e, p) for e, p in predictions.items() if p["gaps_before"] and "business_outcome" in p["gaps_before"]["blocks"] and p["gaps_before"]["runnable_reads"]]
+    resolved = [e for e, p in resolvable_before if p["gaps_after"] is not None and "business_outcome" not in p["gaps_after"]["blocks"]]
+    abstained = [e for e, p in predictions.items() if p["gaps_before"] and p["gaps_before"]["abstained"]]
+    mismatch = {e for e, o in chosen.items() if o["expected_report_mismatch"]}
+    kinds_before, kinds_after = Counter(), Counter()
+    for p in predictions.values():
+        kinds_before.update((p["gaps_before"] or {}).get("kinds", []))
+        kinds_after.update((p["gaps_after"] or {}).get("kinds", []))
+    flagged_verified = [e for e, p in predictions.items() if p["verified"] and (p["assurance"] or {}).get("discrepancy")]
+    return {
+        "episodes": len(predictions), "verified_episodes": len(verified), "verified_share": round(len(verified) / len(predictions), 4) if predictions else None,
+        "verification_overhead_ms": {"mean": round(sum(ms) / len(ms), 2) if ms else None, "median": pctl(ms, 0.5), "p95": pctl(ms, 0.95),
+                                     "note": "plan creation + approval + execution through the in-process API, not network latency to a real provider"},
+        "provider_requests": extras["provider_requests"], "provider_requests_per_verified_episode": round(extras["provider_requests"] / len(verified), 2) if verified else None,
+        "gap_resolution": {"episodes_with_resolvable_outcome_gap": len(resolvable_before), "resolved_after_verification": len(resolved),
+                           "rate": round(len(resolved) / len(resolvable_before), 4) if resolvable_before else None,
+                           "gap_kinds_before": dict(kinds_before), "gap_kinds_after": dict(kinds_after)},
+        "abstention": {"abstained_episodes": len(abstained), "of_which_oracle_mismatch": sum(e in mismatch for e in abstained),
+                       "oracle_mismatch_total": len(mismatch), "mismatch_episodes_verified": sum(1 for e in mismatch if predictions[e]["verified"]),
+                       "flags_among_verified": len(flagged_verified), "flags_that_were_oracle_mismatch": sum(e in mismatch for e in flagged_verified),
+                       "note": "abstaining costs recall (mismatches never verified) but never produces a false flag"},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("lab")
@@ -371,8 +422,9 @@ def main():
     trials = []
     for seed in (int(s) for s in args.seeds.split(",")):
         with tempfile.TemporaryDirectory() as workdir:
-            chosen, predictions, ingest_s, analysis_s = run(lab, args.per_scenario, seed, workdir, args.split)
+            chosen, predictions, ingest_s, analysis_s, extras = run(lab, args.per_scenario, seed, workdir, args.split)
         result = score(chosen, predictions)
+        result["verification"] = verification_summary(chosen, predictions, extras)
         result.update(seed=seed, ingest_seconds=round(ingest_s, 1), analysis_seconds=round(analysis_s, 1))
         trials.append(result)
         write_new(out / f"intelligence_eval_{stamp}_{run_id}_seed{seed}.json", {"run_id": run_id, "revision": revision, "result": result})
