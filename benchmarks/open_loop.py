@@ -1,0 +1,244 @@
+"""Bounded, revision-bound OTLP load driver. Synthetic/disposable systems only.
+
+Ingestion and query senders own separate queues and connections. Verification is
+intentionally a separate invocation after traffic stops. JSONL preserves every
+scheduled request, including unsent and failed requests.
+"""
+
+import argparse
+import gzip
+import hashlib
+import json
+import math
+import os
+import platform
+import queue
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import psutil
+
+
+def git_identity():
+    root = Path(__file__).resolve().parents[1]
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root))
+    return {"commit": commit, "dirty": dirty}
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def percentile(values, q):
+    if not values:
+        return None
+    values = sorted(values)
+    pos = (len(values) - 1) * q
+    lo = math.floor(pos)
+    return round(values[lo] + (values[math.ceil(pos)] - values[lo]) * (pos - lo), 3)
+
+
+def summary(values):
+    return {f"p{label}_ms": percentile(values, q) for label, q in
+            (("50", .5), ("95", .95), ("99", .99), ("99_9", .999))} | {
+            "max_ms": round(max(values), 3) if values else None}
+
+
+def source_spans(doc):
+    result = {}
+    for resource in doc["resourceSpans"]:
+        attributes = {item["key"]: next(iter(item["value"].values()))
+                      for item in resource["resource"].get("attributes", [])}
+        for scope in resource["scopeSpans"]:
+            for span in scope["spans"]:
+                result[span["spanId"].lower()] = {
+                    "trace_id": span["traceId"].lower(),
+                    "span_id": span["spanId"].lower(),
+                    "parent_span_id": span.get("parentSpanId", "").lower() or None,
+                    "name": span["name"],
+                    "service_name": attributes.get("service.name", "unknown-service"),
+                    "service_version": attributes.get("service.version"),
+                    "start_ns": str(span["startTimeUnixNano"]),
+                    "end_ns": str(span.get("endTimeUnixNano") or span["startTimeUnixNano"]),
+                    "scope_name": (scope.get("scope") or {}).get("name", ""),
+                }
+    return result
+
+
+def documents(path, count):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt") as stream:
+        for index in range(count):
+            line = stream.readline()
+            if not line:
+                raise ValueError(f"corpus ended at record {index}; requested {count}")
+            yield json.loads(line)
+
+
+def run(args):
+    if not (1 <= args.count <= 100000 and 0 < args.rate <= 10000 and
+            1 <= args.senders <= 128 and 1 <= args.queue <= 100000 and
+            0 < args.timeout <= 60 and 0 <= args.query_rate <= 10000):
+        raise ValueError("count/rate/senders/queue/timeout out of bounded range")
+    if args.out.exists():
+        raise FileExistsError(args.out)
+    args.out.mkdir(parents=True)
+    raw_path = args.out / "requests.jsonl"
+    lock = threading.Lock()
+    records = []  # bounded to 100K for exact tail quantiles; raw file is authoritative
+    jobs = queue.Queue(maxsize=args.queue)
+    query_jobs = queue.Queue(maxsize=args.queue)
+    stop = object()
+    start = time.monotonic() + .1
+    counts = {"scheduled": 0, "sent": 0, "accepted": 0, "duplicated": 0,
+              "rejected": 0, "timed_out": 0, "unsent": 0, "offered_spans": 0}
+
+    def emit(row):
+        with lock:
+            raw.write(json.dumps(row, separators=(",", ":")) + "\n")
+            records.append(row)
+            if row["lane"] == "ingest":
+                counts["sent" if row["sent"] else "unsent"] += 1
+                counts["accepted"] += row.get("accepted", 0)
+                counts["duplicated"] += row.get("duplicated", 0)
+                counts["rejected"] += row.get("rejected", 0)
+                counts["timed_out"] += int(row.get("error") in ("ReadTimeout", "ConnectTimeout", "PoolTimeout"))
+
+    def sender(work, lane):
+        with httpx.Client(base_url=args.url, timeout=args.timeout,
+                          limits=httpx.Limits(max_connections=1, max_keepalive_connections=1)) as client:
+            while True:
+                item = work.get()
+                if item is stop:
+                    work.task_done()
+                    break
+                index, scheduled, body, trace_id, offered = item
+                sent = time.monotonic()
+                try:
+                    if lane == "ingest":
+                        response = client.post(args.ingest_path, content=body,
+                            headers={"Authorization": f"Bearer {args.ingest_token}",
+                                     "Content-Type": "application/json"})
+                    else:
+                        response = client.get(args.query_path.format(trace_id=trace_id),
+                            headers={"Authorization": f"Bearer {args.query_token}"})
+                    status, error = response.status_code, None
+                    accepted = int(response.headers.get("X-AgentFabric-Accepted-Spans", 0))
+                    duplicated = int(response.headers.get("X-AgentFabric-Duplicate-Spans", 0))
+                    rejected = int(response.headers.get("X-AgentFabric-Rejected-Spans", 0))
+                except httpx.RequestError as exc:
+                    status, error, accepted, duplicated, rejected = 0, type(exc).__name__, 0, 0, 0
+                ended = time.monotonic()
+                emit({"lane": lane, "index": index, "trace_id": trace_id,
+                      "offered_spans": offered if lane == "ingest" else 0,
+                      "sent": True, "status": status, "error": error,
+                      "accepted": accepted, "duplicated": duplicated, "rejected": rejected,
+                      "schedule_delay_ms": round((sent - scheduled) * 1000, 3),
+                      "request_ms": round((ended - sent) * 1000, 3),
+                      "scheduled_to_response_ms": round((ended - scheduled) * 1000, 3)})
+                work.task_done()
+
+    threads = [threading.Thread(target=sender, args=(jobs, "ingest"), daemon=True)
+               for _ in range(args.senders)]
+    threads += [threading.Thread(target=sender, args=(query_jobs, "query"), daemon=True)
+                for _ in range(args.query_senders if args.query_rate else 0)]
+    with raw_path.open("w", buffering=1024 * 1024) as raw:
+        for thread in threads:
+            thread.start()
+        query_index = 0
+        known_traces = []
+        try:
+            for index, doc in enumerate(documents(args.corpus, args.count)):
+                scheduled = start + index / args.rate
+                delay = scheduled - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                spans = source_spans(doc)
+                trace_id = next(iter(spans.values()))["trace_id"]
+                body = json.dumps(doc, separators=(",", ":")).encode()
+                counts["scheduled"] += 1
+                counts["offered_spans"] += len(spans)
+                known_traces.append(trace_id)
+                try:
+                    jobs.put_nowait((index, scheduled, body, trace_id, len(spans)))
+                except queue.Full:
+                    emit({"lane": "ingest", "index": index, "trace_id": trace_id,
+                          "offered_spans": len(spans), "sent": False, "error": "driver_queue_full",
+                          "accepted": 0, "duplicated": 0, "rejected": 0})
+                if args.query_rate:
+                    # Independent queue and workers; queries sample already offered traces.
+                    while start + query_index / args.query_rate <= time.monotonic():
+                        qscheduled = start + query_index / args.query_rate
+                        qtrace = known_traces[query_index % len(known_traces)]
+                        try:
+                            query_jobs.put_nowait((query_index, qscheduled, None, qtrace, 0))
+                        except queue.Full:
+                            emit({"lane": "query", "index": query_index, "trace_id": qtrace,
+                                  "sent": False, "error": "driver_queue_full"})
+                        query_index += 1
+        finally:
+            for _ in range(args.senders):
+                jobs.put(stop)
+            for _ in range(args.query_senders if args.query_rate else 0):
+                query_jobs.put(stop)
+            jobs.join()
+            query_jobs.join()
+            for thread in threads:
+                thread.join()
+    elapsed = time.monotonic() - start
+    ingest = [row for row in records if row["lane"] == "ingest" and row["sent"]]
+    queries = [row for row in records if row["lane"] == "query" and row["sent"]]
+    environment = json.loads(args.environment.read_text()) if getattr(args, "environment", None) else {}
+    report = {"schema": "agentfabric.open-loop/1", "source": git_identity(),
+              "dataset_sha256": sha256(args.corpus), "dataset": str(args.corpus),
+              "seed": args.seed, "url": args.url, "ingest_path": args.ingest_path,
+              "environment": environment,
+              "qualification": "PROVISIONAL" if environment else "DRIVER_VALIDATION_ONLY",
+              "host": {"platform": platform.platform(), "cpu_logical": psutil.cpu_count(),
+                       "cpu_physical": psutil.cpu_count(logical=False),
+                       "ram_bytes": psutil.virtual_memory().total,
+                       "storage": str(args.out.stat().st_dev)},
+              "config": {"rate": args.rate, "senders": args.senders, "queue": args.queue,
+                         "query_rate": args.query_rate, "query_senders": args.query_senders,
+                         "timeout_s": args.timeout, "count": args.count},
+              "elapsed_s": round(elapsed, 3), "counts": counts,
+              "ingest_request": summary([x["request_ms"] for x in ingest]),
+              "ingest_schedule_delay": summary([x["schedule_delay_ms"] for x in ingest]),
+              "query_request": summary([x["request_ms"] for x in queries]),
+              "query_schedule_delay": summary([x["schedule_delay_ms"] for x in queries]),
+              "raw_sha256": sha256(raw_path)}
+    (args.out / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({"counts": counts, "ingest_request": report["ingest_request"],
+                      "ingest_schedule_delay": report["ingest_schedule_delay"]}))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True, help="authorized local disposable API")
+    parser.add_argument("--ingest-token-env", default="AF_BENCH_INGEST_TOKEN")
+    parser.add_argument("--query-token-env", default="AF_BENCH_QUERY_TOKEN")
+    parser.add_argument("--environment", type=Path, help="JSON with DB, durability, workers, pools, limits, competing workloads")
+    parser.add_argument("--corpus", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--rate", type=float, default=20)
+    parser.add_argument("--senders", type=int, default=8)
+    parser.add_argument("--queue", type=int, default=1000)
+    parser.add_argument("--timeout", type=float, default=5)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--query-rate", type=float, default=0)
+    parser.add_argument("--query-senders", type=int, default=4)
+    parser.add_argument("--ingest-path", default="/v1/otlp/v1/traces")
+    parser.add_argument("--query-path", default="/v1/telemetry/traces/{trace_id}")
+    args = parser.parse_args()
+    args.ingest_token = os.environ[args.ingest_token_env]
+    args.query_token = os.environ.get(args.query_token_env, "")
+    run(args)
