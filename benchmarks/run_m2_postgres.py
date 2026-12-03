@@ -105,7 +105,7 @@ def run_trial(args):
         db_settings = settings_snapshot(admin)
         if db_settings["fsync"] != "on" or db_settings["synchronous_commit"] == "off":
             raise ValueError("durability settings do not qualify for this runner")
-        wal_before = admin.execute("SELECT wal_bytes FROM pg_stat_wal").fetchone()[0]
+        wal_before = int(admin.execute("SELECT wal_bytes FROM pg_stat_wal").fetchone()[0])
         admin.execute(f"CREATE SCHEMA {schema}")
     scoped = scoped_url(db_url, schema)
     api = None
@@ -180,11 +180,11 @@ def run_trial(args):
                             query_token=reader, timeout=args.timeout,
                             query_path="/v1/telemetry/traces/{trace_id}"))
                     with psycopg.connect(scoped, autocommit=True) as stats:
-                        schema_bytes = stats.execute("SELECT COALESCE(SUM(pg_total_relation_size(c.oid)),0) "
+                        schema_bytes = int(stats.execute("SELECT COALESCE(SUM(pg_total_relation_size(c.oid)),0) "
                             "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-                            "WHERE n.nspname=current_schema()").fetchone()[0]
-                        stored_spans = stats.execute("SELECT COUNT(*) FROM telemetry_spans").fetchone()[0]
-                        wal_after = stats.execute("SELECT wal_bytes FROM pg_stat_wal").fetchone()[0]
+                            "WHERE n.nspname=current_schema()").fetchone()[0])
+                        stored_spans = int(stats.execute("SELECT COUNT(*) FROM telemetry_spans").fetchone()[0])
+                        wal_after = int(stats.execute("SELECT wal_bytes FROM pg_stat_wal").fetchone()[0])
                     process = psutil.Process(api.pid)
                     resource = {"schema_bytes": schema_bytes, "stored_spans": stored_spans,
                                 "wal_bytes_delta_host": wal_after - wal_before,
