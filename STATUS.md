@@ -14,9 +14,9 @@ reviewed. **No test, benchmark, server, worker or database container is running 
 | Evidence-gap vertical slice | interface only | `56e8b16`, later commits on `claude/m4-evidence-gaps` (migration 23) |
 
 ## Verification (CI on GitHub's runners; nothing was executed on the benchmark host)
-Heads: M3 `f6a7654`, M4 `a2cb0f6`, evidence gaps `1a8ff9f`. All checks green on each (verify 3.11/3.12/3.13, image, studio 3.11/3.12), read from the
+Code verified at: M3 `f6a7654`, M4 `a2cb0f6`, evidence gaps `5db980d` (later commits on that branch are documentation only; the pull request head is authoritative). All checks green on each (verify 3.11/3.12/3.13, image, studio 3.11/3.12), read from the
 unittest summary by `scripts/check_unittest_result.py` (exit 0, bare `OK`, none skipped, at least 400 tests). On the evidence-gap head: core 166 tests;
-Studio 517 on SQLite and 517 on PostgreSQL 16. That run exercised, on both engines: migrations through 23, the populated-schema upgrade (PostgreSQL
+Studio 517 on SQLite and 517 on PostgreSQL 16, preceded by the end-to-end demonstration (`examples/unified_reliability_demo.py`, 2.1 s) which passed all its assertions. That run exercised, on both engines: migrations through 23, the populated-schema upgrade (PostgreSQL
 test from versions 16-22; SQLite from 16, populated 17 and older), encrypted recovery of observations, invalidations, verification evidence, plans and
 bindings, projection concurrency, connector authority changes, durable ingestion with resume, incomplete evidence and approval-gated planning, and the
 tenant-isolation sweep.
@@ -25,9 +25,17 @@ CI history worth keeping: the first M3 run failed only because the old grep guar
 M4 run failed on a real gap (verification-evidence answered 200 for another tenant's trace; fixed in `d286b69`); the first PostgreSQL run in CI failed on
 three of my tests calling `commit()` on the autocommit test connection (fixed). No assertion was weakened.
 
-**Not verified:** nothing has run on the benchmark host or locally since the window opened; the unified demonstration is run for the first time by CI on the
-evidence-gap branch (result below once read); the development-split evaluation has not run (needs the Lab data and the host) and its harness has never
-executed; no independent review.
+**Demonstration result (CI, `5db980d`):** connect (health check reported as reachability only, not integration) -> observe (42 order records stored, repeat
+pull stored none twice, observation conferred no authority) -> verification authority established from the provider's own account and explicitly bound ->
+diagnose (failing payments service named, class `tool_or_provider_failure`, medium rule-based strength, cause not asserted) -> missing evidence (success
+claimed, business outcome unestablished, read-only step proposed) -> approve then execute (execution without approval refused) -> outcome established (the
+application claimed success, the independent read found `pending_review`; a reported failure whose charge had gone through was flagged and a retry advised
+against; an incomplete trace was never a success) -> change impact (`regression_signal`, sequential before/after, 0 of 35 traces failing before and 18 of 38
+after, labelled observational, experimental impact `none_linked`). The product sent no write to the business service. The business system is a local test
+double, so this shows the mechanism, not integration with a real provider.
+
+**Not verified:** nothing has run on the benchmark host or locally since the window opened; the development-split evaluation has not run (needs the Lab
+data and the host) and its harness has never executed; no held-out test; no independent review.
 
 ## Measured and preserved (synthetic Lab, unchanged by this round)
 Root-cause service top-1 100% **equal to the trivial baseline, not an advantage**; failure-category top-1 about 64.5%; telemetry-invisible

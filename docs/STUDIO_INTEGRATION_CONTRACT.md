@@ -63,5 +63,5 @@ only on these unmerged branches and have never been applied outside tests; 21 wa
 
 ## Verification state
 CI is green on the heads below (core, Studio on SQLite and on PostgreSQL 16, OpenAPI contract current, image build). The host has not been used. Not
-yet done: the development-split evaluation, any held-out test, independent acceptance. Heads at this checkpoint: M3 `f6a7654`, M4 `a2cb0f6`,
-evidence gaps `1a8ff9f` (or its successors if CI-driven fixes follow; the pull request head is authoritative).
+yet done: the development-split evaluation, any held-out test, independent acceptance. Code verified at: M3 `f6a7654`, M4 `a2cb0f6`, evidence gaps
+`5db980d` (the end-to-end demonstration also passes there); later commits are documentation only and the pull request head is authoritative.
