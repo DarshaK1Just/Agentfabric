@@ -35,7 +35,7 @@ def database_at(version):
 @studio_required
 class UpgradeTests(unittest.TestCase):
     def test_migration_17_is_unchanged_so_databases_already_at_17_are_not_rewritten(self):
-        self.assertEqual(len(db.MIGRATIONS), 18)
+        self.assertGreaterEqual(len(db.MIGRATIONS), 18)
         sql = db.MIGRATIONS[16]
         for table in V17_TABLES:
             self.assertIn(f"CREATE TABLE {table}(", sql)
@@ -48,10 +48,15 @@ class UpgradeTests(unittest.TestCase):
         conn.execute("INSERT INTO workspaces(id,name,created_at) VALUES ('ws_keep','keep','2026-01-01T00:00:00Z')")
         conn.commit()
         before = tables(conn)
-        self.assertEqual(db.migrate(conn), 18)
-        self.assertEqual(tables(conn) - before, V17_TABLES | V18_TABLES)
+        latest = len(db.MIGRATIONS)
+        fresh = database_at(latest)
+        expected = tables(fresh) - before  # every table a fresh latest database has beyond schema 16
+        fresh.close()
+        self.assertTrue((V17_TABLES | V18_TABLES) <= expected)
+        self.assertEqual(db.migrate(conn), latest)
+        self.assertEqual(tables(conn) - before, expected)
         self.assertEqual(conn.execute("SELECT name FROM workspaces WHERE id='ws_keep'").fetchone()[0], "keep")
-        self.assertEqual(db.migrate(conn), 18)
+        self.assertEqual(db.migrate(conn), latest)
         conn.close()
 
     def test_existing_17_database_with_spans_is_backfilled_deterministically(self):
@@ -65,7 +70,7 @@ class UpgradeTests(unittest.TestCase):
             conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at) "
                          "VALUES ('ws_a',?,?,'{}','h',?)", (trace, span_id, received))
         conn.commit()
-        self.assertEqual(db.migrate(conn), 18)
+        self.assertEqual(db.migrate(conn), len(db.MIGRATIONS))
         got = conn.execute("SELECT trace_id,span_id,ingest_seq FROM telemetry_spans ORDER BY trace_id,ingest_seq").fetchall()
         self.assertEqual([tuple(r) for r in got], [("t1", "cc", 1), ("t1", "aa", 2), ("t1", "bb", 3), ("t2", "aa", 1)])
         marks = {r[0]: r[1] for r in conn.execute("SELECT trace_id,ingest_seq FROM telemetry_traces").fetchall()}
