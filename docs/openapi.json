@@ -3759,6 +3759,389 @@
         "title": "IngestResult",
         "type": "object"
       },
+      "IntelAssurance": {
+        "additionalProperties": true,
+        "properties": {
+          "discrepancy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "claimed_success_contradicted_by_provider",
+                  "failure_reported_but_effect_present"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discrepancy"
+          },
+          "evidence_integrity": {
+            "additionalProperties": true,
+            "title": "Evidence Integrity",
+            "type": "object"
+          },
+          "expected_value": {
+            "title": "Expected Value",
+            "type": "string"
+          },
+          "identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identifier"
+          },
+          "independent_outcome": {
+            "enum": [
+              "unverified",
+              "verified_success",
+              "verified_failure",
+              "verified_absent"
+            ],
+            "title": "Independent Outcome",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "object": {
+            "title": "Object",
+            "type": "string"
+          },
+          "observed_application_outcome": {
+            "enum": [
+              "failure_observed",
+              "success_claimed",
+              "indeterminate"
+            ],
+            "title": "Observed Application Outcome",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "provider_field": {
+            "title": "Provider Field",
+            "type": "string"
+          },
+          "provider_value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Value"
+          },
+          "read_only": {
+            "const": true,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "uncertainty": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncertainty",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trace_id",
+          "observed_application_outcome",
+          "evidence_integrity",
+          "independent_outcome",
+          "provider",
+          "object",
+          "provider_field",
+          "expected_value",
+          "uncertainty",
+          "read_only",
+          "note"
+        ],
+        "title": "IntelAssurance",
+        "type": "object"
+      },
+      "IntelChanges": {
+        "additionalProperties": true,
+        "properties": {
+          "changes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/IntelProjection"
+          }
+        },
+        "required": [
+          "changes",
+          "note",
+          "projection"
+        ],
+        "title": "IntelChanges",
+        "type": "object"
+      },
+      "IntelGraph": {
+        "additionalProperties": true,
+        "properties": {
+          "edges": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "entities": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/IntelProjection"
+          },
+          "service_versions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Service Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entities",
+          "edges",
+          "service_versions",
+          "note",
+          "projection"
+        ],
+        "title": "IntelGraph",
+        "type": "object"
+      },
+      "IntelInvestigation": {
+        "additionalProperties": true,
+        "properties": {
+          "business_outcome": {
+            "const": "unverified",
+            "title": "Business Outcome",
+            "type": "string"
+          },
+          "cause": {
+            "const": "not_established",
+            "title": "Cause",
+            "type": "string"
+          },
+          "contradictions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Contradictions",
+            "type": "array"
+          },
+          "error_origins": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Error Origins",
+            "type": "array"
+          },
+          "evidence_class": {
+            "const": "telemetry_observation",
+            "title": "Evidence Class",
+            "type": "string"
+          },
+          "hypotheses": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Hypotheses",
+            "type": "array"
+          },
+          "linked_executions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Linked Executions",
+            "type": "array"
+          },
+          "linked_telemetry_incidents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Linked Telemetry Incidents",
+            "type": "array"
+          },
+          "missing_telemetry": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Missing Telemetry",
+            "type": "array"
+          },
+          "next_steps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Next Steps",
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "span_count": {
+            "title": "Span Count",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "uncertainty": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncertainty",
+            "type": "array"
+          },
+          "verdict": {
+            "enum": [
+              "failure_observed",
+              "incomplete_telemetry",
+              "no_failure_observed"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "evidence_class",
+          "verdict",
+          "business_outcome",
+          "span_count",
+          "services",
+          "error_origins",
+          "hypotheses",
+          "contradictions",
+          "missing_telemetry",
+          "uncertainty",
+          "linked_telemetry_incidents",
+          "linked_executions",
+          "next_steps",
+          "cause"
+        ],
+        "title": "IntelInvestigation",
+        "type": "object"
+      },
+      "IntelOptimization": {
+        "additionalProperties": true,
+        "properties": {
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/IntelProjection"
+          },
+          "recommendations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "traces_sampled": {
+            "title": "Traces Sampled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recommendations",
+          "traces_sampled",
+          "note",
+          "projection"
+        ],
+        "title": "IntelOptimization",
+        "type": "object"
+      },
+      "IntelProjection": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "projected_spans": {
+            "title": "Projected Spans",
+            "type": "integer"
+          },
+          "projected_traces": {
+            "title": "Projected Traces",
+            "type": "integer"
+          },
+          "traces_remaining": {
+            "title": "Traces Remaining",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projected_spans",
+          "projected_traces",
+          "traces_remaining",
+          "complete"
+        ],
+        "title": "IntelProjection",
+        "type": "object"
+      },
       "JobAccepted": {
         "properties": {
           "attempts": {
@@ -9491,6 +9874,259 @@
         "summary": "Ingest",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/v1/intelligence/changes": {
+      "get": {
+        "description": "Detected service version changes with predicted impact (reachability), established impact (measured) and targeted regression cases.",
+        "operationId": "intelligence_changes_v1_intelligence_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Changes",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/graph": {
+      "get": {
+        "operationId": "intelligence_graph_v1_intelligence_graph_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelGraph"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Intelligence Graph",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/optimization": {
+      "get": {
+        "operationId": "intelligence_optimization_v1_intelligence_optimization_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelOptimization"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Intelligence Optimization",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/project": {
+      "post": {
+        "description": "Project pending native observations into the relationship model. Reads below do this first, bounded.",
+        "operationId": "run_projection_v1_intelligence_project_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelProjection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Projection",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/traces/{trace_id}/assurance": {
+      "get": {
+        "description": "Compare the observed outcome with an independent read-only read-back. Reads only; nothing is repeated or changed.",
+        "operationId": "intelligence_assurance_v1_intelligence_traces__trace_id__assurance_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9_-]{0,47}$",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "object",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "title": "Object",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id_attribute",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "title": "Id Attribute",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "field",
+            "required": false,
+            "schema": {
+              "default": "state",
+              "maxLength": 64,
+              "title": "Field",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected",
+            "required": false,
+            "schema": {
+              "default": "succeeded",
+              "maxLength": 64,
+              "title": "Expected",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelAssurance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Assurance",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/v1/intelligence/traces/{trace_id}/investigation": {
+      "get": {
+        "description": "Evidence-backed diagnosis of one trace: ranked hypotheses with supporting spans, alternatives, uncertainty and next steps.",
+        "operationId": "intelligence_investigation_v1_intelligence_traces__trace_id__investigation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelInvestigation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Intelligence Investigation",
+        "tags": [
+          "intelligence"
         ]
       }
     },

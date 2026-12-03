@@ -35,6 +35,7 @@ from .provider_adapters import STRIPE_BASE, TEST_KEY, StripeTestProvider, load_p
 from . import incidents as inc
 from . import otlp
 from . import connectors as cx
+from . import intel_projection, intelligence
 from . import telemetry
 from ..connectors.kit import EgressPolicy
 from . import repro
@@ -1009,6 +1010,53 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             conn.execute("DELETE FROM connector_instances WHERE id=? AND workspace_id=?", (connector_id, principal.workspace_id))
             audit(conn, principal, "connector.delete", connector_id)
         return Response(status_code=204)
+
+
+    # ------------------------------------------------------------ intelligence (evidence relationship model)
+    def projected(conn, workspace_id):
+        return intel_projection.project(conn, workspace_id)
+
+    @app.post("/v1/intelligence/project", response_model=schemas.IntelProjection, tags=["intelligence"])
+    def run_projection(principal=Depends(operator), conn=Depends(get_conn)):
+        """Project pending native observations into the relationship model. Reads below do this first, bounded."""
+        return projected(conn, principal.workspace_id)
+
+    @app.get("/v1/intelligence/graph", response_model=schemas.IntelGraph, tags=["intelligence"])
+    def intelligence_graph(principal=Depends(reader), conn=Depends(get_conn)):
+        status = projected(conn, principal.workspace_id)
+        return {**intelligence.graph(conn, principal.workspace_id), "projection": status}
+
+    @app.get("/v1/intelligence/traces/{trace_id}/investigation", response_model=schemas.IntelInvestigation, tags=["intelligence"])
+    def intelligence_investigation(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        """Evidence-backed diagnosis of one trace: ranked hypotheses with supporting spans, alternatives, uncertainty and next steps."""
+        projected(conn, principal.workspace_id)
+        result = intelligence.investigate(conn, principal.workspace_id, trace_id.lower())
+        if result is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return result
+
+    @app.get("/v1/intelligence/changes", response_model=schemas.IntelChanges, tags=["intelligence"])
+    def intelligence_changes(service: Optional[str] = Query(None, max_length=128), principal=Depends(reader), conn=Depends(get_conn)):
+        """Detected service version changes with predicted impact (reachability), established impact (measured) and targeted regression cases."""
+        status = projected(conn, principal.workspace_id)
+        return {**intelligence.change_impact(conn, principal.workspace_id, service), "projection": status}
+
+    @app.get("/v1/intelligence/traces/{trace_id}/assurance", response_model=schemas.IntelAssurance, tags=["intelligence"])
+    def intelligence_assurance(trace_id: str, provider: str = Query(..., pattern="^[a-z][a-z0-9_-]{0,47}$"),
+                               object: str = Query(..., pattern="^[a-z][a-z0-9_]{0,31}$"), id_attribute: str = Query(..., max_length=128),
+                               field: str = Query("state", max_length=64), expected: str = Query("succeeded", max_length=64),
+                               principal=Depends(reader), conn=Depends(get_conn)):
+        """Compare the observed outcome with an independent read-only read-back. Reads only; nothing is repeated or changed."""
+        result = intelligence.assurance(conn, principal.workspace_id, trace_id.lower(), providers=workspace_providers(conn, principal.workspace_id),
+                                        provider=provider, obj=object, id_attribute=id_attribute, field=field, expected=expected)
+        if result is None:
+            raise ApiError("not_found", 404, "Trace not found")
+        return result
+
+    @app.get("/v1/intelligence/optimization", response_model=schemas.IntelOptimization, tags=["intelligence"])
+    def intelligence_optimization(principal=Depends(reader), conn=Depends(get_conn)):
+        status = projected(conn, principal.workspace_id)
+        return {**intelligence.optimization(conn, principal.workspace_id), "projection": status}
 
     @app.get("/v1/secrets", response_model=schemas.SecretList, tags=["secrets"])
     def list_secrets(principal=Depends(operator), conn=Depends(get_conn)):
