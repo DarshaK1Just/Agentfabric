@@ -37,9 +37,18 @@ class ReferenceHandler(BaseHTTPRequestHandler):
         span = doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
         time.sleep(.02)
         with self.guard:
-            self.stored.setdefault(span["traceId"], []).append(span)
+            existing = next((item for item in self.stored.get(span["traceId"], [])
+                             if item["spanId"] == span["spanId"]), None)
+            if existing is None:
+                self.stored.setdefault(span["traceId"], []).append(span)
+            accepted = int(existing is None)
+            duplicate = int(existing == span) if existing is not None else 0
+            conflicting = int(existing is not None and existing != span)
         self.send_response(200)
-        self.send_header("X-AgentFabric-Accepted-Spans", "1")
+        self.send_header("X-AgentFabric-Accepted-Spans", str(accepted))
+        self.send_header("X-AgentFabric-Duplicate-Spans", str(duplicate))
+        self.send_header("X-AgentFabric-Rejected-Spans", str(conflicting))
+        self.send_header("X-AgentFabric-Conflicting-Spans", str(conflicting))
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -140,6 +149,38 @@ class OpenLoopDriverTest(unittest.TestCase):
                 rows = (base / "run" / "readbacks.jsonl").read_text().splitlines()
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(json.loads(rows[0])["pages"], 2)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_duplicate_and_conflicting_offers_are_counted(self):
+        ReferenceHandler.stored = {}
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ReferenceHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                base = Path(temp)
+                first = envelope(0)
+                duplicate = json.loads(json.dumps(first))
+                conflict = json.loads(json.dumps(first))
+                conflict["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["name"] = "different"
+                corpus = base / "corpus.jsonl"
+                corpus.write_text("".join(json.dumps(doc) + "\n" for doc in (first, duplicate, conflict)))
+                url = f"http://127.0.0.1:{server.server_port}"
+                run(Namespace(url=url, ingest_token="local", query_token="local",
+                    corpus=corpus, out=base / "run", count=3, rate=10, senders=1,
+                    queue=3, timeout=2, seed=0, query_rate=0, query_senders=0,
+                    ingest_path="/ingest", query_path="/trace/{trace_id}", environment=None))
+                counts = json.loads((base / "run" / "summary.json").read_text())["counts"]
+                self.assertEqual((counts["accepted"], counts["duplicated"], counts["rejected"], counts["conflicting"]),
+                                 (1, 1, 1, 1))
+                verify(Namespace(run=base / "run", corpus=corpus, url=url,
+                    query_token="local", timeout=2, query_path="/trace/{trace_id}"))
+                result = json.loads((base / "run" / "verification.json").read_text())
+                self.assertEqual(result["readback_verified_spans"], 1)
+                self.assertEqual(result["mismatches"], 0)
         finally:
             server.shutdown()
             server.server_close()
