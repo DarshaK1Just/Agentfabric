@@ -91,6 +91,8 @@ def run(args):
     lane = getattr(args, "lane", "ingest")
     if lane not in ("ingest", "query", "mixed") or (lane != "ingest" and args.query_rate <= 0):
         raise ValueError("query and mixed lanes require positive query rate")
+    if lane != "ingest" and not 1 <= args.query_senders <= 128:
+        raise ValueError("query and mixed lanes require 1..128 query senders")
     if args.out.exists():
         raise FileExistsError(args.out)
     args.out.mkdir(parents=True)
@@ -100,6 +102,7 @@ def run(args):
     jobs = queue.Queue(maxsize=args.queue)
     query_jobs = queue.Queue(maxsize=args.queue)
     stop = object()
+    producer_errors = []
     start = time.monotonic() + .1
     counts = {"scheduled": 0, "sent": 0, "accepted": 0, "duplicated": 0,
               "rejected": 0, "timed_out": 0, "unsent": 0, "offered_spans": 0}
@@ -157,17 +160,20 @@ def run(args):
                 for _ in range(query_workers)]
 
     def produce_queries():
-        for index, doc in enumerate(documents(args.corpus, args.count)):
-            scheduled = start + index / args.query_rate
-            delay = scheduled - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-            trace_id = next(iter(source_spans(doc).values()))["trace_id"]
-            try:
-                query_jobs.put_nowait((index, scheduled, None, trace_id, 0))
-            except queue.Full:
-                emit({"lane": "query", "index": index, "trace_id": trace_id,
-                      "sent": False, "error": "driver_queue_full"})
+        try:
+            for index, doc in enumerate(documents(args.corpus, args.count)):
+                scheduled = start + index / args.query_rate
+                delay = scheduled - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                trace_id = next(iter(source_spans(doc).values()))["trace_id"]
+                try:
+                    query_jobs.put_nowait((index, scheduled, None, trace_id, 0))
+                except queue.Full:
+                    emit({"lane": "query", "index": index, "trace_id": trace_id,
+                          "sent": False, "error": "driver_queue_full"})
+        except Exception as exc:
+            producer_errors.append(exc)
 
     with raw_path.open("w", buffering=1024 * 1024) as raw:
         for thread in threads:
@@ -203,6 +209,8 @@ def run(args):
             query_jobs.join()
             for thread in threads:
                 thread.join()
+    if producer_errors:
+        raise producer_errors[0]
     elapsed = time.monotonic() - start
     ingest = [row for row in records if row["lane"] == "ingest" and row["sent"]]
     queries = [row for row in records if row["lane"] == "query" and row["sent"]]
