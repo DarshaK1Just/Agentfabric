@@ -42,9 +42,9 @@ def _bump_entity(conn, ws, kind, name, record, failed, now):
     attrs = record.get("attributes") or {}
     conn.execute(
         "INSERT INTO intel_entities(workspace_id,kind,name,spans,errors,duration_ns_total,input_tokens,output_tokens,first_seen,last_seen) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,kind,name) DO UPDATE SET spans=spans+1, errors=errors+excluded.errors, "
-        "duration_ns_total=duration_ns_total+excluded.duration_ns_total, input_tokens=input_tokens+excluded.input_tokens, "
-        "output_tokens=output_tokens+excluded.output_tokens, last_seen=excluded.last_seen",
+        "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,kind,name) DO UPDATE SET spans=intel_entities.spans+1, errors=intel_entities.errors+excluded.errors, "
+        "duration_ns_total=intel_entities.duration_ns_total+excluded.duration_ns_total, input_tokens=intel_entities.input_tokens+excluded.input_tokens, "
+        "output_tokens=intel_entities.output_tokens+excluded.output_tokens, last_seen=excluded.last_seen",
         (ws, kind, name, 1, int(failed), duration(record), number(attrs.get("gen_ai.usage.input_tokens")) if kind == "model" else 0,
          number(attrs.get("gen_ai.usage.output_tokens")) if kind == "model" else 0, now, now))
 
@@ -52,8 +52,8 @@ def _bump_entity(conn, ws, kind, name, record, failed, now):
 def _bump_edge(conn, ws, src, dst, failed, dur, trace_id, now):
     conn.execute(
         "INSERT INTO intel_edges(workspace_id,src,dst,calls,errors,duration_ns_total,first_seen,last_seen,sample_trace_id) "
-        "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,src,dst) DO UPDATE SET calls=calls+1, errors=errors+excluded.errors, "
-        "duration_ns_total=duration_ns_total+excluded.duration_ns_total, last_seen=excluded.last_seen",
+        "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,src,dst) DO UPDATE SET calls=intel_edges.calls+1, errors=intel_edges.errors+excluded.errors, "
+        "duration_ns_total=intel_edges.duration_ns_total+excluded.duration_ns_total, last_seen=excluded.last_seen",
         (ws, src, dst, 1, int(failed), dur, now, now, trace_id))
 
 
@@ -76,9 +76,9 @@ def _project_trace(conn, ws, trace_id, from_seq, to_seq, now):
             if version:
                 conn.execute(
                     "INSERT INTO intel_service_versions(workspace_id,service,version,spans,errors,first_seen,last_seen,first_seen_ns) "
-                    "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,service,version) DO UPDATE SET spans=spans+1, "
-                    "errors=errors+excluded.errors, last_seen=excluded.last_seen, "
-                    "first_seen_ns=CASE WHEN excluded.first_seen_ns<first_seen_ns THEN excluded.first_seen_ns ELSE first_seen_ns END",
+                    "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,service,version) DO UPDATE SET spans=intel_service_versions.spans+1, "
+                    "errors=intel_service_versions.errors+excluded.errors, last_seen=excluded.last_seen, "
+                    "first_seen_ns=CASE WHEN excluded.first_seen_ns<intel_service_versions.first_seen_ns THEN excluded.first_seen_ns ELSE intel_service_versions.first_seen_ns END",
                     (ws, service, str(version)[:128], 1, int(failed), now, now, number(record["start_ns"])))
             parent = record.get("parent_span_id")
             if parent:
