@@ -7,6 +7,7 @@ import unittest
 from argparse import Namespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from benchmarks.open_loop import run
 from benchmarks.verify_open_loop import verify
@@ -36,23 +37,34 @@ class ReferenceHandler(BaseHTTPRequestHandler):
         span = doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
         time.sleep(.02)
         with self.guard:
-            self.stored[span["traceId"]] = span
+            self.stored.setdefault(span["traceId"], []).append(span)
         self.send_response(200)
         self.send_header("X-AgentFabric-Accepted-Spans", "1")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def do_GET(self):
-        tid = self.path.rsplit("/", 1)[-1]
+        parsed = urlsplit(self.path)
+        verify_path = parsed.path.endswith("/verify")
+        tid = parsed.path.split("/")[-2 if verify_path else -1]
         with self.guard:
-            span = self.stored.get(tid)
-        if not span:
+            spans = list(self.stored.get(tid, []))
+        if not spans:
             self.send_error(404)
             return
-        body = json.dumps({"integrity_verified": True, "spans": [{
-            "trace_id": tid, "span_id": span["spanId"], "parent_span_id": None,
-            "name": "span", "service_name": "reference", "service_version": None,
-            "start_ns": "1", "end_ns": "2", "scope": {"name": "validation"}}]}).encode()
+        if verify_path:
+            payload = {"integrity_verified": True, "checked_spans": len(spans)}
+        else:
+            after = int(parse_qs(parsed.query).get("after", ["0"])[0])
+            selected = spans[after:after + 2]
+            payload = {"integrity_verified": after == 0 and len(spans) <= 2,
+                "page_integrity_verified": True, "watermark": len(spans),
+                "next_after": after + len(selected) if after + len(selected) < len(spans) else None,
+                "spans": [{"trace_id": tid, "span_id": span["spanId"],
+                    "parent_span_id": None, "name": "span", "service_name": "reference",
+                    "service_version": None, "start_ns": "1", "end_ns": "2",
+                    "scope": {"name": "validation"}} for span in selected]}
+        body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -98,6 +110,36 @@ class OpenLoopDriverTest(unittest.TestCase):
                 query_rows = [json.loads(line) for line in (args.out / "requests.jsonl").read_text().splitlines()]
                 self.assertEqual(len(query_rows), 50)
                 self.assertTrue(all(row["status"] == 200 for row in query_rows))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_paged_multi_envelope_trace(self):
+        ReferenceHandler.stored = {}
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ReferenceHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                base = Path(temp)
+                docs = [envelope(i) for i in range(3)]
+                for doc in docs:
+                    doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"] = "a" * 32
+                corpus = base / "corpus.jsonl"
+                corpus.write_text("".join(json.dumps(doc) + "\n" for doc in docs))
+                url = f"http://127.0.0.1:{server.server_port}"
+                run(Namespace(url=url, ingest_token="local", query_token="local",
+                    corpus=corpus, out=base / "run", count=3, rate=10, senders=1,
+                    queue=3, timeout=2, seed=0, query_rate=0, query_senders=0,
+                    ingest_path="/ingest", query_path="/trace/{trace_id}", environment=None))
+                verify(Namespace(run=base / "run", corpus=corpus, url=url,
+                    query_token="local", timeout=2, query_path="/trace/{trace_id}"))
+                check = json.loads((base / "run" / "verification.json").read_text())
+                self.assertEqual(check["readback_verified_spans"], 3)
+                rows = (base / "run" / "readbacks.jsonl").read_text().splitlines()
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(json.loads(rows[0])["pages"], 2)
         finally:
             server.shutdown()
             server.server_close()
