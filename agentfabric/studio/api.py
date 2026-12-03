@@ -1086,6 +1086,9 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
 
     @app.get("/v1/intelligence/traces/{trace_id}/verification-evidence", response_model=schemas.IntelVerificationEvidenceList, tags=["intelligence"])
     def intelligence_verification_evidence(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        # A trace outside the caller's workspace is indistinguishable from one that does not exist: 404, never an empty 200.
+        if conn.execute("SELECT 1 FROM telemetry_traces WHERE workspace_id=? AND trace_id=?", (principal.workspace_id, trace_id.lower())).fetchone() is None:
+            raise ApiError("not_found", 404, "Trace not found")
         return {"items": vf.list_evidence(conn, principal.workspace_id, trace_id.lower())}
 
     def binding_call(fn, *args, **kwargs):
