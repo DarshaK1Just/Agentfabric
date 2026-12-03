@@ -1,0 +1,10 @@
+{
+  "acknowledged_requests": 55,
+  "acknowledged_spans": 55,
+  "readback_verified_spans": 55,
+  "acknowledged_verified_spans": 55,
+  "unacknowledged_visible_spans": 0,
+  "missing_spans": 45,
+  "mismatches": 0,
+  "readbacks_sha256": "18943ec29d27ef1bc5c7a6c29f7787ee9ecb4e1e0ea3b9850141a03a369ca48b"
+}

@@ -19,7 +19,7 @@ These six files are preserved in `AgentFabric-Ecosystem-Research/RAW_RESULTS`; n
 
 `benchmarks/open_loop.py` uses one producer, a bounded ingestion queue, independent sender threads with reusable HTTP connections, and an optional independent query queue. It writes every scheduled request to JSONL, including queue-full, HTTP failures and timeouts. It reports schedule delay and request time separately. `benchmarks/verify_open_loop.py` performs exhaustive source-field and integrity readback only after the load run. Tokens come from environment variables, and outputs record the exact Git commit, dirty state, corpus SHA-256 and seed. This is a bounded Python driver (100K maximum); no Go generator is justified by current evidence.
 
-The driver still needs a controlled overload/deadline validation and a PostgreSQL run before its high-rate measurements can be called qualified. A 200 response is an API acknowledgement; crash recovery must establish physical durability. The API has no database-wait timing header, so DB wait cannot be inferred from end-to-end HTTP duration.
+The driver still needs a PostgreSQL run before its high-rate measurements can be called qualified. A 200 response is an API acknowledgement; crash recovery must establish physical durability. The API has no database-wait timing header, so DB wait cannot be inferred from end-to-end HTTP duration.
 
 ## Controlled local reference service
 
@@ -32,5 +32,11 @@ The driver still needs a controlled overload/deadline validation and a PostgreSQ
 | 5 | 100 / 100 | 100 | 22.452 | 0.722 |
 
 The controlled service confirms that this driver separates roughly 20 ms service time from scheduling delay at 100/s. It does not calibrate AgentFabric at 10K/s or prove source/database performance.
+
+## Overload and deadline controls
+
+At clean revision `a806b0783e44a0c4c2161f63e0b0b6d1c9ab5cf1`, a 100/s run with one sender and queue depth 10 recorded 100 scheduled, 55 sent/accepted/readback-verified and 45 unsent/missing. Its sent-request p95 scheduling delay was 222.650 ms. The bounded queue exposes dropped offers instead of silently treating them as served.
+
+With a 5 ms client deadline against the 20 ms reference handler, all 100 requests timed out and none was acknowledged. Post-run readback nevertheless found all 100 spans visible: `unacknowledged_visible_spans=100`. Timeout is therefore an **ambiguous outcome**, and the verifier now checks every offered trace, including unsent, failed and timed-out requests. Neither local reference run proves crash durability. Raw records are under `evidence/*_v2/`.
 
 Reproduce the unit check with `/home/ai/Documents/ChatGPT/AgentFabric/AgentFabric-Ecosystem-Research/.venv/bin/python -m unittest tests.test_open_loop_driver -v` from this worktree. The local reference test passed in this task.

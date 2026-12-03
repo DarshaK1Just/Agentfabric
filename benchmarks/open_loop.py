@@ -207,11 +207,21 @@ def run(args):
     ingest = [row for row in records if row["lane"] == "ingest" and row["sent"]]
     queries = [row for row in records if row["lane"] == "query" and row["sent"]]
     environment = json.loads(args.environment.read_text()) if getattr(args, "environment", None) else {}
+    required_environment = ("db_version", "db_settings", "durability", "storage_kind",
+                            "api_workers", "workers", "connection_pools", "rate_limits",
+                            "warmup_s", "measurement_s", "competing_workloads")
+    missing_environment = [key for key in required_environment if environment.get(key) is None]
+    query_counts = {"scheduled": len([row for row in records if row["lane"] == "query"]),
+                    "sent": len(queries),
+                    "successful": sum(row["status"] == 200 for row in queries),
+                    "failed": sum(row["status"] != 200 for row in queries),
+                    "unsent": sum(row["lane"] == "query" and not row["sent"] for row in records)}
     report = {"schema": "agentfabric.open-loop/1", "source": git_identity(),
               "dataset_sha256": sha256(args.corpus), "dataset": str(args.corpus),
               "seed": args.seed, "url": args.url, "ingest_path": args.ingest_path,
               "environment": environment,
-              "qualification": "PROVISIONAL" if environment else "DRIVER_VALIDATION_ONLY",
+              "missing_environment_fields": missing_environment,
+              "qualification": "PROVISIONAL" if not missing_environment else "INCOMPLETE_METADATA",
               "host": {"platform": platform.platform(), "cpu_logical": psutil.cpu_count(),
                        "cpu_physical": psutil.cpu_count(logical=False),
                        "ram_bytes": psutil.virtual_memory().total,
@@ -219,7 +229,7 @@ def run(args):
               "config": {"lane": lane, "rate": args.rate, "senders": args.senders, "queue": args.queue,
                          "query_rate": args.query_rate, "query_senders": args.query_senders,
                          "timeout_s": args.timeout, "count": args.count},
-              "elapsed_s": round(elapsed, 3), "counts": counts,
+              "elapsed_s": round(elapsed, 3), "counts": counts, "query_counts": query_counts,
               "ingest_request": summary([x["request_ms"] for x in ingest]),
               "ingest_schedule_delay": summary([x["schedule_delay_ms"] for x in ingest]),
               "query_request": summary([x["request_ms"] for x in queries]),
