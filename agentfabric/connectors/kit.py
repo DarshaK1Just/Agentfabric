@@ -4,6 +4,7 @@ Nothing here knows about a specific product. A connector is a manifest plus thes
 """
 import base64
 import hmac
+import http.client
 import ipaddress
 import json
 import socket
@@ -34,14 +35,12 @@ class EgressPolicy:
         self.allow_http = allow_private if allow_http is None else allow_http
         self.resolver = resolver or (lambda host: [i[4][0] for i in socket.getaddrinfo(host, None)])
 
-    def check(self, url):
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme not in ("https", "http") or not parts.hostname or parts.username or parts.password:
-            raise EgressDenied("invalid_url", "Only http(s) URLs without embedded credentials are allowed")
-        if parts.scheme == "http" and not self.allow_http:
-            raise EgressDenied("https_required", "This deployment only allows HTTPS connector endpoints")
+    def resolve_checked(self, host):
+        """Resolve ``host`` and return only addresses this policy allows; refuse if any resolved address is not allowed.
+        Called again at connect time, so a name that changed between the preflight check and the connection (DNS rebinding)
+        is judged on the address that is actually used."""
         try:
-            addresses = self.resolver(parts.hostname)
+            addresses = self.resolver(host)
         except OSError:
             raise EgressDenied("unresolvable_host", "The host name did not resolve") from None
         if not addresses:
@@ -51,6 +50,15 @@ class EgressPolicy:
             if not self.allow_private and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
                                            or ip.is_multicast or ip.is_unspecified):
                 raise EgressDenied("private_address_refused", "That address is not reachable by connectors on this deployment")
+        return addresses
+
+    def check(self, url):
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("https", "http") or not parts.hostname or parts.username or parts.password:
+            raise EgressDenied("invalid_url", "Only http(s) URLs without embedded credentials are allowed")
+        if parts.scheme == "http" and not self.allow_http:
+            raise EgressDenied("https_required", "This deployment only allows HTTPS connector endpoints")
+        self.resolve_checked(parts.hostname)
         return parts
 
 
@@ -131,6 +139,7 @@ class HttpClient:
         self.rate, self.retry, self.timeout_s = rate, retry or RetryPolicy(), timeout_s
         self.allowed_methods = frozenset(allowed_methods)
         self.requests = 0
+        self.opener = _pinned(self.policy)
 
     def request(self, method, path, query=None):
         if method not in self.allowed_methods:
@@ -146,8 +155,11 @@ class HttpClient:
             self.requests += 1
             request = urllib.request.Request(url, method=method, headers={"Accept": "application/json", **self.headers})
             try:
-                with _OPENER.open(request, timeout=self.timeout_s) as response:
-                    return Response(response.status, dict(response.headers), response.read(MAX_BODY + 1)[:MAX_BODY], attempt + 1)
+                with self.opener.open(request, timeout=self.timeout_s) as response:
+                    body = response.read(MAX_BODY + 1)
+                    if len(body) > MAX_BODY:
+                        raise EgressDenied("response_too_large", f"The response exceeded {MAX_BODY} bytes")
+                    return Response(response.status, dict(response.headers), body, attempt + 1)
             except urllib.error.HTTPError as exc:
                 last = Response(exc.code, dict(exc.headers or {}), exc.read(MAX_BODY) if exc.fp else b"", attempt + 1)
                 if exc.code not in self.retry.retry_on or attempt + 1 >= self.retry.max_attempts:
@@ -163,6 +175,38 @@ class HttpClient:
         raise ConnectionFailure("unreachable")
 
 
+def _connect_checked(policy, host, port, timeout):
+    """Open a socket to an address that passed the egress policy *at this moment*; never to a name."""
+    last = None
+    for address in policy.resolve_checked(host):
+        try:
+            return socket.create_connection((address.split("%")[0], port), timeout)
+        except OSError as exc:
+            last = exc
+    raise last or OSError("no address")
+
+
+def _pinned(policy):
+    class Http(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = _connect_checked(policy, self.host, self.port, self.timeout)
+
+    class Https(http.client.HTTPSConnection):
+        def connect(self):
+            sock = _connect_checked(policy, self.host, self.port, self.timeout)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+    class HttpHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(Http, req)
+
+    class HttpsHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(Https, req, context=self._context)
+
+    return urllib.request.build_opener(_NoRedirect, HttpHandler, HttpsHandler)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect could move a checked URL to an unchecked one; refuse them."""
 
@@ -170,13 +214,35 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
-
-
 class ConnectionFailure(Exception):
     def __init__(self, kind):
         super().__init__(kind)
         self.kind = kind
+
+
+def paginate_pages(fetch, style="none", *, start=None, cursor_param="cursor", cursor_field="next_cursor", items_field="items",
+                   offset_param="offset", limit_param="limit", page_size=100, page_param="page", max_pages=1000):
+    """Yield ``(items, next_query)`` per page; ``next_query`` is None after the last page. ``start`` resumes from a saved query,
+    so a pull that stopped midway continues where it stopped instead of starting over."""
+    query = dict(start) if start else {}
+    if style != "none" and limit_param not in query:
+        query[limit_param] = page_size
+    for _ in range(max_pages):
+        body = fetch(dict(query))
+        items = body.get(items_field, []) if isinstance(body, dict) else body
+        nxt = None
+        if style != "none" and items:
+            if style == "cursor":
+                token = body.get(cursor_field) if isinstance(body, dict) else None
+                nxt = {**query, cursor_param: token} if token else None
+            elif style == "offset":
+                nxt = {**query, offset_param: query.get(offset_param, 0) + len(items)}
+            elif style == "page":
+                nxt = {**query, page_param: query.get(page_param, 1) + 1}
+        yield items, nxt
+        if nxt is None:
+            return
+        query = nxt
 
 
 def paginate(fetch, style="none", *, cursor_param="cursor", cursor_field="next_cursor", items_field="items",

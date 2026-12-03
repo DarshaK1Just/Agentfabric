@@ -20,11 +20,42 @@ health endpoint proves reachability, not authentication, so it does not move `au
 ## Capability levels are claims, grants need evidence
 L1 Observe, L2 Correlate, L3 Verify, L4 Reproduce, L5 Govern. The manifest *declares* levels; levels cannot be skipped
 (`level_gap`). Instances start with L1 only. `POST /v1/connectors/{id}/grant`:
-- L2 needs at least one completed exchange.
-- L3 needs a passed verification probe, and the manifest must declare a **read-only** contract (GET/HEAD objects) bound to
+- L2 needs at least one completed **data exchange** (a pull or a signed webhook delivery). A passing health check is not one.
+- L3 needs a *current* passed verification probe, and the manifest must declare a **read-only** contract (GET/HEAD objects) bound to
   an account endpoint (`account_path`, `account_field`, optional `environment_field`).
-- L4 and L5 are refused in this build (`blocked`): no trusted harness or policy engine is bound to connectors yet.
+- L4 and L5 are refused (`blocked`): no trusted harness or policy engine is bound to connectors. They stay disabled until real
+  execution and governance contracts exist.
 Observation never confers a higher level.
+
+## Authority lifecycle (what a grant is bound to)
+An instance has a **fingerprint** over (manifest digest, endpoint, credential revision, expected account, expected environment).
+Verification records the fingerprint and the account and environment the provider reported (`bound_account`, `bound_environment`).
+- `PATCH /v1/connectors/{id}` changes endpoint, credential or expectations. Any real change **invalidates**: grants return to L1,
+  verification, authentication and exchange counters are cleared, `config_revision` increments, and the event is kept in
+  `GET /v1/connectors/{id}/invalidations` (previous grants included). An unchanged patch does nothing.
+- Re-importing a **different** manifest for an entry invalidates every instance of that entry (`manifest_changed`); an identical
+  re-import changes nothing.
+- A connector contributes a verifier only while all hold: L3 granted, fingerprint equals the verified one, manifest unchanged,
+  credential not expired, and the provider still reports the verified account and environment (checked live; a different account
+  makes the provider `blocked` with `account_differs_from_expectation`).
+- An **expired** credential (`rotation_days`) is never sent: health check fails with `credential_expired`, pull and verify answer
+  409, and the connector stops acting as a verifier.
+`GET /v1/connectors/{id}` reports `authority: {valid_as_verifier, problems[]}`.
+
+## Egress, limits
+Egress is enforced at the connection: the address is resolved and judged again when the socket opens and only a judged address is
+connected to, so a name that changes after the preflight check (DNS rebinding) is refused; redirects are refused. Responses are
+capped at 4 MB and larger ones are an error (`response_too_large`), never truncated. Manifests bound `rate_per_s` (<=1000), `burst`
+(<=1000) and `page_size` (<=1000); pulls are bounded by pages, items and a time budget.
+
+## Durable evidence from a pull
+`observe.record.key` (`$.path`) names the field that identifies a record. Each pull is an **exchange** (`GET .../exchanges`:
+status, config revision, fingerprint, manifest digest, counts). Page by page, records, counters and a resume checkpoint commit
+together: an interrupted pull keeps what it read and the next pull resumes from the saved query. Records are redacted, bounded
+(64 KB), hashed over key and content, and stored once per distinct content; an unchanged record is a duplicate, a changed one a new
+version (history kept); records without a usable key are rejected and counted by reason. `GET .../observations?after&limit` pages
+them and recomputes every hash (`integrity_verified`). They are `connector_observation` evidence, `business_outcome: unverified`.
+A health check proves reachability only; `executed` counts completed data exchanges.
 
 ## Pluggable read-only verification
 `ReadOnlyHttpProvider` (agentfabric/connectors/verify.py) implements the existing provider contract (`identity`, `status`,

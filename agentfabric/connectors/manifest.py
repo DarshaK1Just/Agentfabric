@@ -84,11 +84,13 @@ def validate(manifest):
             bad("health.requires_auth", "invalid_health", "requires_auth must be true or false")
     limits = manifest.get("limits")
     if limits is not None and (not isinstance(limits, dict) or not isinstance(limits.get("rate_per_s"), (int, float))
-                               or limits["rate_per_s"] <= 0 or limits.get("burst", 1) < 1):
-        bad("limits", "invalid_limits", "limits.rate_per_s must be positive and burst at least 1")
+                               or not 0 < limits["rate_per_s"] <= 1000 or not 1 <= limits.get("burst", 1) <= 1000):
+        bad("limits", "invalid_limits", "limits.rate_per_s must be in (0, 1000] and burst in [1, 1000]")
     pagination = manifest.get("pagination")
     if pagination is not None and (not isinstance(pagination, dict) or pagination.get("style") not in PAGINATION):
         bad("pagination.style", "invalid_pagination", f"pagination.style must be one of {', '.join(PAGINATION)}")
+    elif isinstance(pagination, dict) and not (isinstance(pagination.get("page_size", 100), int) and 1 <= pagination.get("page_size", 100) <= 1000):
+        bad("pagination.page_size", "invalid_pagination", "page_size must be 1-1000")
     retry = manifest.get("retry")
     if retry is not None:
         if (not isinstance(retry, dict) or not isinstance(retry.get("max_attempts", 1), int) or not 1 <= retry.get("max_attempts", 1) <= 10
@@ -98,6 +100,9 @@ def validate(manifest):
     if observe is not None and (not isinstance(observe, dict) or not _is_path(observe.get("path"))
                                 or observe.get("method", "GET") not in READ_METHODS):
         bad("observe", "invalid_observe", "observe needs a relative GET/HEAD path")
+    elif isinstance(observe, dict) and "record" in observe and not (
+            isinstance(observe["record"], dict) and isinstance(observe["record"].get("key"), str) and observe["record"]["key"].startswith("$.")):
+        bad("observe.record", "invalid_record_mapping", "observe.record.key must be a $.path to a field that identifies a record")
     webhook = manifest.get("webhook")
     if webhook is not None:
         mapping = webhook.get("mapping") if isinstance(webhook, dict) else None
