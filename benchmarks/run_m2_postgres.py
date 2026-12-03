@@ -62,8 +62,24 @@ def run_trial(args):
         raise FileExistsError(args.out)
     if not args.disposable:
         raise ValueError("pass --disposable for a task-owned local PostgreSQL instance")
+    if not args.exclusive_confirmed:
+        raise ValueError("pass --exclusive-confirmed only after Claude has released the measurement window")
     if args.storage_kind not in ("physical", "tmpfs"):
         raise ValueError("declare physical or tmpfs PostgreSQL storage")
+    if psutil.disk_usage(str(args.out.parent)).free < 12 * 1024**3:
+        raise RuntimeError("less than 12 GiB free at output storage")
+    if psutil.virtual_memory().available < 8 * 1024**3:
+        raise RuntimeError("less than 8 GiB available RAM")
+    competitors = []
+    for process in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            command = process.info["cmdline"] or []
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        if process.pid != os.getpid() and any(token in command for token in ("unittest", "pytest")):
+            competitors.append({"pid": process.pid, "name": process.info["name"]})
+    if competitors:
+        raise RuntimeError(f"concurrent test processes detected: {competitors}")
     db_url = os.environ[args.database_url_env]
     args.out.mkdir(parents=True)
     schema = "af_m2_" + uuid.uuid4().hex[:16]
@@ -159,6 +175,7 @@ def run_trial(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--disposable", action="store_true")
+    parser.add_argument("--exclusive-confirmed", action="store_true")
     parser.add_argument("--database-url-env", default="AF_M2_DATABASE_URL")
     parser.add_argument("--storage-kind", choices=("physical", "tmpfs"), required=True)
     parser.add_argument("--corpus", type=Path, required=True)
