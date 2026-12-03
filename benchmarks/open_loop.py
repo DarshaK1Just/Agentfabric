@@ -93,6 +93,8 @@ def run(args):
         raise ValueError("query and mixed lanes require positive query rate")
     if lane != "ingest" and not 1 <= args.query_senders <= 128:
         raise ValueError("query and mixed lanes require 1..128 query senders")
+    if not 0 < getattr(args, "max_tail_s", 30) <= 300:
+        raise ValueError("max tail must be within 0..300 seconds")
     if args.out.exists():
         raise FileExistsError(args.out)
     args.out.mkdir(parents=True)
@@ -216,6 +218,20 @@ def run(args):
         finally:
             if query_producer:
                 query_producer.join()
+            tail_deadline = time.monotonic() + getattr(args, "max_tail_s", 30)
+            while (jobs.unfinished_tasks or query_jobs.unfinished_tasks) and time.monotonic() < tail_deadline:
+                time.sleep(.01)
+            for work, work_lane in ((jobs, "ingest"), (query_jobs, "query")):
+                while True:
+                    try:
+                        index, scheduled, body, trace_id, offered = work.get_nowait()
+                    except queue.Empty:
+                        break
+                    emit({"lane": work_lane, "index": index, "trace_id": trace_id,
+                          "offered_spans": offered, "sent": False,
+                          "error": "driver_tail_limit", "accepted": 0,
+                          "duplicated": 0, "rejected": 0, "conflicting": 0})
+                    work.task_done()
             for _ in range(ingest_workers):
                 jobs.put(stop)
             for _ in range(query_workers):
@@ -261,7 +277,8 @@ def run(args):
                                        (driver_cpu_before.user + driver_cpu_before.system), 3)},
               "config": {"lane": lane, "rate": args.rate, "senders": args.senders, "queue": args.queue,
                          "query_rate": args.query_rate, "query_senders": args.query_senders,
-                         "timeout_s": args.timeout, "count": args.count},
+                         "timeout_s": args.timeout, "max_tail_s": getattr(args, "max_tail_s", 30),
+                         "count": args.count},
               "elapsed_s": round(elapsed, 3), "counts": counts, "query_counts": query_counts,
               "ingest_request": summary([x["request_ms"] for x in ingest]),
               "ingest_schedule_delay": summary([x["schedule_delay_ms"] for x in ingest]),
@@ -286,6 +303,7 @@ if __name__ == "__main__":
     parser.add_argument("--senders", type=int, default=8)
     parser.add_argument("--queue", type=int, default=1000)
     parser.add_argument("--timeout", type=float, default=5)
+    parser.add_argument("--max-tail-s", type=float, default=30)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--query-rate", type=float, default=0)
     parser.add_argument("--query-senders", type=int, default=4)
