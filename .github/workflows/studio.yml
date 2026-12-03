@@ -39,22 +39,29 @@ jobs:
       - name: Core runtime tests
         run: python -m unittest discover -s tests -v
       - name: Studio tests (real worker processes, real SQLite + PostgreSQL concurrency and migration tests, real OpenTelemetry exporter, real Docker sandbox)
-        # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL), and
-        # the log is checked so a skipped test can never pass silently.
+        # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL). The outcome is read from
+        # unittest's own summary (scripts/check_unittest_result.py), not scraped for words: test names contain "skipped" and "Error".
+        # It rejects a non-zero exit, a missing summary, anything but a bare "OK" (so any skip fails) and fewer than the minimum test count.
         shell: bash
         env:
           AGENTFABRIC_REQUIRE_FULL: "1"
         run: |
+          set +e
           python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests.log
-          if grep -Eq "skipped|FAILED|Error" studio-tests.log; then echo "unexpected skip or failure"; exit 1; fi
+          status=${PIPESTATUS[0]}
+          set -e
+          python scripts/check_unittest_result.py studio-tests.log --exit-code "$status" --min-tests 400
       - name: Studio tests on PostgreSQL (the whole suite, every test in its own schema)
         shell: bash
         env:
           AGENTFABRIC_REQUIRE_FULL: "1"
           AGENTFABRIC_STUDIO_TEST_BACKEND: postgres
         run: |
+          set +e
           python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests-pg.log
-          if grep -Eq "skipped|FAILED|Error" studio-tests-pg.log; then echo "unexpected skip or failure"; exit 1; fi
+          status=${PIPESTATUS[0]}
+          set -e
+          python scripts/check_unittest_result.py studio-tests-pg.log --exit-code "$status" --min-tests 400
       - name: OpenAPI contract is current
         run: |
           python -m agentfabric.studio openapi --output "$RUNNER_TEMP/openapi.json"
