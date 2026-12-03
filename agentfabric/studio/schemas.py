@@ -1123,7 +1123,7 @@ class IntelAssurance(Loose):
     trace_id: str
     observed_application_outcome: Literal["failure_observed", "success_claimed", "indeterminate"]
     evidence_integrity: dict[str, Any]
-    independent_outcome: Literal["unverified", "verified_success", "verified_failure", "verified_absent"]
+    independent_outcome: Literal["unverified", "verified_success", "verified_failure", "verified_absent", "unconfirmed_at_provider", "verified_other_state"]
     provider: str
     object: str
     identifier: Optional[str] = None
@@ -1131,7 +1131,8 @@ class IntelAssurance(Loose):
     provider_value: Optional[Any] = None
     expected_value: str
     reason: Optional[str] = None
-    discrepancy: Optional[Literal["claimed_success_contradicted_by_provider", "failure_reported_but_effect_present"]] = None
+    discrepancy: Optional[str] = None
+    repeat_guidance: Literal["provider_confirms_effect_absent", "do_not_repeat_until_resolved", "unknown"]
     uncertainty: list[str]
     read_only: Literal[True]
     note: str

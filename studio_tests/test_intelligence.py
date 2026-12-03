@@ -151,7 +151,7 @@ class DiagnosisTests(IntelligenceCase):
         self.send(sp(tid(200), sid(20000), "api", "request", 0, 900, attrs={"queue.wait_ms": 700}))
         result = self.investigate(200)
         self.assertEqual(result["hypotheses"][0]["category"], "infrastructure_bottleneck")
-        self.assertIn("p95", result["hypotheses"][0]["evidence"][0]["fact"])
+        self.assertIn("median", result["hypotheses"][0]["evidence"][0]["fact"])
         self.assertEqual(self.investigate(101)["hypotheses"], [], "an ordinary request is not flagged")
 
     def test_unknown_trace_is_404_and_investigation_never_changes_evidence(self):
@@ -221,11 +221,13 @@ class AssuranceTests(IntelligenceCase):
         return r.json()
 
     def test_success_claim_is_contradicted_by_an_independent_readback_and_only_reads(self):
-        # ord_0003 is "refunded" in the independent service: the application's own telemetry says everything succeeded
+        # ord_0003 is "refunded" in the independent service: the application's own telemetry says everything succeeded.
+        # "refunded" is neither the expected "paid" nor a known failure word, so it is reported as its own state, not rounded.
         self.send(sp(tid(700), sid(70001), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0003"}))
         bad = self.assure(700)
         self.assertEqual((bad["observed_application_outcome"], bad["independent_outcome"], bad["discrepancy"]),
-                         ("success_claimed", "verified_failure", "claimed_success_contradicted_by_provider"))
+                         ("success_claimed", "verified_other_state", "claimed_success_differs_from_provider_state"))
+        self.assertEqual((bad["provider_value"], bad["repeat_guidance"]), ("refunded", "do_not_repeat_until_resolved"))
         self.assertTrue(bad["evidence_integrity"]["verified"])
         self.send(sp(tid(701), sid(70101), "frontend", "POST /pay", 0, 100, status=200, attrs={"order.id": "ord_0001"}))
         good = self.assure(701)

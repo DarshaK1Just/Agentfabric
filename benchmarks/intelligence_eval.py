@@ -173,6 +173,8 @@ def score(chosen, predictions):
     cat = defaultdict(lambda: [0, 0, 0])  # scenario -> [n, top1, top3]
     cat_n = cat1 = cat3 = 0
     claims = Counter()
+    misses = defaultdict(list)
+    mismatch_by_scenario = defaultdict(Counter)
     unverified = 0
     healthy_clean = healthy_n = 0
     for episode, oracle in chosen.items():
@@ -196,12 +198,18 @@ def score(chosen, predictions):
             cat[oracle["scenario"]][1] += bool(cats[:1] == [expected])
             cat[oracle["scenario"]][2] += expected in cats[:3]
             cat_n += 1
+            if cats[:1] != [expected] and len(misses[oracle["scenario"]]) < 2:
+                misses[oracle["scenario"]].append({"episode": episode, "expected": expected, "got": cats[:3], "verdict": inv.get("verdict"),
+                                                   "hypotheses": [(h["category"], h["label"]) for h in inv.get("hypotheses", [])[:2]],
+                                                   "spans": [(s["service"], s["spans"], s["errors"]) for s in inv.get("services", [])]})
             cat1 += bool(cats[:1] == [expected])
             cat3 += expected in cats[:3]
         a = p["assurance"] or {}
         predicted_mismatch = bool(a.get("discrepancy"))
         actual = bool(oracle["expected_report_mismatch"])
         claims[(predicted_mismatch, actual)] += 1
+        mismatch_by_scenario[oracle["scenario"]]["predicted" if predicted_mismatch else "not_flagged"] += 1
+        mismatch_by_scenario[oracle["scenario"]]["oracle_mismatch" if actual else "oracle_match"] += 1
         unverified += a.get("independent_outcome") == "unverified"
     tp, fp, fn, tn = claims[(True, True)], claims[(True, False)], claims[(False, True)], claims[(False, False)]
     return {
@@ -210,10 +218,12 @@ def score(chosen, predictions):
                                "baseline_first_error_service_top1": round(base1 / n_rc, 4), "baseline_top3": round(base3 / n_rc, 4)},
         "category": {"n": cat_n, "top1": round(cat1 / cat_n, 4), "top3": round(cat3 / cat_n, 4),
                      "per_scenario": {k: {"n": v[0], "top1": round(v[1] / v[0], 3), "top3": round(v[2] / v[0], 3)} for k, v in sorted(cat.items())}},
+        "miss_examples": dict(misses),
         "healthy_no_false_diagnosis": {"n": healthy_n, "clean": healthy_clean},
         "report_mismatch_detection": {"tp": tp, "fp": fp, "fn": fn, "tn": tn,
                                       "precision": round(tp / (tp + fp), 4) if tp + fp else None, "recall": round(tp / (tp + fn), 4) if tp + fn else None,
-                                      "unverified": unverified},
+                                      "unverified": unverified,
+                                      "per_scenario": {k: dict(v) for k, v in sorted(mismatch_by_scenario.items()) if v["oracle_mismatch"] or v["predicted"]}},
     }
 
 
