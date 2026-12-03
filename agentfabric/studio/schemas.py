@@ -1072,3 +1072,8 @@ class ConnectorView(Loose):
 
 class ConnectorList(Strict):
     items: list[ConnectorView]
+
+
+class ConnectorWebhookResult(Strict):
+    accepted: int
+    duplicates: int

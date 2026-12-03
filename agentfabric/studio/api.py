@@ -964,6 +964,17 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             audit(conn, principal, "connector.create", with_audit["id"], detail={"entry": body.entry_id})
         return with_audit
 
+    @app.post("/v1/connectors/{connector_id}/webhook", response_model=schemas.ConnectorWebhookResult, tags=["connectors"],
+              include_in_schema=True)
+    async def connector_webhook(connector_id: str, request: Request, conn=Depends(get_conn)):
+        """Signed inbound events. No API key: authenticated by HMAC-SHA256 of the exact body in ``X-AgentFabric-Signature``."""
+        body = await request.body()
+        if len(body) > 1_000_000:
+            raise ApiError("payload_too_large", 413, "Webhook bodies are limited to 1 MB")
+        result = await run_in_threadpool(connector_call, cx.receive_webhook, conn, connector_id, body,
+                                         request.headers.get("x-agentfabric-signature", ""), vault=vault, ingest=ingest_events)
+        return {"accepted": result.get("accepted", 0), "duplicates": result.get("duplicates", 0)}
+
     @app.get("/v1/connectors/{connector_id}", response_model=schemas.ConnectorView, tags=["connectors"])
     def get_connector(connector_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         return connector_call(cx.get_instance, conn, principal.workspace_id, connector_id)

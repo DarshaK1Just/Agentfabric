@@ -14,6 +14,7 @@ from ..connectors import CAPABILITY_LEVELS, manifest_digest, validate
 from ..connectors import kit
 from ..connectors.manifest import highest_declared
 from ..connectors.verify import ReadOnlyHttpProvider
+from .auth import Principal, create_key
 from .db import tx
 from .util import new_id, now_iso
 
@@ -116,18 +117,23 @@ def create_instance(conn, workspace_id, body, *, vault, policy):
         raise ConnectorError("entry_not_valid", "Only schema-valid catalog entries can be configured", 409)
     manifest = json.loads(entry["manifest_json"])
     base_url = body.get("base_url") or (manifest.get("endpoint") or {}).get("base_url")
-    if not base_url:
-        raise ConnectorError("base_url_required", "Provide base_url (the manifest declares none)")
-    try:
-        policy.check(base_url)
-    except kit.EgressDenied as exc:
-        raise ConnectorError(exc.code, str(exc)) from None
+    if manifest.get("mechanism") == "webhook":
+        base_url = ""  # inbound only: AgentFabric never connects out, so there is no egress to check
+    else:
+        if not base_url:
+            raise ConnectorError("base_url_required", "Provide base_url (the manifest declares none)")
+        try:
+            policy.check(base_url)
+        except kit.EgressDenied as exc:
+            raise ConnectorError(exc.code, str(exc)) from None
     if conn.execute("SELECT 1 FROM connector_instances WHERE workspace_id=? AND name=?", (workspace_id, body["name"])).fetchone():
         raise ConnectorError("name_taken", "A connector with this name exists", 409)
     scheme = (manifest.get("auth") or {}).get("scheme", "none")
     credential = body.get("credential")
     if scheme in ("none",) and credential:
         raise ConnectorError("credential_not_needed", "This connector declares no authentication")
+    if scheme == "hmac_webhook" and not credential:
+        raise ConnectorError("credential_required", "A webhook connector needs a signing secret (credential)")
     key_id = blob = stamp = None
     instance_id = new_id("cnx")
     if credential:
@@ -135,11 +141,18 @@ def create_instance(conn, workspace_id, body, *, vault, policy):
             raise ConnectorError("secrets_unconfigured", "Secret storage is not configured on this deployment", 503)
         key_id, blob = vault.encrypt(workspace_id, f"connector:{instance_id}", credential)
         stamp = now_iso()
+    ingest_connection = ingest_key = None
+    if manifest.get("mechanism") == "webhook":  # events arrive through the ordinary ingest path, bound to their own connection
+        ingest_connection = new_id("conn")
+        ingest_key, _ = create_key(conn, workspace_id, "ingest", f"ingest:connector:{body['name']}", connection_id=ingest_connection)
     with tx(conn):
+        if ingest_connection:
+            conn.execute("INSERT INTO connections(id,workspace_id,kind,name,status,capabilities_json,ingest_key_id,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (ingest_connection, workspace_id, "python_sdk", f"connector:{body['name']}", "awaiting_events", "{}", ingest_key, now_iso()))
         conn.execute("INSERT INTO connector_instances(id,workspace_id,entry_id,name,base_url,expected_account,expected_environment,key_id,ciphertext,"
-                     "credential_set_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     "credential_set_at,created_at,ingest_connection_id,ingest_key_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (instance_id, workspace_id, entry["entry_id"], body["name"], base_url.rstrip("/"), body.get("expected_account"),
-                      body.get("expected_environment"), key_id, blob, stamp, now_iso()))
+                      body.get("expected_environment"), key_id, blob, stamp, now_iso(), ingest_connection, ingest_key))
     return view(_instance(conn, workspace_id, instance_id), manifest)
 
 
@@ -306,3 +319,54 @@ def get_instance(conn, workspace_id, instance_id):
     row = _instance(conn, workspace_id, instance_id)
     entry = conn.execute("SELECT manifest_json FROM connector_catalog WHERE workspace_id=? AND entry_id=?", (workspace_id, row["entry_id"])).fetchone()
     return view(row, json.loads(entry["manifest_json"]) if entry else None)
+
+
+def _path(document, expr):
+    """``$.a.b`` reads a field; anything else is a literal. Missing fields yield None."""
+    if not isinstance(expr, str) or not expr.startswith("$."):
+        return expr
+    for part in expr[2:].split("."):
+        if not isinstance(document, dict) or part not in document:
+            return None
+        document = document[part]
+    return document
+
+
+def receive_webhook(conn, instance_id, body, signature, *, vault, ingest):
+    """Signed inbound events (n8n, generic automation). The signature is the only credential: the route is public, the
+    instance id is unguessable, and the HMAC over the exact bytes is checked before anything is parsed."""
+    row = conn.execute("SELECT * FROM connector_instances WHERE id=?", (instance_id,)).fetchone()
+    entry = conn.execute("SELECT manifest_json FROM connector_catalog WHERE workspace_id=? AND entry_id=?",
+                         (row["workspace_id"], row["entry_id"])).fetchone() if row else None
+    manifest = json.loads(entry["manifest_json"]) if entry else {}
+    if row is None or "webhook" not in manifest or row["ciphertext"] is None or vault is None:
+        raise ConnectorError("not_found", "Not found", 404)
+    secret = vault.decrypt(row["workspace_id"], f"connector:{row['id']}", row["key_id"], row["ciphertext"])
+    if not kit.hmac_valid(secret, body, signature):
+        raise ConnectorError("invalid_signature", "The signature does not match", 401)
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except ValueError:
+        raise ConnectorError("invalid_json", "The body is not JSON") from None
+    items = document if isinstance(document, list) else [document]
+    if not 1 <= len(items) <= 100 or not all(isinstance(i, dict) for i in items):
+        raise ConnectorError("invalid_payload", "Send one JSON object or a list of up to 100")
+    mapping, events = manifest["webhook"]["mapping"], []
+    from .schemas import IngestEvent
+    for item in items:
+        candidate = {"execution_id": _path(item, mapping["execution_id"]), "event_id": _path(item, mapping["event_id"]),
+                     "kind": _path(item, mapping["kind"]), "occurred_at": _path(item, mapping.get("occurred_at", "$.occurred_at")) or now_iso(),
+                     "agent": _path(item, mapping.get("agent")) or row["name"], "revision": _path(item, mapping.get("revision")),
+                     "payload": {"source": "webhook", "connector": row["name"], "body": item}}
+        try:
+            events.append(IngestEvent(**{k: v for k, v in candidate.items() if v is not None}).model_dump())
+        except Exception:
+            raise ConnectorError("mapping_failed", "The payload does not satisfy the declared event mapping") from None
+    principal = Principal(workspace_id=row["workspace_id"], key_id=row["ingest_key_id"], role="ingest")
+    result = ingest(conn, principal, events)
+    stamp = now_iso()
+    with tx(conn):
+        conn.execute("UPDATE connector_instances SET status='connected', authenticated_at=?, exchange_count=exchange_count+1, "
+                     "records_observed=records_observed+?, first_exchange_at=COALESCE(first_exchange_at,?) WHERE id=?",
+                     (stamp, len(events), stamp, instance_id))
+    return result
