@@ -107,7 +107,8 @@ def run(lab, per_scenario, seed, workdir):
     from agentfabric.studio.vault import generate_key
 
     chosen = sample(lab, per_scenario, seed)
-    settings = Settings(data_dir=Path(workdir), artifact_store=f"file://{workdir}/store", secret_keys="k1:" + generate_key(), connector_allow_private=True)
+    settings = Settings(data_dir=Path(workdir), artifact_store=f"file://{workdir}/store", secret_keys="k1:" + generate_key(), connector_allow_private=True,
+                        rate_limits="read=6000000,write=6000000,ingest=6000000,workspace=60000000")  # evaluation deployment: the default per-key limiter would 429 the reads
     conn = open_db(settings)
     ws = create_workspace(conn, "lab")
     _, op = create_key(conn, ws, "operator", "op", permissions=["secrets"])
@@ -139,8 +140,12 @@ def run(lab, per_scenario, seed, workdir):
         inv = client.get(f"/v1/intelligence/traces/{episode}/investigation", headers=auth)
         asr = client.get(f"/v1/intelligence/traces/{episode}/assurance", headers=auth,
                          params={"provider": "labprov", "object": "entity", "id_attribute": "business.entity.id", "field": "state", "expected": "succeeded"})
-        predictions[episode] = {"investigation": inv.json() if inv.status_code == 200 else None, "assurance": asr.json() if asr.status_code == 200 else None}
+        predictions[episode] = {"investigation": inv.json() if inv.status_code == 200 else None, "assurance": asr.json() if asr.status_code == 200 else None,
+                                "status": [inv.status_code, asr.status_code], "error": (inv.text[:200] if inv.status_code != 200 else None)}
     analysis_s = time.perf_counter() - started
+    failed = Counter(tuple(p["status"]) for p in predictions.values() if p["status"] != [200, 200])
+    if failed:  # never score a request the product did not answer
+        raise RuntimeError(f"{sum(failed.values())} of {len(predictions)} episodes were not answered with 200: {dict(failed)}")
     provider.server.shutdown()
     return chosen, predictions, ingest_s, analysis_s
 

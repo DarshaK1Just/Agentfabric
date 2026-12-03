@@ -1,0 +1,948 @@
+{
+ "result": {
+  "episodes": 1000,
+  "root_cause_service": {
+   "n": 560,
+   "top1": 1.0,
+   "top3": 1.0,
+   "baseline_first_error_service_top1": 1.0,
+   "baseline_top3": 1.0
+  },
+  "category": {
+   "n": 920,
+   "top1": 0.6435,
+   "top3": 0.6435,
+   "per_scenario": {
+    "ambiguous_result": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "auth_expired": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "cancelled": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "clock_skew": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "connection_reset": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "defensive_alert": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "dependency_error": {
+     "n": 40,
+     "top1": 0.95,
+     "top3": 0.95
+    },
+    "duplicate_delivery": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "false_success": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "late_telemetry": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "missing_telemetry": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "noisy_neighbor": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "partial_commit": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "policy_denied": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "queue_delay": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "rate_limited": {
+     "n": 40,
+     "top1": 0.95,
+     "top3": 0.95
+    },
+    "resource_pressure": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "schema_drift": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    },
+    "stale_data": {
+     "n": 40,
+     "top1": 0.0,
+     "top3": 0.0
+    },
+    "storage_unavailable": {
+     "n": 40,
+     "top1": 0.9,
+     "top3": 0.9
+    },
+    "stream_interrupted": {
+     "n": 40,
+     "top1": 0.025,
+     "top3": 0.025
+    },
+    "upstream_timeout": {
+     "n": 40,
+     "top1": 0.975,
+     "top3": 0.975
+    },
+    "version_mismatch": {
+     "n": 40,
+     "top1": 1.0,
+     "top3": 1.0
+    }
+   }
+  },
+  "miss_examples": {
+   "ambiguous_result": [
+    {
+     "episode": "c9947beb489d69c83b3bf8333a5f449d",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [
+      "tool_or_provider_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "tool_or_provider_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "infra_observer-entry",
+       1,
+       1
+      ],
+      [
+       "infra_observer-frontend",
+       1,
+       1
+      ],
+      [
+       "infra_observer-worker",
+       1,
+       0
+      ],
+      [
+       "infra_observer-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "625e980787d9cacbfbeceabdab573ef7",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [
+      "tool_or_provider_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "tool_or_provider_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "ocr-entry",
+       1,
+       1
+      ],
+      [
+       "ocr-frontend",
+       1,
+       0
+      ],
+      [
+       "ocr-worker",
+       1,
+       0
+      ],
+      [
+       "ocr-store",
+       1,
+       1
+      ]
+     ]
+    }
+   ],
+   "clock_skew": [
+    {
+     "episode": "ab13f67683f1951e246c249b22c6d8d3",
+     "expected": "missing_or_contradictory_telemetry",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "vision-entry",
+       1,
+       0
+      ],
+      [
+       "vision-frontend",
+       1,
+       0
+      ],
+      [
+       "vision-worker",
+       1,
+       0
+      ],
+      [
+       "vision-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "7db2f986e005b4cd4f651fa76f9fa310",
+     "expected": "missing_or_contradictory_telemetry",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "vector_search-entry",
+       1,
+       0
+      ],
+      [
+       "vector_search-frontend",
+       1,
+       0
+      ],
+      [
+       "vector_search-worker",
+       1,
+       0
+      ],
+      [
+       "vector_search-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "dependency_error": [
+    {
+     "episode": "cf24f37628aaf4973bfe1bee57c820c3",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "local_inference-entry",
+       1,
+       1
+      ],
+      [
+       "local_inference-frontend",
+       1,
+       0
+      ],
+      [
+       "local_inference-worker",
+       1,
+       1
+      ],
+      [
+       "local_inference-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "def43ad4af0454f02e338732bb025878",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "multi_agent-entry",
+       1,
+       1
+      ],
+      [
+       "multi_agent-frontend",
+       1,
+       0
+      ],
+      [
+       "multi_agent-worker",
+       1,
+       1
+      ],
+      [
+       "multi_agent-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "duplicate_delivery": [
+    {
+     "episode": "50d070c7c0c3e6f11f32143da5bfeefd",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "batch_ml-entry",
+       1,
+       0
+      ],
+      [
+       "batch_ml-frontend",
+       1,
+       0
+      ],
+      [
+       "batch_ml-worker",
+       1,
+       0
+      ],
+      [
+       "batch_ml-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "2cb77f2cbee30234d89b0b83bee1f2d6",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "human_approval-entry",
+       1,
+       0
+      ],
+      [
+       "human_approval-frontend",
+       1,
+       0
+      ],
+      [
+       "human_approval-worker",
+       1,
+       0
+      ],
+      [
+       "human_approval-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "false_success": [
+    {
+     "episode": "9c7bbad1545eae205118659c6dea6cf9",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "model_gateway-entry",
+       1,
+       0
+      ],
+      [
+       "model_gateway-frontend",
+       1,
+       0
+      ],
+      [
+       "model_gateway-worker",
+       1,
+       0
+      ],
+      [
+       "model_gateway-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "789aa57296ed1f3c7ba344cb99d5ecec",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "human_approval-entry",
+       1,
+       0
+      ],
+      [
+       "human_approval-frontend",
+       1,
+       0
+      ],
+      [
+       "human_approval-worker",
+       1,
+       0
+      ],
+      [
+       "human_approval-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "late_telemetry": [
+    {
+     "episode": "4674b4f84be53d833a55a7c604dac720",
+     "expected": "missing_or_contradictory_telemetry",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "browser_agent-frontend",
+       1,
+       0
+      ],
+      [
+       "browser_agent-worker",
+       1,
+       0
+      ],
+      [
+       "browser_agent-store",
+       1,
+       0
+      ],
+      [
+       "browser_agent-entry",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "f512b5f531f7d5c4e2d529f7d28a7829",
+     "expected": "missing_or_contradictory_telemetry",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "logistics-frontend",
+       1,
+       0
+      ],
+      [
+       "logistics-worker",
+       1,
+       0
+      ],
+      [
+       "logistics-store",
+       1,
+       0
+      ],
+      [
+       "logistics-entry",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "partial_commit": [
+    {
+     "episode": "dafd32a60bec8412a0f3be1819251b43",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "rag-entry",
+       1,
+       0
+      ],
+      [
+       "rag-frontend",
+       1,
+       0
+      ],
+      [
+       "rag-worker",
+       1,
+       0
+      ],
+      [
+       "rag-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "88af16517dbbac4cf82bcb6086849c58",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "infra_observer-entry",
+       1,
+       0
+      ],
+      [
+       "infra_observer-frontend",
+       1,
+       0
+      ],
+      [
+       "infra_observer-worker",
+       1,
+       0
+      ],
+      [
+       "infra_observer-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "rate_limited": [
+    {
+     "episode": "cecfd3b191352810217cb8fe9a0497af",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "rate limited by the callee"
+      ]
+     ],
+     "spans": [
+      [
+       "llm_chat-entry",
+       1,
+       1
+      ],
+      [
+       "llm_chat-frontend",
+       1,
+       0
+      ],
+      [
+       "llm_chat-worker",
+       1,
+       1
+      ],
+      [
+       "llm_chat-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "a5835ce2a3ea58673ce1bef8e14d8b9b",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "rate limited by the callee"
+      ]
+     ],
+     "spans": [
+      [
+       "agent_graph-entry",
+       1,
+       1
+      ],
+      [
+       "agent_graph-frontend",
+       1,
+       0
+      ],
+      [
+       "agent_graph-worker",
+       1,
+       1
+      ],
+      [
+       "agent_graph-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "stale_data": [
+    {
+     "episode": "2bafa4ae2d5bdef208a97ad792283d0d",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "feature_store-entry",
+       1,
+       0
+      ],
+      [
+       "feature_store-frontend",
+       1,
+       0
+      ],
+      [
+       "feature_store-worker",
+       1,
+       0
+      ],
+      [
+       "feature_store-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "464ff4e3ce485ac5a17693d30e4702ec",
+     "expected": "partial_or_inconsistent_outcome",
+     "got": [],
+     "verdict": "no_failure_observed",
+     "hypotheses": [],
+     "spans": [
+      [
+       "commerce-entry",
+       1,
+       0
+      ],
+      [
+       "commerce-frontend",
+       1,
+       0
+      ],
+      [
+       "commerce-worker",
+       1,
+       0
+      ],
+      [
+       "commerce-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "storage_unavailable": [
+    {
+     "episode": "e92349efb3e2d126fbd8e7de3ed3c00f",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "rag-entry",
+       1,
+       1
+      ],
+      [
+       "rag-frontend",
+       1,
+       0
+      ],
+      [
+       "rag-worker",
+       1,
+       1
+      ],
+      [
+       "rag-store",
+       1,
+       0
+      ]
+     ]
+    },
+    {
+     "episode": "d423f678975b350d77e18b582e42d39f",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "local_inference-entry",
+       1,
+       1
+      ],
+      [
+       "local_inference-frontend",
+       1,
+       0
+      ],
+      [
+       "local_inference-worker",
+       1,
+       1
+      ],
+      [
+       "local_inference-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "stream_interrupted": [
+    {
+     "episode": "42b87c587a0ee2800aa0c586136f7818",
+     "expected": "model_failure",
+     "got": [
+      "tool_or_provider_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "tool_or_provider_failure",
+       "callee failed or timed out"
+      ]
+     ],
+     "spans": [
+      [
+       "webhook-entry",
+       1,
+       1
+      ],
+      [
+       "webhook-frontend",
+       1,
+       0
+      ],
+      [
+       "webhook-worker",
+       1,
+       0
+      ],
+      [
+       "webhook-store",
+       1,
+       1
+      ]
+     ]
+    },
+    {
+     "episode": "4e68528ce66372186e4acdd61aa8144f",
+     "expected": "model_failure",
+     "got": [
+      "tool_or_provider_failure",
+      "recent_change"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "tool_or_provider_failure",
+       "callee failed or timed out"
+      ],
+      [
+       "recent_change",
+       "failing service version was introduced recently"
+      ]
+     ],
+     "spans": [
+      [
+       "browser_agent-entry",
+       1,
+       1
+      ],
+      [
+       "browser_agent-frontend",
+       1,
+       1
+      ],
+      [
+       "browser_agent-worker",
+       1,
+       0
+      ],
+      [
+       "browser_agent-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ],
+   "upstream_timeout": [
+    {
+     "episode": "765893c7fc28ef4a7e30bb494add9290",
+     "expected": "tool_or_provider_failure",
+     "got": [
+      "model_failure"
+     ],
+     "verdict": "failure_observed",
+     "hypotheses": [
+      [
+       "model_failure",
+       "model response interrupted"
+      ]
+     ],
+     "spans": [
+      [
+       "rag-entry",
+       1,
+       1
+      ],
+      [
+       "rag-frontend",
+       1,
+       0
+      ],
+      [
+       "rag-worker",
+       1,
+       1
+      ],
+      [
+       "rag-store",
+       1,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "healthy_no_false_diagnosis": {
+   "n": 80,
+   "clean": 80
+  },
+  "report_mismatch_detection": {
+   "tp": 200,
+   "fp": 0,
+   "fn": 0,
+   "tn": 800,
+   "precision": 1.0,
+   "recall": 1.0,
+   "unverified": 0,
+   "per_scenario": {
+    "ambiguous_result": {
+     "predicted": 40,
+     "oracle_mismatch": 40
+    },
+    "cancelled": {
+     "predicted": 40,
+     "oracle_mismatch": 40
+    },
+    "false_success": {
+     "predicted": 40,
+     "oracle_mismatch": 40
+    },
+    "partial_commit": {
+     "predicted": 40,
+     "oracle_mismatch": 40
+    },
+    "stale_data": {
+     "predicted": 40,
+     "oracle_mismatch": 40
+    }
+   }
+  },
+  "seed": 4,
+  "ingest_seconds": 14.0,
+  "analysis_seconds": 46.7
+ },
+ "note": "synthetic Lab episodes; oracle used only for scoring"
+}
