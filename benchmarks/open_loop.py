@@ -105,7 +105,7 @@ def run(args):
     producer_errors = []
     start = time.monotonic() + .1
     counts = {"scheduled": 0, "sent": 0, "accepted": 0, "duplicated": 0,
-              "rejected": 0, "timed_out": 0, "unsent": 0, "offered_spans": 0}
+              "rejected": 0, "conflicting": 0, "timed_out": 0, "unsent": 0, "offered_spans": 0}
 
     def emit(row):
         with lock:
@@ -116,6 +116,7 @@ def run(args):
                 counts["accepted"] += row.get("accepted", 0)
                 counts["duplicated"] += row.get("duplicated", 0)
                 counts["rejected"] += row.get("rejected", 0)
+                counts["conflicting"] += row.get("conflicting", 0)
                 counts["timed_out"] += int(row.get("error") in ("ReadTimeout", "ConnectTimeout", "PoolTimeout"))
 
     def sender(work, lane):
@@ -140,13 +141,15 @@ def run(args):
                     accepted = int(response.headers.get("X-AgentFabric-Accepted-Spans", 0))
                     duplicated = int(response.headers.get("X-AgentFabric-Duplicate-Spans", 0))
                     rejected = int(response.headers.get("X-AgentFabric-Rejected-Spans", 0))
+                    conflicting = int(response.headers.get("X-AgentFabric-Conflicting-Spans", 0))
                 except httpx.RequestError as exc:
-                    status, error, accepted, duplicated, rejected = 0, type(exc).__name__, 0, 0, 0
+                    status, error, accepted, duplicated, rejected, conflicting = 0, type(exc).__name__, 0, 0, 0, 0
                 ended = time.monotonic()
                 emit({"lane": lane, "index": index, "trace_id": trace_id,
                       "offered_spans": offered if lane == "ingest" else 0,
                       "sent": True, "status": status, "error": error,
                       "accepted": accepted, "duplicated": duplicated, "rejected": rejected,
+                      "conflicting": conflicting,
                       "schedule_delay_ms": round((sent - scheduled) * 1000, 3),
                       "request_ms": round((ended - sent) * 1000, 3),
                       "scheduled_to_response_ms": round((ended - scheduled) * 1000, 3)})

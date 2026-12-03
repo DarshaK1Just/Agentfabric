@@ -23,21 +23,51 @@ def verify(args):
     out = args.run / "readbacks.jsonl"
     if out.exists():
         raise FileExistsError(out)
+    expected_by_trace = {}
+    offers_by_span = {}
+    for index, doc in enumerate(documents(args.corpus, summary["config"]["count"])):
+        if index not in requests:
+            continue
+        for sid, span in source_spans(doc).items():
+            trace_id = span["trace_id"]
+            expected_by_trace.setdefault(trace_id, {}).setdefault(sid, span)
+            offers_by_span.setdefault((trace_id, sid), []).append(index)
     verified = acknowledged_verified = unacknowledged_visible = mismatched = missing = 0
     with httpx.Client(base_url=args.url, timeout=args.timeout) as client, out.open("w") as sink:
-        for index, doc in enumerate(documents(args.corpus, summary["config"]["count"])):
-            if index not in requests:
-                continue
-            request = requests[index]
-            expected = source_spans(doc)
-            trace_id = next(iter(expected.values()))["trace_id"]
+        for trace_id, expected in expected_by_trace.items():
             try:
-                response = client.get(args.query_path.format(trace_id=trace_id),
-                    headers={"Authorization": f"Bearer {args.query_token}"})
-                if response.status_code != 200:
-                    raise ValueError(f"HTTP {response.status_code}")
-                view = response.json()
-                observed = {span["span_id"]: span for span in view["spans"]}
+                path = args.query_path.format(trace_id=trace_id)
+                headers = {"Authorization": f"Bearer {args.query_token}"}
+                observed = {}
+                watermark = next_after = None
+                pages = 0
+                intact = True
+                while True:
+                    params = {"after": next_after, "watermark": watermark} if next_after is not None else None
+                    response = client.get(path, headers=headers, params=params)
+                    if response.status_code != 200:
+                        raise ValueError(f"HTTP {response.status_code}")
+                    view = response.json()
+                    pages += 1
+                    if pages > 100000:
+                        raise ValueError("pagination_limit")
+                    if watermark is None:
+                        watermark = view.get("watermark")
+                    elif view.get("watermark") != watermark:
+                        raise ValueError("watermark_changed")
+                    intact = intact and view.get("page_integrity_verified", view.get("integrity_verified")) is True
+                    for span in view["spans"]:
+                        sid = span["span_id"]
+                        if sid in observed:
+                            raise ValueError("duplicate_page_span:" + sid)
+                        observed[sid] = span
+                    next_after = view.get("next_after")
+                    if next_after is None:
+                        break
+                if watermark is not None:
+                    check = client.get(path + "/verify", headers=headers)
+                    if check.status_code != 200 or check.json().get("integrity_verified") is not True:
+                        intact = False
                 errors = []
                 for sid, original in expected.items():
                     stored = observed.get(sid)
@@ -51,24 +81,24 @@ def verify(args):
                             errors.append(sid + ":" + key)
                     if stored.get("scope", {}).get("name") != original["scope_name"]:
                         errors.append(sid + ":scope")
-                    if view.get("integrity_verified") is True and not any(item.startswith(sid + ":") for item in errors):
+                    if intact and not any(item.startswith(sid + ":") for item in errors):
                         verified += 1
-                        if request["sent"] and request["status"] == 200:
+                        offers = [requests[index] for index in offers_by_span[(trace_id, sid)]]
+                        if any(offer["sent"] and offer.get("status") == 200 for offer in offers):
                             acknowledged_verified += 1
                         else:
                             unacknowledged_visible += 1
                 errors.extend(sid + ":unexpected" for sid in set(observed) - set(expected))
-                if view.get("integrity_verified") is not True:
+                if not intact:
                     errors.append("integrity_not_verified")
                 mismatched += len(errors)
-                row = {"index": index, "trace_id": trace_id, "status": 200,
-                       "request_sent": request["sent"], "request_status": request.get("status"),
+                row = {"trace_id": trace_id, "status": 200, "pages": pages,
+                       "watermark": watermark,
                        "expected_spans": len(expected), "observed_spans": len(observed),
-                       "integrity_verified": view.get("integrity_verified"), "errors": errors}
+                       "integrity_verified": intact, "errors": errors}
             except (httpx.RequestError, ValueError, KeyError) as exc:
                 missing += len(expected)
-                row = {"index": index, "trace_id": trace_id, "status": 0,
-                       "request_sent": request["sent"], "request_status": request.get("status"),
+                row = {"trace_id": trace_id, "status": 0,
                        "expected_spans": len(expected), "errors": [type(exc).__name__ + ":" + str(exc)[:100]]}
             sink.write(json.dumps(row, separators=(",", ":")) + "\n")
     result = {"acknowledged_requests": sum(x["sent"] and x.get("status") == 200 for x in requests.values()),
