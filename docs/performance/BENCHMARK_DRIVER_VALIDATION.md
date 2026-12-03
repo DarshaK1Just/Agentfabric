@@ -19,7 +19,7 @@ These six files are preserved in `AgentFabric-Ecosystem-Research/RAW_RESULTS`; n
 
 `benchmarks/open_loop.py` uses one producer, a bounded ingestion queue, independent sender threads with reusable HTTP connections, and an optional independent query queue. It writes every scheduled request to JSONL, including queue-full, HTTP failures and timeouts. It reports schedule delay and request time separately. `benchmarks/verify_open_loop.py` performs exhaustive source-field and integrity readback only after the load run. Tokens come from environment variables, and outputs record the exact Git commit, dirty state, corpus SHA-256 and seed. This is a bounded Python driver (100K maximum); no Go generator is justified by current evidence.
 
-The driver still needs a PostgreSQL run before its high-rate measurements can be called qualified. A 200 response is an API acknowledgement; crash recovery must establish physical durability. The API has no database-wait timing header, so DB wait cannot be inferred from end-to-end HTTP duration.
+The driver was subsequently used against a dedicated PostgreSQL 16.15 physical-storage instance. A 200 response is an API acknowledgement; crash recovery would be required to prove recovery durability. The API has no database-wait timing header, so DB wait cannot be inferred from end-to-end HTTP duration.
 
 ## Controlled local reference service
 
@@ -32,6 +32,8 @@ The driver still needs a PostgreSQL run before its high-rate measurements can be
 | 5 | 100 / 100 | 100 | 22.452 | 0.722 |
 
 The controlled service confirms that this driver separates roughly 20 ms service time from scheduling delay at 100/s. It does not calibrate AgentFabric at 10K/s or prove source/database performance.
+
+A later reference run offered 1,000 one-span requests at 500/s, above the qualified AgentFabric 50–100 envelope/s tests. All 1,000 were sent, accepted and readback-verified. Driver peak RSS was 52.3 MB and p95 arrival delay 11.743 ms; one 1,049 ms tail outlier remains visible in the raw records. This establishes adequate driver capacity for the AgentFabric tests at 50–100/s, not an exact high-rate timing calibration. Raw evidence is preserved under `PERFORMANCE_RAW/open_loop_reference_2026-12-03_500rps/` and included in the M2 evidence manifest.
 
 ## Overload and deadline controls
 
