@@ -209,7 +209,7 @@ class AssuranceTests(IntelligenceCase):
         self.post("/v1/connectors/catalog/import", {"entries": [manifest()]}, key=admin)
         cx = self.post("/v1/connectors", {"entry_id": "acme.orders", "name": "ledger", "base_url": self.svc.url, "credential": TOKEN,
                                           "expected_account": "acct_alpha", "expected_environment": "test"}, key=admin).json()
-        self.post(f"/v1/connectors/{cx['id']}/check", key=admin)
+        self.post(f"/v1/connectors/{cx['id']}/pull", key=admin)
         self.post(f"/v1/connectors/{cx['id']}/grant", {"level": "L2"}, key=admin)
         self.post(f"/v1/connectors/{cx['id']}/verify", key=admin)
         self.post(f"/v1/connectors/{cx['id']}/grant", {"level": "L3"}, key=admin)
