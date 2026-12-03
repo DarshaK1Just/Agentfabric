@@ -114,10 +114,14 @@ class GapReportTests(GapCase):
         self.assertEqual((actions["ask_exporter_owner"]["can_run"], actions["ask_exporter_owner"]["blocked_by"]), (False, ["manual_action"]))
         self.assertEqual(report["observed_application_outcome"], "indeterminate")
 
-    def test_a_failed_trace_needs_no_confirmation_of_success(self):
-        self.bind()
+    def test_a_reported_failure_proposes_a_read_to_learn_whether_the_effect_happened_but_only_with_a_usable_binding(self):
         self.send(sp(tid(6), sid(61), "frontend", "POST /pay", 0, 100, status=504, error="Timeout", attrs={"order.id": "ord_0001"}))
-        self.assertEqual(self.gaps(6)["gaps"], [], "the failure is already an observation; no read is proposed unprompted")
+        self.assertEqual(self.gaps(6)["gaps"], [], "without a binding nothing could be proposed, and the failure is already an observation")
+        self.bind()
+        report = self.gaps(6)
+        self.assertEqual([g["kind"] for g in report["gaps"]], ["no_independent_outcome"])
+        self.assertIn("retry could duplicate", report["gaps"][0]["why_it_matters"])
+        self.assertEqual([(s["action"], s["can_run"]) for s in report["plan"]["steps"]], [("readonly_provider_read", True)])
 
     def test_investigation_and_assurance_surface_the_open_gaps(self):
         binding = self.bind()
