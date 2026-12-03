@@ -208,11 +208,9 @@ class VerificationPlanExecutionTests(GapCase):
         plan, step = self.read_plan(13)
         self.approve(plan, step)
         self.conn.execute("UPDATE verification_steps SET approval_expires_at='2020-01-01T00:00:00.000Z' WHERE id=?", (step,))
-        self.conn.commit()
         r = self.execute(plan, step)
         self.assertEqual((r.status_code, r.json()["error"]["message"]), (409, "Execution refused: approval_expired"))
         self.conn.execute("UPDATE verification_plans SET expires_at='2020-01-01T00:00:00.000Z' WHERE id=?", (plan,))
-        self.conn.commit()
         self.assertEqual(self.approve(plan, step).json()["error"]["code"], "plan_expired")
         view = self.get(f"/v1/intelligence/verification-plans/{plan}").json()["plan"]
         self.assertEqual(view["status"], "expired")
