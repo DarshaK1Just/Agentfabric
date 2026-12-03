@@ -1,0 +1,7 @@
+# Revision-bound performance baseline
+
+**State: BLOCKED for AgentFabric backend qualification.** The checkpoint is `31f0f73e07865ed41bf5ab38115b0cd38debda7e`. The isolated performance branch is `codex/m2-performance-qualification`. Claude's worktree was not edited. Existing 10K PostgreSQL results are compatibility and readback evidence, but their source identity, durability mode, host contention, and independent arrival fidelity are insufficient for a performance baseline. They used a single inline readback loop.
+
+The first clean-revision result in this branch is the local reference-driver validation at `26739cad8f2cdc40054b66cef3d43f21aee4de18`; it is **not** an AgentFabric baseline. Its full metadata and raw per-request records are under `evidence/`. No physically durable PostgreSQL or temporary-filesystem PostgreSQL result was produced in this task.
+
+Before a backend baseline: agree an exclusive quiet window with Claude; use a disposable local database; record PostgreSQL version/settings and storage type, `synchronous_commit`/`fsync`, API/worker counts, pool limits, rate limits, CPU/RAM/storage, warmup, measurement period and competing processes in `--environment` JSON. Run three sequential trials at each offered rate, with separate query-only and mixed lanes and post-run exhaustive verification. Report failed, timed-out and unsent requests. The current driver has no server-side DB-wait probe or crash-recovery test, so those measurements remain unavailable.

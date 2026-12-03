@@ -88,6 +88,9 @@ def run(args):
             1 <= args.senders <= 128 and 1 <= args.queue <= 100000 and
             0 < args.timeout <= 60 and 0 <= args.query_rate <= 10000):
         raise ValueError("count/rate/senders/queue/timeout out of bounded range")
+    lane = getattr(args, "lane", "ingest")
+    if lane not in ("ingest", "query", "mixed") or (lane != "ingest" and args.query_rate <= 0):
+        raise ValueError("query and mixed lanes require positive query rate")
     if args.out.exists():
         raise FileExistsError(args.out)
     args.out.mkdir(parents=True)
@@ -146,17 +149,34 @@ def run(args):
                       "scheduled_to_response_ms": round((ended - scheduled) * 1000, 3)})
                 work.task_done()
 
+    ingest_workers = args.senders if lane != "query" else 0
+    query_workers = args.query_senders if lane != "ingest" else 0
     threads = [threading.Thread(target=sender, args=(jobs, "ingest"), daemon=True)
-               for _ in range(args.senders)]
+               for _ in range(ingest_workers)]
     threads += [threading.Thread(target=sender, args=(query_jobs, "query"), daemon=True)
-                for _ in range(args.query_senders if args.query_rate else 0)]
+                for _ in range(query_workers)]
+
+    def produce_queries():
+        for index, doc in enumerate(documents(args.corpus, args.count)):
+            scheduled = start + index / args.query_rate
+            delay = scheduled - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            trace_id = next(iter(source_spans(doc).values()))["trace_id"]
+            try:
+                query_jobs.put_nowait((index, scheduled, None, trace_id, 0))
+            except queue.Full:
+                emit({"lane": "query", "index": index, "trace_id": trace_id,
+                      "sent": False, "error": "driver_queue_full"})
+
     with raw_path.open("w", buffering=1024 * 1024) as raw:
         for thread in threads:
             thread.start()
-        query_index = 0
-        known_traces = []
+        query_producer = threading.Thread(target=produce_queries, daemon=True) if lane != "ingest" else None
+        if query_producer:
+            query_producer.start()
         try:
-            for index, doc in enumerate(documents(args.corpus, args.count)):
+            for index, doc in enumerate(documents(args.corpus, args.count) if lane != "query" else ()):
                 scheduled = start + index / args.rate
                 delay = scheduled - time.monotonic()
                 if delay > 0:
@@ -166,28 +186,18 @@ def run(args):
                 body = json.dumps(doc, separators=(",", ":")).encode()
                 counts["scheduled"] += 1
                 counts["offered_spans"] += len(spans)
-                known_traces.append(trace_id)
                 try:
                     jobs.put_nowait((index, scheduled, body, trace_id, len(spans)))
                 except queue.Full:
                     emit({"lane": "ingest", "index": index, "trace_id": trace_id,
                           "offered_spans": len(spans), "sent": False, "error": "driver_queue_full",
                           "accepted": 0, "duplicated": 0, "rejected": 0})
-                if args.query_rate:
-                    # Independent queue and workers; queries sample already offered traces.
-                    while start + query_index / args.query_rate <= time.monotonic():
-                        qscheduled = start + query_index / args.query_rate
-                        qtrace = known_traces[query_index % len(known_traces)]
-                        try:
-                            query_jobs.put_nowait((query_index, qscheduled, None, qtrace, 0))
-                        except queue.Full:
-                            emit({"lane": "query", "index": query_index, "trace_id": qtrace,
-                                  "sent": False, "error": "driver_queue_full"})
-                        query_index += 1
         finally:
-            for _ in range(args.senders):
+            if query_producer:
+                query_producer.join()
+            for _ in range(ingest_workers):
                 jobs.put(stop)
-            for _ in range(args.query_senders if args.query_rate else 0):
+            for _ in range(query_workers):
                 query_jobs.put(stop)
             jobs.join()
             query_jobs.join()
@@ -206,7 +216,7 @@ def run(args):
                        "cpu_physical": psutil.cpu_count(logical=False),
                        "ram_bytes": psutil.virtual_memory().total,
                        "storage": str(args.out.stat().st_dev)},
-              "config": {"rate": args.rate, "senders": args.senders, "queue": args.queue,
+              "config": {"lane": lane, "rate": args.rate, "senders": args.senders, "queue": args.queue,
                          "query_rate": args.query_rate, "query_senders": args.query_senders,
                          "timeout_s": args.timeout, "count": args.count},
               "elapsed_s": round(elapsed, 3), "counts": counts,
@@ -236,6 +246,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--query-rate", type=float, default=0)
     parser.add_argument("--query-senders", type=int, default=4)
+    parser.add_argument("--lane", choices=("ingest", "query", "mixed"), default="ingest")
     parser.add_argument("--ingest-path", default="/v1/otlp/v1/traces")
     parser.add_argument("--query-path", default="/v1/telemetry/traces/{trace_id}")
     args = parser.parse_args()
