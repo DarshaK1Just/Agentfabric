@@ -41,13 +41,32 @@ health diagnosis (`policy`, `network`, `auth`, `protocol`), credential lifecycle
 expired, expiry fails the health check), HMAC webhook signatures. Credentials are encrypted with the workspace vault, are
 write-only, need the `secrets` permission, and are never returned or logged.
 
-## Mechanisms
-`otlp`, `openinference`, `openapi`, `mcp`, `http`, `webhook`, `event_stream`, `sdk`, `batch_import`, `custom_adapter` are valid
-manifest mechanisms. **Implemented end to end:** native OTLP (M1, `/v1/otlp/v1/traces`), `http` / `openapi` pull with health,
-pagination, retry and auth, read-only verification, and signed inbound webhooks (`POST /v1/connectors/{id}/webhook`, HMAC-SHA256
-of the exact body, mapped by `webhook.mapping` through ordinary ingest). **Declared but not implemented:** `event_stream`,
-`batch_import`, `custom_adapter` runtimes, OAuth client-credentials token exchange (scheme accepted in manifests, no token
-fetch), mTLS, MCP/A2A live discovery (manifest derivation from a `tools/list` result only), log and metric ingestion.
+## Mechanisms: implemented vs not
+`otlp`, `openinference`, `openapi`, `mcp`, `http`, `webhook`, `event_stream`, `sdk`, `batch_import`, `custom_adapter` are *valid manifest
+values*. A valid manifest value is **not** a working runtime.
+
+**Implemented and tested** (real local services, no mocked transport): native OTLP traces (`/v1/otlp/v1/traces`); `http` and `openapi`
+pull with health check, bearer/api-key/basic auth, cursor/offset/page pagination, retry with `Retry-After`, local rate limit and
+egress guard; read-only verification bound to a provider-reported account; signed inbound `webhook` events (HMAC-SHA256 over the exact
+body, mapped by `webhook.mapping` through ordinary ingest).
+
+**Unsupported in this build (do not rely on, none is tested):**
+| Capability | State |
+|---|---|
+| OAuth 2 client-credentials | scheme accepted in a manifest; **no token exchange, refresh or storage of tokens** |
+| mTLS | scheme accepted in a manifest; **no client certificate handling** |
+| `event_stream` (SSE, Kafka, queues) | manifest value only; no consumer |
+| `batch_import` | manifest value only; no file/object import runtime |
+| `custom_adapter` (Python/TypeScript plug-ins) | manifest value only; no loader or sandbox |
+| MCP and agent-to-agent live discovery or transport | a manifest can be *derived* from a supplied `tools/list` result; AgentFabric never connects to an MCP server or A2A peer |
+| `openinference` semantic mapping | manifest value only; spans are stored as native OTLP attributes |
+| Logs and metrics ingestion | not implemented |
+| **L4 Reproduce, L5 Govern grants** | **unbound**: `grant` refuses with `blocked`; no trusted harness or policy engine is attached to connectors |
+| Credential rotation automation | only the lifecycle *state* (ok / rotate_soon / expired) and an expiry-failing health check |
+
+Not advertised because untested: OpenAI-compatible, Anthropic, LangGraph, RAG/vector, ML batch and enterprise application
+*connectors*. Their traffic can arrive as native OTLP, and the Codex capture examples exist, but there is no manifest or
+live-service connector test for any of them in this branch.
 
 ## Importers
 `from_openapi` derives a manifest declaring L1 only (read operations observable; write operations recorded as not covered),
@@ -55,8 +74,6 @@ fetch), mTLS, MCP/A2A live discovery (manifest derivation from a `tools/list` re
 (synthetic, schema-only) entries validate in well under a second in `studio_tests/test_connectors.py`; that proves schema
 handling, not 1,500 integrations.
 
-## Representative integrations exercised (real local services, no mocked transport)
-Authenticated custom HTTP business API (bearer, cursor pagination, 429 retry, account identity, object read-back), n8n-style
-signed webhook, OpenAPI- and MCP-derived manifests. OpenAI-compatible, Anthropic, LangGraph, RAG, ML batch and enterprise
-application *telemetry* are covered by the native OTLP path and the Codex capture examples; their connector manifests and
-live-service tests are **not** written yet.
+## Integrations actually exercised by tests
+An authenticated custom HTTP business API (bearer auth, cursor pagination, a 429 retried once, account identity, object read-back), an
+n8n-style signed webhook, and OpenAPI- and MCP-derived manifests (schema derivation only). Nothing else is claimed.
