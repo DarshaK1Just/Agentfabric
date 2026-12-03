@@ -120,23 +120,87 @@ class NativeTelemetryTests(StudioCase):
         self.assertEqual(len(self.read("3" * 32).json()["spans"]), 1)
         self.assertEqual(self.read("1" * 32).json()["conflicting_offers"], 1)
 
-    def test_cursor_walk_is_stable_while_spans_arrive_behind_the_cursor(self):
+    def walk(self, trace, limit=2, between=None):
+        """Snapshot walk: pin the watermark on page one, then follow next_after with the same watermark."""
+        seen, page = [], self.get(f"/v1/telemetry/traces/{trace}?limit={limit}").json()
+        watermark = page["watermark"]
+        while True:
+            seen += [s["span_id"] for s in page["spans"]]
+            if between:
+                between()
+                between = None
+            if page["next_after"] is None:
+                return seen, watermark
+            page = self.get(f"/v1/telemetry/traces/{trace}?limit={limit}&after={page['next_after']}&watermark={watermark}").json()
+
+    def test_snapshot_walk_is_exact_while_spans_arrive_and_continuation_finds_the_rest(self):
         doc = envelope(trace="7" * 32)
         raw = doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
         doc["resourceSpans"][0]["scopeSpans"][0]["spans"] = [dict(raw, spanId=f"{i * 2 + 2:016x}") for i in range(5)]
         self.assertEqual(self.send(doc).status_code, 200)
-        page1 = self.get(f"/v1/telemetry/traces/{'7' * 32}?limit=2").json()
-        late = envelope(trace="7" * 32, span=f"{1:016x}")  # sorts before the cursor and arrives after it
-        self.assertEqual(self.send(late).status_code, 200)
-        seen = [s["span_id"] for s in page1["spans"]]
-        cursor = page1["next_cursor"]
-        while cursor:
-            page = self.get(f"/v1/telemetry/traces/{'7' * 32}?limit=2&cursor={cursor}").json()
-            seen += [s["span_id"] for s in page["spans"]]
-            cursor = page["next_cursor"]
-        self.assertEqual(seen, [f"{i * 2 + 2:016x}" for i in range(5)])  # no repeats, no shifts
-        self.assertEqual(page["total_span_count"], 6)  # the late span is detectable, not silently hidden
-        self.assertEqual(self.get(f"/v1/telemetry/traces/{'7' * 32}?cursor=zz").status_code, 422)
+        initial = {f"{i * 2 + 2:016x}" for i in range(5)}
+        late_ids = [f"{1:016x}", f"{99:016x}"]  # one sorts before every id, one after: neither may disturb the walk
+        seen, watermark = self.walk("7" * 32, between=lambda: [self.send(envelope(trace="7" * 32, span=s)) for s in late_ids])
+        self.assertEqual(len(seen), len(set(seen)), "no duplicates")
+        self.assertEqual(set(seen), initial, "exactly the spans that existed at the watermark")
+        head = self.get(f"/v1/telemetry/traces/{'7' * 32}?limit=2&watermark={watermark}").json()
+        self.assertTrue(head["newer_available"])
+        self.assertEqual(head["total_span_count"], 5)
+        rest = self.get(f"/v1/telemetry/traces/{'7' * 32}?after={head['continue_from']}").json()
+        self.assertEqual({s["span_id"] for s in rest["spans"]}, set(late_ids), "continuation omits nothing")
+        for bad in ("after=-1", "watermark=999", "after=3&watermark=2"):
+            self.assertIn(self.get(f"/v1/telemetry/traces/{'7' * 32}?{bad}").status_code, (422,))
+
+    def test_concurrent_ingestion_cannot_omit_or_duplicate_evidence(self):
+        import threading
+        trace = "8" * 32
+        self.assertEqual(self.send(envelope(trace=trace, span=f"{1:016x}")).status_code, 200)
+        stop, sent, errors = threading.Event(), [f"{1:016x}"], []
+
+        def writer(base):
+            n = 0
+            while not stop.is_set() and n < 40:
+                span = f"{base + n:016x}"
+                response = self.send(envelope(trace=trace, span=span))
+                (sent if response.status_code == 200 else errors).append(span if response.status_code == 200 else response.status_code)
+                n += 1
+
+        threads = [threading.Thread(target=writer, args=(1000 * (i + 1),)) for i in range(3)]
+        for thread in threads:
+            thread.start()
+        collected, after = [], 0
+        for _ in range(6):  # repeated snapshot walks chained with continue_from
+            page = self.get(f"/v1/telemetry/traces/{trace}?limit=7&after={after}").json()
+            watermark = page["watermark"]
+            while True:
+                collected += [s["ingest_seq"] for s in page["spans"]]
+                if page["next_after"] is None:
+                    break
+                page = self.get(f"/v1/telemetry/traces/{trace}?limit=7&after={page['next_after']}&watermark={watermark}").json()
+            after = watermark
+        for thread in threads:
+            thread.join()
+        stop.set()
+        page = self.get(f"/v1/telemetry/traces/{trace}?limit=1000&after={after}").json()
+        collected += [s["ingest_seq"] for s in page["spans"]]
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(collected), list(range(1, len(sent) + 1)), "every committed span exactly once, no gaps")
+        self.assertEqual(len(sent), len(set(sent)))
+
+    def test_repeated_and_distinct_conflicts_use_bounded_storage(self):
+        self.assertEqual(self.send(envelope(trace="5" * 32)).status_code, 200)
+        forged = envelope(trace="5" * 32, service="forged")
+        for _ in range(30):
+            self.assertEqual(self.send(forged).headers["X-AgentFabric-Conflicting-Spans"], "1")
+        rows = self.conn.execute("SELECT delivery_count FROM telemetry_span_conflicts").fetchall()
+        self.assertEqual([r[0] for r in rows], [30], "identical redelivery is one row with a count")
+        for i in range(40):
+            self.send(envelope(trace="5" * 32, service=f"variant-{i}"))
+        count = self.conn.execute("SELECT COUNT(*) FROM telemetry_span_conflicts").fetchone()[0]
+        self.assertEqual(count, 16)
+        overflow = self.conn.execute("SELECT conflict_overflow FROM telemetry_spans").fetchone()[0]
+        self.assertEqual(overflow, 40 - 15)
+        self.assertEqual(self.read("5" * 32).json()["conflicting_offers"], 30 + 40)
 
     def test_missing_source_provenance_fails_readback_integrity(self):
         self.assertEqual(self.send(envelope()).status_code, 200)
@@ -181,7 +245,7 @@ class NativeTelemetryTests(StudioCase):
         last = envelope(trace="6" * 32, span=f"{1001:016x}")
         self.assertEqual(self.send(last).status_code, 200)
         page1 = self.read("6" * 32).json()
-        page2 = self.get(f"/v1/telemetry/traces/{'6' * 32}?cursor={page1['next_cursor']}").json()
+        page2 = self.get(f"/v1/telemetry/traces/{'6' * 32}?after={page1['next_after']}&watermark={page1['watermark']}").json()
         self.assertEqual((page1["span_count_returned"], page2["span_count_returned"]), (1000, 1))
         self.assertEqual(page1["total_span_count"], 1001)
         self.assertTrue(self.get(f"/v1/telemetry/traces/{'6' * 32}/verify").json()["integrity_verified"])

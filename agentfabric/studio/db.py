@@ -329,12 +329,33 @@ MIGRATIONS = [
         PRIMARY KEY(workspace_id, trace_id, span_id, connection_id),
         FOREIGN KEY(workspace_id, trace_id, span_id) REFERENCES telemetry_spans(workspace_id, trace_id, span_id));
     CREATE INDEX telemetry_spans_trace ON telemetry_spans(workspace_id, trace_id);
+    """,
+    # --- 18: ingest watermark, bounded conflict evidence, native observed incidents (17 stays as released to Codex DBs).
+    """
+    ALTER TABLE telemetry_traces ADD COLUMN ingest_seq INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE telemetry_spans ADD COLUMN ingest_seq INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE telemetry_spans ADD COLUMN conflict_overflow INTEGER NOT NULL DEFAULT 0;
+    UPDATE telemetry_spans SET ingest_seq=(SELECT x.rn FROM (SELECT workspace_id AS w, trace_id AS t, span_id AS s, ROW_NUMBER() OVER (PARTITION BY workspace_id, trace_id ORDER BY received_at, span_id) AS rn FROM telemetry_spans) x WHERE x.w=telemetry_spans.workspace_id AND x.t=telemetry_spans.trace_id AND x.s=telemetry_spans.span_id);
+    UPDATE telemetry_traces SET ingest_seq=(SELECT COUNT(*) FROM telemetry_spans s WHERE s.workspace_id=telemetry_traces.workspace_id AND s.trace_id=telemetry_traces.trace_id);
+    CREATE UNIQUE INDEX telemetry_spans_seq ON telemetry_spans(workspace_id, trace_id, ingest_seq);
     CREATE TABLE telemetry_span_conflicts(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
         workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL,
-        connection_id TEXT NOT NULL REFERENCES connections(id), seen_at TEXT NOT NULL,
-        stored_hash TEXT NOT NULL, offered_hash TEXT NOT NULL, raw_sha256 TEXT NOT NULL);
-    CREATE INDEX telemetry_span_conflicts_span ON telemetry_span_conflicts(workspace_id, trace_id, span_id);
+        connection_id TEXT NOT NULL REFERENCES connections(id), offered_hash TEXT NOT NULL,
+        stored_hash TEXT NOT NULL, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+        delivery_count INTEGER NOT NULL DEFAULT 1, first_raw_sha256 TEXT NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id, span_id, connection_id, offered_hash));
+    CREATE TABLE telemetry_incidents(
+        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), fingerprint TEXT NOT NULL,
+        service_name TEXT NOT NULL, span_name TEXT NOT NULL, error_type TEXT NOT NULL, message TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open', occurrence_count INTEGER NOT NULL DEFAULT 0,
+        sample_trace_id TEXT NOT NULL, sample_span_id TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+        UNIQUE(workspace_id, fingerprint));
+    CREATE TABLE telemetry_incident_spans(
+        workspace_id TEXT NOT NULL, incident_id TEXT NOT NULL REFERENCES telemetry_incidents(id),
+        trace_id TEXT NOT NULL, span_id TEXT NOT NULL, service_name TEXT NOT NULL, observed_at TEXT NOT NULL,
+        PRIMARY KEY(workspace_id, incident_id, trace_id, span_id));
+    CREATE INDEX telemetry_incidents_seen ON telemetry_incidents(workspace_id, last_seen_at);
     """,
 ]
 
