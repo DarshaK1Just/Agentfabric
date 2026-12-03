@@ -185,6 +185,73 @@ class ConcurrencyTests(SchemaCase):
         self.assertIsNone(conn.execute("SELECT to_regclass('half_done')").fetchone()[0])
 
 
+NEW_TABLES_BY_VERSION = {17: {"telemetry_traces", "telemetry_spans", "telemetry_span_sources"},
+                         18: {"telemetry_span_conflicts", "telemetry_incidents", "telemetry_incident_spans"},
+                         19: {"connector_catalog", "connector_instances"},
+                         20: {"connector_invalidations", "connector_exchanges", "connector_observations"},
+                         21: {"intel_checkpoint", "intel_entities", "intel_edges", "intel_service_versions", "intel_version_traces", "intel_pending"},
+                         22: {"verification_bindings", "verification_evidence"},
+                         23: {"verification_plans", "verification_steps"}}
+
+
+@postgres_required
+class PopulatedUpgradeTests(unittest.TestCase):
+    """Upgrades on PostgreSQL from older, already populated schemas to the latest, keeping every row (AF-M3/M4 migrations 19-23)."""
+
+    def fresh_schema(self):
+        schema = "t_" + uuid.uuid4().hex[:16]
+        url = schema_url(schema)
+        create_schema(schema)
+        self.addCleanup(drop_schema, schema)
+        self.addCleanup(close_pool, url)
+        return url
+
+    def populate(self, conn, version):
+        conn.execute("INSERT INTO workspaces(id,name,created_at) VALUES ('ws_keep','keep','2026-01-01T00:00:00Z')")
+        if version == 17:  # no watermark column yet: the migration must backfill one from (received_at, span_id)
+            conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,span_count,created_at,updated_at) VALUES ('ws_keep','t1',1,2,'x','x')")
+            for span, stamp in (("aa", "2026-01-01T00:00:01Z"), ("bb", "2026-01-01T00:00:02Z")):
+                conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at) VALUES ('ws_keep','t1',?,'{}','h',?)", (span, stamp))
+        elif version >= 18:  # the watermark exists and is unique per trace, so a populated database already carries one
+            conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,span_count,ingest_seq,created_at,updated_at) VALUES ('ws_keep','t1',1,2,2,'x','x')")
+            for seq, span in ((1, "aa"), (2, "bb")):
+                conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at,ingest_seq) VALUES ('ws_keep','t1',?,'{}','h','x',?)", (span, seq))
+        if version >= 19:
+            conn.execute("INSERT INTO connector_catalog(workspace_id,entry_id,version,mechanism,category,manifest_json,manifest_digest,status,problems_json,imported_at) "
+                         "VALUES ('ws_keep','e1','1.0.0','http','other','{}','d1','schema_valid','[]','x')")
+            conn.execute("INSERT INTO connector_instances(id,workspace_id,entry_id,name,base_url,created_at) VALUES ('cx1','ws_keep','e1','n1','http://x','x')")
+
+    def test_every_older_version_upgrades_with_its_rows_intact(self):
+        from unittest import mock
+        from agentfabric.studio import db
+        latest = len(db.MIGRATIONS)
+        self.assertGreaterEqual(latest, 23)
+        for start in (16, 17, 18, 19, 20, 21, 22):
+            with self.subTest(start=start):
+                conn = db.connect(self.fresh_schema())
+                self.addCleanup(conn.close)
+                with mock.patch.object(db, "MIGRATIONS", db.MIGRATIONS[:start]):
+                    db.migrate(conn)
+                self.assertEqual(db.schema_version(conn), start)
+                self.populate(conn, start)
+                self.assertEqual(db.migrate(conn), latest)
+                self.assertEqual(db.schema_version(conn), latest)
+                tables = {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema()").fetchall()}
+                for version, names in NEW_TABLES_BY_VERSION.items():
+                    self.assertTrue(names <= tables, (start, version, names - tables))
+                self.assertEqual(conn.execute("SELECT name FROM workspaces WHERE id='ws_keep'").fetchone()[0], "keep")
+                if start >= 17:
+                    spans = [tuple(r) for r in conn.execute("SELECT span_id,ingest_seq FROM telemetry_spans WHERE trace_id='t1' ORDER BY ingest_seq").fetchall()]
+                    self.assertEqual(spans, [("aa", 1), ("bb", 2)], "existing spans keep their order and get a watermark")
+                    self.assertEqual(conn.execute("SELECT ingest_seq FROM telemetry_traces WHERE trace_id='t1'").fetchone()[0], 2)
+                if start >= 19:
+                    self.assertEqual(conn.execute("SELECT name FROM connector_instances WHERE id='cx1'").fetchone()[0], "n1")
+                if start == 19:  # created before the lifecycle columns existed: starts at revision 1, no credential revision, not exchanged, digest unknown
+                    row = conn.execute("SELECT config_revision, credential_revision, observe_exchanges, manifest_digest FROM connector_instances WHERE id='cx1'").fetchone()
+                    self.assertEqual(tuple(row), (1, 0, 0, ""), "an older instance must be verified again before it carries any authority")
+                self.assertEqual(db.migrate(conn), latest, "running again changes nothing")
+
+
 @postgres_required
 class DataMigrationTests(StudioCase):
     """SQLite -> PostgreSQL with real data: a worker-executed run (jobs, runs, evidence), ingestion (hash chain), audit."""
