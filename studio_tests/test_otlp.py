@@ -138,7 +138,7 @@ class OtlpApiTests(StudioCase):
         headers = {"Authorization": f"Bearer {key or self.token}", "Content-Type": ctype}
         if encoding:
             headers["Content-Encoding"] = encoding
-        return self.client.post("/v1/otlp/v1/traces", content=data, headers=headers)
+        return self.client.post("/v1/otlp/legacy/v1/traces", content=data, headers=headers)
 
     def executions(self):
         return self.get("/v1/external-executions").json()["items"]
@@ -272,7 +272,7 @@ class RealExporterEndToEnd(StudioCase):
             except OSError:
                 time.sleep(0.1)
         env = dict(os.environ, PYTHONPATH=str(ROOT), OTEL_SERVICE_NAME="support-agent-otel", AGENT_VERSION="otel-v1",
-                   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=f"http://127.0.0.1:{port}/v1/otlp/v1/traces",
+                   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=f"http://127.0.0.1:{port}/v1/otlp/legacy/v1/traces",
                    OTEL_EXPORTER_OTLP_HEADERS=f"Authorization=Bearer {created['ingest_token']}")
         agent = subprocess.run([sys.executable, "-m", "examples.otel_agent"], cwd=ROOT, env=env, capture_output=True,
                                text=True, timeout=120)
