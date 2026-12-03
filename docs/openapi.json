@@ -5514,6 +5514,210 @@
         "title": "SuiteView",
         "type": "object"
       },
+      "TelemetryTrace": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "business_outcome": {
+            "const": "unverified",
+            "title": "Business Outcome",
+            "type": "string"
+          },
+          "complete_readback": {
+            "title": "Complete Readback",
+            "type": "boolean"
+          },
+          "completion": {
+            "const": "unknown",
+            "title": "Completion",
+            "type": "string"
+          },
+          "conflicting_offers": {
+            "title": "Conflicting Offers",
+            "type": "integer"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "integrity_verified": {
+            "title": "Integrity Verified",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "missing_parent_span_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Parent Span Ids",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "normalization": {
+            "title": "Normalization",
+            "type": "string"
+          },
+          "page_integrity_verified": {
+            "title": "Page Integrity Verified",
+            "type": "boolean"
+          },
+          "root_spans_seen": {
+            "title": "Root Spans Seen",
+            "type": "integer"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "span_count_returned": {
+            "title": "Span Count Returned",
+            "type": "integer"
+          },
+          "spans": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "structure": {
+            "enum": [
+              "connected",
+              "partial"
+            ],
+            "title": "Structure",
+            "type": "string"
+          },
+          "total_span_count": {
+            "title": "Total Span Count",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trust_class": {
+            "const": "telemetry_observation",
+            "title": "Trust Class",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "workspace_id",
+          "trust_class",
+          "schema_version",
+          "normalization",
+          "business_outcome",
+          "completion",
+          "structure",
+          "root_spans_seen",
+          "missing_parent_span_ids",
+          "span_count_returned",
+          "total_span_count",
+          "as_of",
+          "conflicting_offers",
+          "limit",
+          "complete_readback",
+          "page_integrity_verified",
+          "integrity_verified",
+          "spans"
+        ],
+        "title": "TelemetryTrace",
+        "type": "object"
+      },
+      "TelemetryVerify": {
+        "additionalProperties": true,
+        "properties": {
+          "business_outcome": {
+            "anyOf": [
+              {
+                "const": "unverified",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Outcome"
+          },
+          "checked_spans": {
+            "title": "Checked Spans",
+            "type": "integer"
+          },
+          "integrity_verified": {
+            "title": "Integrity Verified",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "total_span_count": {
+            "title": "Total Span Count",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trust_class": {
+            "anyOf": [
+              {
+                "const": "telemetry_observation",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust Class"
+          }
+        },
+        "required": [
+          "trace_id",
+          "integrity_verified",
+          "checked_spans",
+          "total_span_count"
+        ],
+        "title": "TelemetryVerify",
+        "type": "object"
+      },
       "UncertainEffects": {
         "properties": {
           "items": {
@@ -9524,13 +9728,19 @@
           },
           {
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{16}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -9550,7 +9760,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryTrace"
+                }
               }
             },
             "description": "Successful Response"
@@ -9590,7 +9802,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryVerify"
+                }
               }
             },
             "description": "Successful Response"

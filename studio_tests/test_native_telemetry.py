@@ -75,8 +75,15 @@ class NativeTelemetryTests(StudioCase):
         changed = json.loads(json.dumps(child))
         changed["resourceSpans"][0]["resource"]["attributes"][0]["value"]["stringValue"] = "forged"
         conflict = self.send(changed)
-        self.assertEqual(conflict.status_code, 409)
-        self.assertEqual(len(self.read().json()["spans"]), 2)
+        self.assertEqual(conflict.status_code, 200)
+        self.assertEqual(conflict.headers["X-AgentFabric-Conflicting-Spans"], "1")
+        self.assertEqual(conflict.headers["X-AgentFabric-Rejected-Spans"], "1")
+        self.assertEqual(conflict.json()["partialSuccess"]["rejectedSpans"], "1")
+        view = self.read().json()
+        self.assertEqual(len(view["spans"]), 2)
+        self.assertEqual(view["conflicting_offers"], 1)
+        stored = next(s for s in view["spans"] if s["span_id"] == "c" * 16)
+        self.assertNotEqual(stored["resource"].get("service.name"), "forged")
 
     def test_tenant_scope_and_compression(self):
         self.assertEqual(self.send(envelope(), compressed=True).status_code, 200)
@@ -95,7 +102,7 @@ class NativeTelemetryTests(StudioCase):
         self.assertEqual(response.json()["partialSuccess"]["rejectedSpans"], "1")
         self.assertEqual(len(self.read("f" * 32).json()["spans"]), 1)
 
-    def test_multiple_traces_and_conflict_rolls_back_whole_export(self):
+    def test_conflict_rejects_only_the_conflicting_span_and_commits_the_rest(self):
         first = envelope(trace="1" * 32)
         second = envelope(trace="2" * 32, span="c" * 16)
         first["resourceSpans"].extend(second["resourceSpans"])
@@ -106,8 +113,30 @@ class NativeTelemetryTests(StudioCase):
         third = envelope(trace="3" * 32, span="d" * 16)
         changed = envelope(trace="1" * 32, service="different")
         third["resourceSpans"].extend(changed["resourceSpans"])
-        self.assertEqual(self.send(third).status_code, 409)
-        self.assertEqual(self.read("3" * 32).status_code, 404)
+        mixed = self.send(third)
+        self.assertEqual(mixed.status_code, 200, mixed.text)
+        self.assertEqual(mixed.headers["X-AgentFabric-Accepted-Spans"], "1")
+        self.assertEqual(mixed.headers["X-AgentFabric-Conflicting-Spans"], "1")
+        self.assertEqual(len(self.read("3" * 32).json()["spans"]), 1)
+        self.assertEqual(self.read("1" * 32).json()["conflicting_offers"], 1)
+
+    def test_cursor_walk_is_stable_while_spans_arrive_behind_the_cursor(self):
+        doc = envelope(trace="7" * 32)
+        raw = doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        doc["resourceSpans"][0]["scopeSpans"][0]["spans"] = [dict(raw, spanId=f"{i * 2 + 2:016x}") for i in range(5)]
+        self.assertEqual(self.send(doc).status_code, 200)
+        page1 = self.get(f"/v1/telemetry/traces/{'7' * 32}?limit=2").json()
+        late = envelope(trace="7" * 32, span=f"{1:016x}")  # sorts before the cursor and arrives after it
+        self.assertEqual(self.send(late).status_code, 200)
+        seen = [s["span_id"] for s in page1["spans"]]
+        cursor = page1["next_cursor"]
+        while cursor:
+            page = self.get(f"/v1/telemetry/traces/{'7' * 32}?limit=2&cursor={cursor}").json()
+            seen += [s["span_id"] for s in page["spans"]]
+            cursor = page["next_cursor"]
+        self.assertEqual(seen, [f"{i * 2 + 2:016x}" for i in range(5)])  # no repeats, no shifts
+        self.assertEqual(page["total_span_count"], 6)  # the late span is detectable, not silently hidden
+        self.assertEqual(self.get(f"/v1/telemetry/traces/{'7' * 32}?cursor=zz").status_code, 422)
 
     def test_missing_source_provenance_fails_readback_integrity(self):
         self.assertEqual(self.send(envelope()).status_code, 200)
@@ -152,7 +181,7 @@ class NativeTelemetryTests(StudioCase):
         last = envelope(trace="6" * 32, span=f"{1001:016x}")
         self.assertEqual(self.send(last).status_code, 200)
         page1 = self.read("6" * 32).json()
-        page2 = self.get(f"/v1/telemetry/traces/{'6' * 32}?offset=1000").json()
+        page2 = self.get(f"/v1/telemetry/traces/{'6' * 32}?cursor={page1['next_cursor']}").json()
         self.assertEqual((page1["span_count_returned"], page2["span_count_returned"]), (1000, 1))
         self.assertEqual(page1["total_span_count"], 1001)
         self.assertTrue(self.get(f"/v1/telemetry/traces/{'6' * 32}/verify").json()["integrity_verified"])

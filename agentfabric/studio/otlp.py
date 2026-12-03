@@ -433,13 +433,13 @@ def empty_response(content_type):
         else (b"", "application/x-protobuf")
 
 
-def export_response(content_type, rejected=0):
+def export_response(content_type, rejected=0, message="invalid span observation"):
     """OTLP success or partial success; diagnostics never echo customer data."""
     if not rejected:
         return empty_response(content_type)
     if content_type.split(";")[0].strip().lower() == "application/json":
         return (json.dumps({"partialSuccess": {"rejectedSpans": str(rejected),
-                                               "errorMessage": "invalid span observation"}}).encode(), "application/json")
+                                               "errorMessage": message}}).encode(), "application/json")
 
     def varint(value):
         out = bytearray()
@@ -449,8 +449,9 @@ def export_response(content_type, rejected=0):
         out.append(value)
         return bytes(out)
 
-    message = b"\x08" + varint(rejected) + b"\x12\x18invalid span observation"
-    return b"\x0a" + varint(len(message)) + message, "application/x-protobuf"
+    text = message.encode()[:200]
+    body = b"\x08" + varint(rejected) + b"\x12" + varint(len(text)) + text
+    return b"\x0a" + varint(len(body)) + body, "application/x-protobuf"
 
 
 def status_response(content_type, code):

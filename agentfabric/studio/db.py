@@ -329,6 +329,12 @@ MIGRATIONS = [
         PRIMARY KEY(workspace_id, trace_id, span_id, connection_id),
         FOREIGN KEY(workspace_id, trace_id, span_id) REFERENCES telemetry_spans(workspace_id, trace_id, span_id));
     CREATE INDEX telemetry_spans_trace ON telemetry_spans(workspace_id, trace_id);
+    CREATE TABLE telemetry_span_conflicts(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL REFERENCES connections(id), seen_at TEXT NOT NULL,
+        stored_hash TEXT NOT NULL, offered_hash TEXT NOT NULL, raw_sha256 TEXT NOT NULL);
+    CREATE INDEX telemetry_span_conflicts_span ON telemetry_span_conflicts(workspace_id, trace_id, span_id);
     """,
 ]
 

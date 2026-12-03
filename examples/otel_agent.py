@@ -5,6 +5,9 @@ configured with the standard environment variables:
 
     OTEL_SERVICE_NAME=support-agent-otel
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:8787/v1/otlp/v1/traces
+
+That route stores native trace observations (never business authority). To also project a single-agent trace into
+legacy execution events and incidents, export to /v1/otlp/legacy/v1/traces instead (docs/native-telemetry-contract.md).
     OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <ingest token>"
     python -m examples.otel_agent
 

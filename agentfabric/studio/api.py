@@ -704,8 +704,11 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             return Response(content=payload, media_type=media, status_code=exc.status,
                             headers={"X-AgentFabric-Accepted-Spans": "0", "X-AgentFabric-Duplicate-Spans": "0",
                                      "X-AgentFabric-Rejected-Spans": str(len(spans))})
-        payload, media = otlp.export_response(content_type, counts["rejected"])
+        message = (f"{counts['invalid']} invalid span(s), {counts['conflicts']} conflicting with stored evidence"
+                   if counts["conflicts"] else "invalid span observation")
+        payload, media = otlp.export_response(content_type, counts["rejected"], message)
         return Response(content=payload, media_type=media, headers={
+            "X-AgentFabric-Conflicting-Spans": str(counts["conflicts"]),
             "X-AgentFabric-Accepted-Spans": str(counts["accepted"]),
             "X-AgentFabric-Duplicate-Spans": str(counts["duplicates"]),
             "X-AgentFabric-Rejected-Spans": str(counts["rejected"]), "X-AgentFabric-Observation-Schema": "1"})
@@ -729,15 +732,15 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         payload, media = otlp.empty_response(content_type)
         return Response(content=payload, media_type=media)
 
-    @app.get("/v1/telemetry/traces/{trace_id}", tags=["telemetry"])
-    def get_telemetry_trace(trace_id: str, offset: int = Query(0, ge=0), limit: int = Query(1000, ge=1, le=1000),
+    @app.get("/v1/telemetry/traces/{trace_id}", response_model=schemas.TelemetryTrace, tags=["telemetry"])
+    def get_telemetry_trace(trace_id: str, cursor: str | None = Query(None, pattern="^[0-9a-f]{16}$"), limit: int = Query(1000, ge=1, le=1000),
                             principal=Depends(reader), conn=Depends(get_conn)):
-        result = telemetry.view(conn, principal.workspace_id, trace_id.lower(), offset=offset, limit=limit)
+        result = telemetry.view(conn, principal.workspace_id, trace_id.lower(), cursor=cursor, limit=limit)
         if result is None:
             raise ApiError("not_found", 404, "Trace not found")
         return result
 
-    @app.get("/v1/telemetry/traces/{trace_id}/verify", tags=["telemetry"])
+    @app.get("/v1/telemetry/traces/{trace_id}/verify", response_model=schemas.TelemetryVerify, tags=["telemetry"])
     def verify_telemetry_trace(trace_id: str, principal=Depends(reader), conn=Depends(get_conn)):
         result = telemetry.verify_trace(conn, principal.workspace_id, trace_id.lower())
         if result is None:
