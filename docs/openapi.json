@@ -8296,13 +8296,29 @@
         ]
       }
     },
+    "/v1/otlp/legacy/v1/traces": {
+      "post": {
+        "deprecated": true,
+        "description": "Explicit compatibility route for pre-v2 single-agent projections; not native trace assurance.",
+        "operationId": "legacy_otlp_traces_v1_otlp_legacy_v1_traces_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Legacy Otlp Traces",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
     "/v1/otlp/v1/traces": {
       "post": {
-        "description": "OTLP/HTTP trace ingestion (protobuf or JSON, optionally gzip). Authenticate with an ingest token.",
+        "description": "Store native OTLP observations without asserting execution or business authority.",
         "operationId": "otlp_traces_v1_otlp_v1_traces_post",
         "responses": {
           "200": {
-            "description": "Spans accepted (an empty ExportTraceServiceResponse)"
+            "description": "Native span observations committed; counts in response headers"
           }
         },
         "summary": "Otlp Traces",
@@ -9490,6 +9506,109 @@
         "summary": "Create Suite",
         "tags": [
           "release"
+        ]
+      }
+    },
+    "/v1/telemetry/traces/{trace_id}": {
+      "get": {
+        "operationId": "get_telemetry_trace_v1_telemetry_traces__trace_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry Trace",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
+    "/v1/telemetry/traces/{trace_id}/verify": {
+      "get": {
+        "operationId": "verify_telemetry_trace_v1_telemetry_traces__trace_id__verify_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Telemetry Trace",
+        "tags": [
+          "telemetry"
         ]
       }
     }

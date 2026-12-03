@@ -309,6 +309,27 @@ MIGRATIONS = [
     ALTER TABLE workspace_secrets ADD COLUMN account_verified INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE workspace_secrets ADD COLUMN account_verified_at TEXT;
     """,
+    # --- 17: native telemetry is an observation, independent of external execution authority.
+    """
+    CREATE TABLE telemetry_traces(
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id), trace_id TEXT NOT NULL,
+        schema_version INTEGER NOT NULL, span_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id));
+    CREATE TABLE telemetry_spans(
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL,
+        record_json TEXT NOT NULL, record_hash TEXT NOT NULL, received_at TEXT NOT NULL,
+        source_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(workspace_id, trace_id, span_id),
+        FOREIGN KEY(workspace_id, trace_id) REFERENCES telemetry_traces(workspace_id, trace_id));
+    CREATE TABLE telemetry_span_sources(
+        workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL REFERENCES connections(id), first_seen_at TEXT NOT NULL,
+        raw_sha256 TEXT NOT NULL, source_hash TEXT NOT NULL,
+        PRIMARY KEY(workspace_id, trace_id, span_id, connection_id),
+        FOREIGN KEY(workspace_id, trace_id, span_id) REFERENCES telemetry_spans(workspace_id, trace_id, span_id));
+    CREATE INDEX telemetry_spans_trace ON telemetry_spans(workspace_id, trace_id);
+    """,
 ]
 
 
