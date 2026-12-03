@@ -5,20 +5,25 @@ nothing here can invent a cause. Every result carries its supporting spans, the 
 and next steps. "Observed" (telemetry), "intact" (evidence integrity) and "verified" (independent read-back) are separate
 statements in every response.
 
-## Relationship model (`intel_*`, migration 20)
-Projected incrementally from native spans, **off the ingest path** (ingestion is unchanged): per-trace checkpoints advance in
-the same transaction as the counters, so each span is counted exactly once; a child whose parent has not arrived is parked and
-its edge is created when the parent does. Entities: service, model, tool, dependency. Edges: observed service-to-service calls
-with call, error and duration totals. Versions: first/last seen per service version. `GET /v1/intelligence/graph`.
-Tenant-scoped; a read projects pending spans first (bounded) and reports whether it is complete.
+## Relationship model (`intel_*`, migration 21)
+Projected incrementally from native spans, **off the ingest path** (ingestion is unchanged). **Ownership (AF-M4-01):** each trace is
+projected under its own lock; inside it the checkpoint is read again, so two runs that selected the same pending work cannot both
+count it, and checkpoints only move forward in the same transaction as the counters. Projection runs only on
+`POST /v1/intelligence/project` (operator, bounded; call again while `complete` is false). **Reads never project**: they return the
+model as it is plus `projection.{complete, traces_remaining}` so staleness is visible. A child whose parent has not arrived is parked
+and its edge created when the parent does. Entities: service, model, tool, dependency. Edges: observed service-to-service calls with
+call, error and duration totals. Versions: first/last seen per service version, plus one row per (service, version, **trace**) with the
+trace's root operation as its stratum. `GET /v1/intelligence/graph`. Tenant-scoped.
 
 ## Vertical slices
 | Route | What it answers |
 |---|---|
-| `GET /v1/intelligence/traces/{id}/investigation` | ranked hypotheses (category, supporting spans, alternatives, next steps, rule-based strength, never a calibrated probability), error origins, contradictions (masked failure, child outside parent window), missing telemetry, links to telemetry incidents and executions. `cause` is always `not_established`. |
-| `GET /v1/intelligence/changes` | detected version changes; **predicted** impact (callers/callees by graph reachability) and **established** impact (before/after span error rates, two-proportion z, minimum 30 spans per version, `insufficient_evidence` otherwise) are separate fields; targeted regression cases (one failing and one passing representative per distinct observed path), none replayed. |
-| `GET /v1/intelligence/traces/{id}/assurance` | observed outcome vs integrity vs independent read-only provider read-back. Provider state classes: success, failure, unknown, other (never rounded). Discrepancies: success claimed but provider disagrees, failure reported but effect present, outcome unconfirmed. `repeat_guidance` never advises repeating on telemetry alone. |
-| `GET /v1/intelligence/optimization` | latency concentration, model comparison (tokens, not cost: no price table), parallelization candidates with an upper-bound saving and stated assumptions, retry patterns. `auto_apply: false`; must be evaluated against quality, correctness and safety first. |
+| `GET /v1/intelligence/traces/{id}/investigation` | ranked hypotheses (category, supporting spans, alternatives, next steps, rule-based strength, never a calibrated probability), error origins, contradictions, missing telemetry, linked incidents/executions. `cause` is always `not_established`. Reads stored spans only. |
+| `GET /v1/intelligence/changes` | per version change, three separate things: **predicted_impact** (graph reachability, not measured); **observed_impact** (an *observational* comparison, never causal: unit is the **trace**, stratified by root operation so a different traffic mix is not mistaken for a regression, restricted to the overlap when both versions served at once (`contemporaneous_versions`) and labelled time-confounded otherwise, status `insufficient_evidence` below 30 traces per version, `workload_not_comparable` when strata do not overlap, `confounded_by_concurrent_changes` when another service changed within the hour, else `regression_signal` / `improvement_signal` / `no_difference_detected`, with adjusted risk difference and interval); **experimental_impact** (always `none_linked`: no controlled evaluation is linked). Targeted regression cases are representatives, none replayed. (AF-M4-03) |
+| `GET /v1/intelligence/traces/{id}/assurance?binding=` | four statements: observed outcome (`success_claimed` only with no error **and** no observed gap; `indeterminate` for incomplete or truncated traces), evidence completeness (`no_gaps_observed` at best, `proven_complete` is always false: telemetry cannot prove nothing is missing), evidence integrity, and the independent outcome. The independent outcome comes **only** from a recorded verification read made through an explicit binding whose connector authority is current; the route reads no provider. Without a binding it says `binding_required`. (AF-M4-02) |
+| `POST/GET/DELETE /v1/intelligence/bindings` | explicit, audited, operator-created authorization of one connector object as the independent source for traces carrying an identifier attribute. Needs a connector granted L3 with current authority; stops counting when that authority changes (the connector's fingerprint no longer matches). Observation-only connectors cannot back a binding. |
+| `GET /v1/intelligence/traces/{id}/verification-evidence` | immutable verification reads (provider account and environment reported, object, identifier, observed state, trace snapshot, plan step), each with a recomputed integrity flag. |
+| `GET /v1/intelligence/optimization` | latency concentration, model comparison (tokens, not cost), parallelization candidates with assumptions, retry patterns. `auto_apply: false`; evaluate first. |
 
 ## Evaluation against withheld labels (`benchmarks/intelligence_eval.py`)
 Data: Ecosystem Lab v2, **100,000 synthetic episodes** (25 conditions). The oracle is read only to score; the product receives
