@@ -104,6 +104,10 @@ def _classify(origin):
         return rule("schema_or_config_change", "payload or version incompatibility", 0.8,
                     ["Compare the producer and consumer schema/version for this call", "Check for a recent deploy of either service"],
                     ["recent_change", "tool_or_provider_failure"])
+    if code == 429 or "ratelimit" in text.replace(" ", "") or "throttl" in text or "quota" in text:
+        return rule("model_failure" if has_model else "tool_or_provider_failure", "rate limited by the callee", 0.85,
+                    ["Check quota and request rate for this provider", "Review the retry/backoff settings of the caller"],
+                    ["infrastructure_bottleneck"])
     if any(k in text for k in ("resource", "oom", "memory", "pressure", "exhaust")):
         return rule("infrastructure_or_resource", "resource exhaustion reported", 0.8,
                     ["Inspect CPU, memory and connection-pool metrics for this service at the span time"], ["infrastructure_bottleneck"])
@@ -113,10 +117,6 @@ def _classify(origin):
     if "stream" in text and has_model:
         return rule("model_failure", "model response interrupted", 0.75, ["Check provider status and streaming timeouts for this model"],
                     ["infrastructure_or_resource"])
-    if code == 429 or "ratelimit" in text.replace(" ", "") or "throttl" in text:
-        return rule("model_failure" if has_model else "tool_or_provider_failure", "rate limited by the callee", 0.85,
-                    ["Check quota and request rate for this provider", "Review the retry/backoff settings of the caller"],
-                    ["infrastructure_bottleneck"])
     if code in (500, 502, 503, 504) or any(k in text for k in ("timeout", "unavailable", "dependency", "upstream", "storage")):
         return rule("model_failure" if has_model else "tool_or_provider_failure", "callee failed or timed out", 0.7,
                     ["Check the callee's health around the span time", "Compare this callee's error rate across other traces"],
@@ -196,11 +196,14 @@ def investigate(conn, ws, trace_id):
         if wait not in (None, ""):
             baseline = _baseline_queue(conn, ws, trace_id)
             if len(baseline) >= 30:
-                p95 = baseline[int(len(baseline) * 0.95) - 1]
-                if number(wait) > max(3 * p95, 50):
+                # Median and MAD, not a percentile: the anomalies being sought must not inflate their own threshold.
+                median = baseline[len(baseline) // 2]
+                mad = sorted(abs(v - median) for v in baseline)[len(baseline) // 2]
+                limit = median + 8 * max(mad * 1.4826, 10.0)
+                if number(wait) > max(limit, 50):
                     hypotheses.append({"category": "infrastructure_bottleneck", "label": "request waited unusually long before processing",
                                        "strength": 0.6, "origin_span_id": root["span_id"], "origin_service": root["service_name"],
-                                       "evidence": [_fact(root, f"queue.wait_ms={number(wait)} against a workspace p95 of {p95} over {len(baseline)} recent requests")],
+                                       "evidence": [_fact(root, f"queue.wait_ms={number(wait)} against a workspace median of {median} (robust limit {round(limit)}) over {len(baseline)} recent requests")],
                                        "alternatives": ["infrastructure_or_resource", "recent_change"],
                                        "next_steps": ["Check queue depth and worker capacity at the request time"]})
 
@@ -340,7 +343,11 @@ def _dig(document, dotted):
     return document
 
 
-def assurance(conn, ws, trace_id, *, providers, provider, obj, id_attribute, field="state", expected="succeeded"):
+def assurance(conn, ws, trace_id, *, providers, provider, obj, id_attribute, field="state", expected="succeeded",
+              failure_values=("failed", "error", "rejected"), unknown_values=("unknown", "pending", "unconfirmed")):
+    """Three separate statements: what the application reported, whether the evidence is intact, what an independent
+    read-only provider says. A provider state that is neither the expected success, a known failure nor a known unknown is
+    reported as its own value, never rounded to success or failure."""
     spans, _ = load_trace(conn, ws, trace_id, limit=500)
     if not spans:
         return None
@@ -349,7 +356,7 @@ def assurance(conn, ws, trace_id, *, providers, provider, obj, id_attribute, fie
     claim = ("failure_observed" if errors else "success_claimed" if roots else "indeterminate")
     integrity = telemetry.verify_trace(conn, ws, trace_id)
     identifier = next((str((s.get("attributes") or {}).get(id_attribute)) for s in roots + spans if (s.get("attributes") or {}).get(id_attribute) not in (None, "")), None)
-    outcome, reason, observed_value = "unverified", None, None
+    outcome, reason, observed_value, kind = "unverified", None, None, None
     prov = providers.get(provider)
     if prov is None:
         reason = "provider_not_available_to_this_workspace"
@@ -359,23 +366,35 @@ def assurance(conn, ws, trace_id, *, providers, provider, obj, id_attribute, fie
         result = prov.get(obj, identifier)
         if result["status"] == "ok":
             observed_value = _dig(result["data"], field)
-            outcome = "verified_success" if str(observed_value) == str(expected) else "verified_failure"
+            text = str(observed_value)
+            kind = ("success" if text == str(expected) else "failure" if text in failure_values
+                    else "unknown" if text in unknown_values else "other")
+            outcome = {"success": "verified_success", "failure": "verified_failure", "unknown": "unconfirmed_at_provider",
+                       "other": "verified_other_state"}[kind]
         elif result["status"] == "not_found":
-            outcome, reason = "verified_absent", "provider has no such object"
+            outcome, kind, reason = "verified_absent", "absent", "provider has no such object"
         else:
             reason = result["reason"] or "provider_unavailable"
     discrepancy = None
-    if claim == "success_claimed" and outcome in ("verified_failure", "verified_absent"):
-        discrepancy = "claimed_success_contradicted_by_provider"
-    elif claim == "failure_observed" and outcome == "verified_success":
-        discrepancy = "failure_reported_but_effect_present"
+    if claim == "success_claimed":
+        discrepancy = {"failure": "claimed_success_contradicted_by_provider", "absent": "claimed_success_contradicted_by_provider",
+                       "other": "claimed_success_differs_from_provider_state", "unknown": "claimed_success_unconfirmed_at_provider"}.get(kind)
+    elif claim == "failure_observed":
+        discrepancy = {"success": "failure_reported_but_effect_present", "unknown": "failure_reported_but_outcome_unconfirmed",
+                       "other": "failure_reported_but_provider_state_differs"}.get(kind)
+    # Never advise a repeat on telemetry alone: only a provider that confirms the effect is absent supports it.
+    guidance = ("provider_confirms_effect_absent" if outcome == "verified_absent"
+                else "do_not_repeat_until_resolved" if outcome in ("verified_success", "unconfirmed_at_provider", "verified_other_state")
+                else "unknown")
     uncertainty = []
     if outcome == "unverified":
         uncertainty.append("No independent verification was possible: " + (reason or "unspecified") + ".")
+    if outcome == "unconfirmed_at_provider":
+        uncertainty.append("The provider cannot say whether the operation happened; repeating it could duplicate the effect.")
     return {"trace_id": trace_id, "observed_application_outcome": claim, "evidence_integrity": {"verified": bool(integrity and integrity["integrity_verified"]),
             "checked_spans": integrity["checked_spans"] if integrity else 0}, "independent_outcome": outcome, "provider": provider, "object": obj,
             "identifier": identifier, "provider_field": field, "provider_value": observed_value, "expected_value": expected, "reason": reason,
-            "discrepancy": discrepancy, "uncertainty": uncertainty, "read_only": True,
+            "discrepancy": discrepancy, "repeat_guidance": guidance, "uncertainty": uncertainty, "read_only": True,
             "note": "Observed outcome, evidence integrity and independently verified outcome are three different statements."}
 
 
