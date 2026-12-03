@@ -1,39 +1,59 @@
-# Evidence gaps and authorized verification planning (interface contract, NOT implemented)
+# Evidence gaps and authorized verification planning (implemented slice, migration 23)
 
-Connects M3 (connectors with explicit capability grants) to M4 (what the evidence cannot yet establish). Defines an interface only.
-No route below exists yet; no broad subsystem is to be built until Studio and the evaluation contract have consumed this shape.
+Connects M3 (connectors with explicit, evidence-bound capability grants) to M4 (what the evidence cannot establish). Schema:
+`docs/contracts/evidence-gap-verification-plan.schema.json`. Code: `agentfabric/studio/evidence_gaps.py`, `verification.py`.
 
 ## Evidence gap
-A statement of what is missing for a claim to be established, derived from stored evidence only (never inferred from a model).
-Kinds: `missing_spans` (orphan parents, no root), `contradictory_timestamps`, `no_independent_outcome` (success observed, no provider
-binding), `unconfirmed_at_provider` (provider state unknown or pending), `provider_unavailable`, `provider_authority_unverified`,
-`identifier_not_in_telemetry`. Each gap names the claim it blocks (`business_outcome`, `root_cause`, `completeness`), why it matters,
-and the verification options that could resolve it. A gap is never a finding about the application.
+What is missing for a conclusion to be established, derived from stored evidence only (never from a model). Kinds:
+`missing_spans`, `contradictory_timestamps`, `no_independent_outcome`, `unconfirmed_at_provider`, `provider_unavailable`,
+`provider_authority_unverified`, `identifier_not_in_telemetry`. Each gap names what it **blocks** (`business_outcome`, `root_cause`,
+`completeness`), why that matters, and which step kinds could resolve it. A gap is never a finding about the application. A trace that
+already shows a failure raises no gap asking to confirm success.
 
 ## Verification plan
-A **proposal** listing read-only steps, each tied to a specific connector instance and capability:
-- `action` is one of `readonly_provider_read`, `await_late_telemetry`, `ask_exporter_owner`, `human_review`. Only the first touches a
-  provider; it is a GET/HEAD read through a connector whose instance holds an **L3 grant** with a **verified provider account**.
-- `side_effects` is always `none`; no step repeats, retries, cancels or writes an operation. Lost or missing telemetry never
-  becomes a retry.
-- Every step carries `can_run` and `blocked_by` (no L3 grant, authority unverified, identifier absent, credential expired).
-- Steps start `authorization.state = not_requested`. Running one needs an explicit operator approval, recorded in the audit log with
-  who, when and which step; approval is per step and expires. Reading the plan, or the gap list, runs nothing.
-- Results of an executed step are new, separately labelled evidence (`independent_outcome`, with provider, object, identifier and the
-  read time). They never rewrite the telemetry verdict; a changed conclusion is a new, dated assessment.
+A plan is a proposal of bounded, read-only steps. Step actions: `readonly_provider_read`, `await_late_telemetry`, `ask_exporter_owner`,
+`human_review`. `side_effects` is always `none`. Only `readonly_provider_read` touches a provider: one GET through a connector that is
+**granted L3 with current authority**, under an explicit **verification binding** (see below). Lost or missing telemetry never becomes a
+retry, and nothing repeats, cancels or writes a business operation. The two manual actions cannot be approved or run here.
 
-## Proposed routes (not present in the OpenAPI document)
-| Route | Meaning |
-|---|---|
-| `GET /v1/intelligence/traces/{id}/evidence-gaps` | gaps plus a `proposed` plan; read-only, reader role |
-| `POST /v1/intelligence/verification-plans/{plan}/steps/{step}/approve` | operator approves one step (audited) |
-| `POST /v1/intelligence/verification-plans/{plan}/steps/{step}/execute` | runs an approved read-only step; operator role; idempotent per step |
+Every step carries `can_run` and `blocked_by` (`no_l3_grant`, `authority_unverified`, `identifier_absent`, `credential_expired`,
+`not_authorized`, `provider_unavailable`, `manual_action`, `plan_expired`), **re-derived each time it is read** from the connector's
+present authority, never trusted from when the plan was made.
 
-Machine-readable shape: `docs/contracts/evidence-gap-verification-plan.schema.json` (JSON Schema 2020-12).
+**Abstention.** If a blocking gap exists and no authorized, currently valid step can resolve it, the report sets
+`abstention.abstained = true` with reasons. It does not guess, and observation-only connectors never appear as verification steps.
 
-## Invariants to test when implemented
-1. A plan with no L3-granted connector has every provider step `can_run=false` and nothing executes.
-2. Execute without approval is refused and audited; approval of step A cannot run step B; expired approval is refused.
-3. Only GET/HEAD requests reach the provider (the connector client already refuses other methods); zero writes recorded.
-4. Tenant isolation: another workspace's connector or trace is 404.
-5. An unavailable provider yields `unverified` with the reason, never a verdict.
+## Routes
+| Route | Role | Meaning |
+|---|---|---|
+| `GET /v1/intelligence/traces/{id}/evidence-gaps` | reader | gaps, abstention and a **proposed** plan (`plan_id: null`); saves and runs nothing |
+| `POST /v1/intelligence/traces/{id}/verification-plans` | operator | saves the plan pinned to the trace watermark; expires in 24 h; authorizes nothing |
+| `GET /v1/intelligence/verification-plans/{plan}` | reader | plan with live `can_run` and recorded results |
+| `POST .../steps/{step}/approve` | operator | approves exactly this step for one hour; re-checks authority now; audited (denials too) |
+| `POST .../steps/{step}/execute` | operator | runs one approved step; re-checks authority again; idempotent; audited |
+| `GET /v1/intelligence/traces/{id}/verification-evidence` | reader | immutable verification reads with recomputed integrity |
+| `POST/GET/DELETE /v1/intelligence/bindings` | operator / reader | the explicit authorization of a connector object as an independent source |
+
+`GET .../investigation` and `GET .../assurance` carry `open_evidence_gaps` (kind and what each blocks).
+
+## Bindings
+A binding says: for traces carrying attribute A, object O of connector C describes the outcome; state field F equal to E means success
+(plus optional failure and unknown state values). It is created by an operator, audited, and refused unless the connector is granted L3
+with current authority and declares the object. It records the connector's **fingerprint** (manifest digest, endpoint, credential
+revision, expected account and environment). If any of those change, the connector expires, or the provider reports another account,
+the binding stops counting (`binding_not_valid`) and earlier reads no longer count as verification (`authority_changed_since_read`).
+A new, explicit binding is the way back; authority never revives silently.
+
+## Results are new evidence
+An executed provider read appends a row to `verification_evidence` (provider account and environment as the provider reported them,
+object, identifier, observed state and class, the trace snapshot it was made for, plan and step ids, evidence hash). Rows are never
+updated; a later read is another row, and a refused or unavailable read is recorded as such. A telemetry re-check stores its comparison
+(watermark at plan time and now, gaps now, whether the gap closed) in the step result. Neither rewrites a telemetry verdict.
+
+## Invariants covered by `studio_tests/test_evidence_gaps.py` (SQLite, run before the benchmark window opened)
+Nothing runs without approval and the provider is not contacted; an approved step reads once and a second execute returns the stored
+result without another read; approving step A does not authorize step B; viewers cannot create, approve or execute; changed authority
+between approval and execution stops the step before any read; expired approval and expired plan are refused; an unreachable provider
+ends in a recorded failure and a new gap, not a retry; manual steps cannot be approved; plans are tenant-scoped; an observation-only
+connector never becomes a step; reported steps conform to the published schema's enumerations; zero writes reach the provider.
+**Not yet run on PostgreSQL** (static review only), and not run in the full suites.
