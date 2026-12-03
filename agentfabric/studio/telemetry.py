@@ -11,6 +11,7 @@ import re
 from . import otlp
 from .db import tx
 from .ingest import IngestError, connection_for_key
+from . import incidents as legacy_incidents
 from .util import canonical_json, now_iso, redact, sha256_json
 
 SCHEMA_VERSION = 1
@@ -75,6 +76,69 @@ def _source_hash(workspace, trace_id, span_id, connection, first_seen, raw_sha25
                         "connection": connection, "first_seen": first_seen, "raw_sha256": raw_sha256})
 
 
+MAX_CONFLICT_ROWS_PER_SPAN = 16  # distinct conflicting offers kept per span; further distinct offers only bump a counter
+MAX_INCIDENT_EVIDENCE = 50
+
+
+def _failure(record):
+    """The observed failure of a span, or None. Status error or an exception event; never a business verdict."""
+    events = record.get("events") or []
+    exception = next((e for e in events if e.get("name") == "exception"), None)
+    if record.get("status_code") != 2 and exception is None:
+        return None
+    attrs = (exception or {}).get("attributes") or {}
+    error_type = str(attrs.get("exception.type") or "error")[:128]
+    message = str(record.get("status_message") or attrs.get("exception.message") or "")[:300]
+    return error_type, message
+
+
+def _observe_incident(conn, workspace, record, now, counted):
+    failure = _failure(record)
+    if failure is None:
+        return
+    error_type, message = failure
+    service, span_name = record["service_name"], record["name"]
+    pattern = legacy_incidents.normalize_message(message)
+    fingerprint = legacy_incidents.fingerprint(service, span_name, error_type, pattern)
+    row = conn.execute("SELECT id FROM telemetry_incidents WHERE workspace_id=? AND fingerprint=?",
+                       (workspace, fingerprint)).fetchone()
+    if row is None:
+        incident_id = "tinc_" + sha256_json({"w": workspace, "f": fingerprint})[:20]
+        conn.execute("INSERT INTO telemetry_incidents(id,workspace_id,fingerprint,service_name,span_name,error_type,message,"
+                     "occurrence_count,sample_trace_id,sample_span_id,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (incident_id, workspace, fingerprint, service, span_name, error_type, pattern, 0,
+                      record["trace_id"], record["span_id"], now, now))
+    else:
+        incident_id = row["id"]
+    if counted:  # only a newly stored span is an occurrence: a duplicate delivery never inflates the count
+        conn.execute("UPDATE telemetry_incidents SET occurrence_count=occurrence_count+1, last_seen_at=?, status="
+                     "CASE WHEN status='resolved' THEN 'open' ELSE status END WHERE id=?", (now, incident_id))
+    have = conn.execute("SELECT COUNT(*) FROM telemetry_incident_spans WHERE workspace_id=? AND incident_id=?",
+                        (workspace, incident_id)).fetchone()[0]
+    if have < MAX_INCIDENT_EVIDENCE:
+        conn.execute("INSERT INTO telemetry_incident_spans(workspace_id,incident_id,trace_id,span_id,service_name,observed_at) "
+                     "VALUES (?,?,?,?,?,?) ON CONFLICT(workspace_id,incident_id,trace_id,span_id) DO NOTHING",
+                     (workspace, incident_id, record["trace_id"], record["span_id"], service, now))
+
+
+def _record_conflict(conn, workspace, trace_id, span_id, connection_id, stored_hash, offered_hash, raw_sha256, now):
+    """Keep one row per distinct (connection, offered record); repeats only count. Distinct offers per span are capped."""
+    updated = conn.execute("UPDATE telemetry_span_conflicts SET delivery_count=delivery_count+1, last_seen_at=? "
+                           "WHERE workspace_id=? AND trace_id=? AND span_id=? AND connection_id=? AND offered_hash=?",
+                           (now, workspace, trace_id, span_id, connection_id, offered_hash)).rowcount
+    if updated:
+        return
+    kept = conn.execute("SELECT COUNT(*) FROM telemetry_span_conflicts WHERE workspace_id=? AND trace_id=? AND span_id=?",
+                        (workspace, trace_id, span_id)).fetchone()[0]
+    if kept >= MAX_CONFLICT_ROWS_PER_SPAN:
+        conn.execute("UPDATE telemetry_spans SET conflict_overflow=conflict_overflow+1 "
+                     "WHERE workspace_id=? AND trace_id=? AND span_id=?", (workspace, trace_id, span_id))
+        return
+    conn.execute("INSERT INTO telemetry_span_conflicts(workspace_id,trace_id,span_id,connection_id,offered_hash,stored_hash,"
+                 "first_seen_at,last_seen_at,delivery_count,first_raw_sha256) VALUES (?,?,?,?,?,?,?,?,1,?)",
+                 (workspace, trace_id, span_id, connection_id, offered_hash, stored_hash, now, now, raw_sha256))
+
+
 def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
     if len(spans) > otlp.MAX_SPANS:
         raise IngestError("too_many_spans", 413)
@@ -99,18 +163,20 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             old = conn.execute("SELECT record_hash FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id=?",
                                (workspace, trace_id, span_id)).fetchone()
             if old is None:
-                conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at) "
-                             "VALUES (?,?,?,?,?,?)", (workspace, trace_id, span_id, canonical_json(record), digest, now))
+                # The counter update takes the trace row lock, so same-trace exports commit in sequence order: a reader
+                # that sees watermark W sees exactly the spans numbered 1..W, never a gap.
+                conn.execute("UPDATE telemetry_traces SET ingest_seq=ingest_seq+1, span_count=span_count+1 "
+                             "WHERE workspace_id=? AND trace_id=?", (workspace, trace_id))
+                seq = conn.execute("SELECT ingest_seq FROM telemetry_traces WHERE workspace_id=? AND trace_id=?",
+                                   (workspace, trace_id)).fetchone()[0]
+                conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at,ingest_seq) "
+                             "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, canonical_json(record), digest, now, seq))
                 accepted += 1
-                conn.execute("UPDATE telemetry_traces SET span_count=span_count+1 WHERE workspace_id=? AND trace_id=?",
-                             (workspace, trace_id))
+                _observe_incident(conn, workspace, record, now, counted=True)
             elif old["record_hash"] != digest:
-                # First write wins and is never overwritten. The conflicting offer is recorded durably and reported to
-                # the exporter as a rejected span; the rest of the export is committed (OTLP partial success), because
-                # exporters drop a whole batch on a 4xx and would otherwise lose unrelated valid spans.
-                conn.execute("INSERT INTO telemetry_span_conflicts(workspace_id,trace_id,span_id,connection_id,seen_at,"
-                             "stored_hash,offered_hash,raw_sha256) VALUES (?,?,?,?,?,?,?,?)",
-                             (workspace, trace_id, span_id, connection["id"], now, old["record_hash"], digest, raw_sha256))
+                # First write wins and is never overwritten. The offer is recorded (bounded) and reported as rejected;
+                # the rest of the export is committed because exporters drop a whole batch on a 4xx.
+                _record_conflict(conn, workspace, trace_id, span_id, connection["id"], old["record_hash"], digest, raw_sha256, now)
                 conflicts += 1
                 continue
             else:
@@ -133,30 +199,36 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             "rejected": rejected + conflicts, "invalid": rejected, "conflicts": conflicts, "schema_version": SCHEMA_VERSION}
 
 
-def view(conn, workspace, trace_id, *, cursor=None, limit=MAX_READ_SPANS):
-    """One page of a trace ordered by span id, resumable with ``next_cursor``.
+def view(conn, workspace, trace_id, *, after=0, watermark=None, limit=MAX_READ_SPANS):
+    """One page of a trace as of a fixed watermark.
 
-    Keyset order is immutable (span ids never change), so a page boundary cannot shift while spans are still being
-    ingested: no span is repeated and none that existed before the walk began is skipped. Spans that arrive behind the
-    cursor after it has passed are not seen by that walk; ``total_span_count`` and ``as_of`` expose that so a caller
-    can detect it by comparing them across pages.
+    Contract. Every stored span has an ingest sequence 1..N, assigned under the trace row lock, so commits are in order
+    and a watermark W names exactly the spans 1..W. A walk starts without ``watermark`` (the server pins the current
+    one), then passes the returned ``watermark`` with ``after=next_after`` until ``next_after`` is null. That walk
+    returns every span <= W exactly once; concurrent ingestion only adds spans > W. ``newer_available`` says whether
+    spans beyond W exist now and ``continue_from`` (= W) starts the next walk, so incremental readers omit nothing.
     """
-    if cursor is not None and not HEX_SPAN.fullmatch(cursor):
-        raise IngestError("invalid_cursor", 422)
     trace = conn.execute("SELECT * FROM telemetry_traces WHERE workspace_id=? AND trace_id=?",
                          (workspace, trace_id)).fetchone()
     if trace is None:
         return None
-    actual_count = conn.execute("SELECT COUNT(*) FROM telemetry_spans WHERE workspace_id=? AND trace_id=?",
-                                (workspace, trace_id)).fetchone()[0]
-    rows = conn.execute("SELECT * FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id>? "
-                        "ORDER BY span_id LIMIT ?", (workspace, trace_id, cursor or "", limit + 1)).fetchall()
+    current = trace["ingest_seq"]
+    if watermark is None:
+        watermark = current
+    elif watermark > current or watermark < 0 or after < 0 or after > watermark:
+        raise IngestError("invalid_continuation", 422)
+    rows = conn.execute("SELECT * FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND ingest_seq>? AND ingest_seq<=? "
+                        "ORDER BY ingest_seq LIMIT ?", (workspace, trace_id, after, watermark, limit + 1)).fetchall()
     has_more = len(rows) > limit
     rows = rows[:limit]
-    complete_readback = cursor is None and not has_more
-    conflicts = conn.execute("SELECT COUNT(*) FROM telemetry_span_conflicts WHERE workspace_id=? AND trace_id=?",
-                             (workspace, trace_id)).fetchone()[0]
-    spans, intact = [], trace["schema_version"] == SCHEMA_VERSION and trace["span_count"] == actual_count
+    in_snapshot = conn.execute("SELECT COUNT(*) FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND ingest_seq<=?",
+                               (workspace, trace_id, watermark)).fetchone()[0]
+    complete_readback = after == 0 and not has_more
+    conflicts = conn.execute("SELECT COALESCE(SUM(delivery_count),0) FROM telemetry_span_conflicts WHERE workspace_id=? AND trace_id=?",
+                             (workspace, trace_id)).fetchone()[0] + conn.execute(
+        "SELECT COALESCE(SUM(conflict_overflow),0) FROM telemetry_spans WHERE workspace_id=? AND trace_id=?",
+        (workspace, trace_id)).fetchone()[0]
+    spans, intact = [], trace["schema_version"] == SCHEMA_VERSION and in_snapshot == watermark
     for row in rows:
         try:
             record = json.loads(row["record_json"])
@@ -173,6 +245,7 @@ def view(conn, workspace, trace_id, *, cursor=None, limit=MAX_READ_SPANS):
         for source in sources:
             if _source_hash(workspace, trace_id, row["span_id"], source["connection_id"], source["first_seen_at"], source["raw_sha256"]) != source["source_hash"]:
                 intact = False
+        record["ingest_seq"] = row["ingest_seq"]
         record["source_connections"] = [s["connection_id"] for s in sources]
         record["source_exports"] = [{"connection_id": s["connection_id"], "first_seen_at": s["first_seen_at"],
                                     "raw_sha256": s["raw_sha256"]} for s in sources]
@@ -186,16 +259,16 @@ def view(conn, workspace, trace_id, *, cursor=None, limit=MAX_READ_SPANS):
             "schema_version": trace["schema_version"], "normalization": "otlp-trace-observation/v1",
             "business_outcome": "unverified", "completion": "unknown", "structure": structure,
             "root_spans_seen": len(roots), "missing_parent_span_ids": missing,
-            "span_count_returned": len(spans), "total_span_count": actual_count, "as_of": trace["updated_at"],
-            "conflicting_offers": conflicts, "cursor": cursor,
-            "next_cursor": spans[-1]["span_id"] if has_more and spans else None, "limit": limit,
-            "complete_readback": complete_readback,
+            "span_count_returned": len(spans), "total_span_count": in_snapshot, "as_of": trace["updated_at"],
+            "watermark": watermark, "after": after, "next_after": spans[-1]["ingest_seq"] if has_more and spans else None,
+            "newer_available": current > watermark, "continue_from": watermark,
+            "conflicting_offers": int(conflicts), "limit": limit, "complete_readback": complete_readback,
             "page_integrity_verified": intact, "integrity_verified": intact and complete_readback,
             "spans": spans}
 
 
 def verify_trace(conn, workspace, trace_id):
-    """Check every stored page and provenance row without constructing a giant response."""
+    """Check every stored page and provenance row of one snapshot without constructing a giant response."""
     first = view(conn, workspace, trace_id)
     if first is None:
         return None
@@ -203,15 +276,74 @@ def verify_trace(conn, workspace, trace_id):
     if total > 100_000:
         return {"trace_id": trace_id, "integrity_verified": False,
                 "checked_spans": 0, "total_span_count": total, "reason": "verification_span_limit"}
-    checked = 0
-    intact = True
-    page = first
+    checked, intact, page = 0, True, first
     while True:
         checked += page["span_count_returned"]
         intact = intact and page["page_integrity_verified"]
-        if page["next_cursor"] is None:
+        if page["next_after"] is None:
             break
-        page = view(conn, workspace, trace_id, cursor=page["next_cursor"])
+        page = view(conn, workspace, trace_id, after=page["next_after"], watermark=first["watermark"])
     return {"trace_id": trace_id, "integrity_verified": bool(intact and checked == total),
-            "checked_spans": checked, "total_span_count": total,
+            "checked_spans": checked, "total_span_count": total, "watermark": first["watermark"],
             "trust_class": "telemetry_observation", "business_outcome": "unverified"}
+
+
+# ---------------------------------------------------------------- observed incidents
+def _span_row(conn, workspace, trace_id, span_id):
+    row = conn.execute("SELECT record_json FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id=?",
+                       (workspace, trace_id, span_id)).fetchone()
+    return json.loads(row["record_json"]) if row else None
+
+
+def incident_summary(row):
+    return {"id": row["id"], "classification": "observed_service_error", "evidence_class": "telemetry_observation",
+            "business_outcome": "unverified", "service_name": row["service_name"], "span_name": row["span_name"],
+            "error_type": row["error_type"], "message": row["message"], "status": row["status"],
+            "occurrence_count": row["occurrence_count"], "sample_trace_id": row["sample_trace_id"],
+            "sample_span_id": row["sample_span_id"], "first_seen_at": row["first_seen_at"], "last_seen_at": row["last_seen_at"]}
+
+
+def list_incidents(conn, workspace, *, status=None, service=None, limit=100):
+    sql, args = "SELECT * FROM telemetry_incidents WHERE workspace_id=?", [workspace]
+    if status:
+        sql, args = sql + " AND status=?", args + [status]
+    if service:
+        sql, args = sql + " AND service_name=?", args + [service]
+    rows = conn.execute(sql + " ORDER BY last_seen_at DESC, id LIMIT ?", args + [limit]).fetchall()
+    return [incident_summary(r) for r in rows]
+
+
+def incident_detail(conn, workspace, incident_id):
+    """Evidence view. Reports what was observed and what is not known; it asserts no cause and no business outcome."""
+    row = conn.execute("SELECT * FROM telemetry_incidents WHERE id=? AND workspace_id=?", (incident_id, workspace)).fetchone()
+    if row is None:
+        return None
+    refs = conn.execute("SELECT trace_id,span_id,service_name,observed_at FROM telemetry_incident_spans "
+                        "WHERE workspace_id=? AND incident_id=? ORDER BY observed_at,trace_id,span_id", (workspace, incident_id)).fetchall()
+    evidence, uncertainty = [], ["Observed in telemetry only: no independent check of the business outcome was made.",
+                                 "Which span is the root cause is not established; ancestry shows where the error was seen."]
+    for ref in refs:
+        record = _span_row(conn, workspace, ref["trace_id"], ref["span_id"])
+        ancestry, seen, parent, broken = [], {ref["span_id"]}, record["parent_span_id"] if record else None, False
+        while parent:
+            ancestor = _span_row(conn, workspace, ref["trace_id"], parent)
+            if ancestor is None:
+                broken = True
+                break
+            if parent in seen or len(ancestry) >= 64:
+                break
+            seen.add(parent)
+            ancestry.append({"span_id": parent, "service_name": ancestor["service_name"], "name": ancestor["name"],
+                             "status_code": ancestor["status_code"], "error_observed": _failure(ancestor) is not None})
+            parent = ancestor["parent_span_id"]
+        services = sorted({a["service_name"] for a in ancestry} | {ref["service_name"]})
+        evidence.append({"trace_id": ref["trace_id"], "span_id": ref["span_id"], "service_name": ref["service_name"],
+                         "observed_at": ref["observed_at"], "ancestry": ancestry, "ancestry_complete": not broken,
+                         "services_in_chain": services,
+                         "errors_in_ancestry": [a["span_id"] for a in ancestry if a["error_observed"]]})
+        if broken:
+            uncertainty.append(f"Trace {ref['trace_id']}: a parent span was never observed, so the chain is incomplete.")
+    if row["occurrence_count"] > len(refs):
+        uncertainty.append(f"Only the first {len(refs)} of {row['occurrence_count']} occurrences are kept as evidence.")
+    return {**incident_summary(row), "evidence": evidence, "uncertainty": uncertainty,
+            "cause": "not_established", "verification": "none"}

@@ -941,8 +941,11 @@ class TelemetryTrace(Loose):
     total_span_count: int
     as_of: str
     conflicting_offers: int
-    cursor: Optional[str] = None
-    next_cursor: Optional[str] = None
+    watermark: int
+    after: int
+    next_after: Optional[int] = None
+    newer_available: bool
+    continue_from: int
     limit: int
     complete_readback: bool
     page_integrity_verified: bool
@@ -955,6 +958,35 @@ class TelemetryVerify(Loose):
     integrity_verified: bool
     checked_spans: int
     total_span_count: int
+    watermark: Optional[int] = None
     trust_class: Optional[Literal["telemetry_observation"]] = None
     business_outcome: Optional[Literal["unverified"]] = None
     reason: Optional[str] = None
+
+
+class TelemetryIncidentSummary(Loose):
+    id: str
+    classification: Literal["observed_service_error"]
+    evidence_class: Literal["telemetry_observation"]
+    business_outcome: Literal["unverified"]
+    service_name: str
+    span_name: str
+    error_type: str
+    message: str
+    status: str
+    occurrence_count: int
+    sample_trace_id: str
+    sample_span_id: str
+    first_seen_at: str
+    last_seen_at: str
+
+
+class TelemetryIncidentList(Strict):
+    incidents: list[TelemetryIncidentSummary]
+
+
+class TelemetryIncidentDetail(TelemetryIncidentSummary):
+    evidence: list[dict[str, Any]]
+    uncertainty: list[str]
+    cause: Literal["not_established"]
+    verification: Literal["none"]

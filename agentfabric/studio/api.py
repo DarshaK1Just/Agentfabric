@@ -733,11 +733,25 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         return Response(content=payload, media_type=media)
 
     @app.get("/v1/telemetry/traces/{trace_id}", response_model=schemas.TelemetryTrace, tags=["telemetry"])
-    def get_telemetry_trace(trace_id: str, cursor: str | None = Query(None, pattern="^[0-9a-f]{16}$"), limit: int = Query(1000, ge=1, le=1000),
+    def get_telemetry_trace(trace_id: str, after: int = Query(0, ge=0), watermark: int | None = Query(None, ge=0), limit: int = Query(1000, ge=1, le=1000),
                             principal=Depends(reader), conn=Depends(get_conn)):
-        result = telemetry.view(conn, principal.workspace_id, trace_id.lower(), cursor=cursor, limit=limit)
+        result = telemetry.view(conn, principal.workspace_id, trace_id.lower(), after=after, watermark=watermark, limit=limit)
         if result is None:
             raise ApiError("not_found", 404, "Trace not found")
+        return result
+
+    @app.get("/v1/telemetry/incidents", response_model=schemas.TelemetryIncidentList, tags=["telemetry"])
+    def list_telemetry_incidents(status: Optional[str] = Query(None, pattern="^(open|resolved|ignored)$"),
+                                 service: Optional[str] = Query(None, max_length=128), limit: int = Query(100, ge=1, le=200),
+                                 principal=Depends(reader), conn=Depends(get_conn)):
+        """Failures observed in native traces, grouped by service, span and error. Observations, not verified business failures."""
+        return {"incidents": telemetry.list_incidents(conn, principal.workspace_id, status=status, service=service, limit=limit)}
+
+    @app.get("/v1/telemetry/incidents/{incident_id}", response_model=schemas.TelemetryIncidentDetail, tags=["telemetry"])
+    def get_telemetry_incident(incident_id: str, principal=Depends(reader), conn=Depends(get_conn)):
+        result = telemetry.incident_detail(conn, principal.workspace_id, incident_id)
+        if result is None:
+            raise ApiError("not_found", 404, "Incident not found")
         return result
 
     @app.get("/v1/telemetry/traces/{trace_id}/verify", response_model=schemas.TelemetryVerify, tags=["telemetry"])

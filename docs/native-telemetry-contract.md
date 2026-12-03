@@ -22,22 +22,34 @@ The migration is additive and leaves historical external executions and commitme
 
 ## M1 corrections (claude/m1-native-correctness)
 
-**Acknowledgement and conflicts.** An export is acknowledged per span. A span whose identity (workspace + trace + span)
-already exists with a different normalized record is *never* overwritten; the offer is recorded durably in
-`telemetry_span_conflicts` (offering connection, stored and offered hashes, raw export SHA-256) and counted as rejected.
-The rest of the export is committed and the response is OTLP partial success (HTTP 200, `partialSuccess.rejectedSpans`,
-`X-AgentFabric-Conflicting-Spans`). A 4xx would make a standard exporter drop unrelated valid spans. Invalid spans are
-counted the same way. Trace reads expose `conflicting_offers`.
+**Schema.** Migration 17 is exactly as already applied to Codex databases. Migration 18 adds the watermark
+(`ingest_seq` on traces and spans, backfilled from `received_at, span_id` for existing 17 data), bounded conflict
+evidence and native incidents. Upgrading from 16 applies both. An older binary refuses a newer database; rollback is
+restore from a pre-upgrade backup.
 
-**Pagination.** `GET /v1/telemetry/traces/{id}?cursor=<span_id>&limit=N` pages by span id (immutable keyset order);
-`offset` is removed. A walk never repeats or shifts a span while ingestion continues. A span that arrives behind the
-cursor after the walk passed it is not returned by that walk; compare `total_span_count` and `as_of` across pages to
-detect it. `next_cursor` is null on the last page; `complete_readback` is true only for a single-page full read.
+**Snapshot traversal.** Every stored span gets a per-trace ingest sequence 1..N, assigned under the trace row lock so
+commits happen in sequence order and a watermark W names exactly spans 1..W with no gaps.
+`GET /v1/telemetry/traces/{id}?limit=N` pins the current `watermark`; follow `next_after` with `after=<next_after>&
+watermark=<W>` until `next_after` is null. The walk returns each span <= W exactly once whatever is ingested meanwhile.
+`newer_available` reports spans beyond W; `continue_from` (= W) is the `after` value for the next walk, so incremental
+readers omit nothing. Invalid or future watermarks are 422. Tested with concurrent writers and chained walks.
 
-**Routes (compatibility change, deliberate).** `/v1/otlp/v1/traces` stores native observations only. Single-agent
-projection into legacy execution events and incidents (service name = agent) moved to
-`/v1/otlp/legacy/v1/traces`. Exporters that pointed at the standard route and relied on incidents must switch routes.
+**Acknowledgement and conflicts.** Acknowledgement is per span. A span that already exists with a different normalized
+record is never overwritten; the rest of the export is committed and the response is OTLP partial success (HTTP 200,
+`partialSuccess.rejectedSpans` counting invalid plus conflicting spans, `X-AgentFabric-Conflicting-Spans`). Evidence of
+conflicts is bounded: one row per distinct (span, connection, offered record) with a delivery count, at most 16 distinct
+offers per span, further distinct offers only increment `conflict_overflow`. `conflicting_offers` on a trace read is the
+total number of rejected conflicting deliveries, kept or counted.
 
-**Migration 17** is additive (4 new tables). An older binary refuses a version-17 database; rollback is restore from a
-pre-upgrade backup. Covered by `studio_tests/test_native_migration.py` (16 to 17 upgrade, re-run, old-binary refusal,
-encrypted backup and restore with provenance and conflicts).
+**Native incident detection.** A newly stored span with error status or an `exception` event creates or updates an
+*observed* incident grouped by (service, span name, error type, normalized message). Duplicate deliveries do not
+increase `occurrence_count`. `GET /v1/telemetry/incidents` and `/{id}` return service identity, the first 50 evidence
+spans with their ancestry across services, `ancestry_complete`, `uncertainty`, `cause: "not_established"` and
+`verification: "none"`. They never create executions, agents or legacy incidents and are classified
+`observed_service_error` with `business_outcome: "unverified"`.
+
+**Routes and the upgrade path for existing exporters.** `/v1/otlp/v1/traces` is native: it stores observations and now
+detects observed incidents, so an exporter that stays on this route keeps incident detection (as telemetry incidents).
+Exporters that need the previous single-agent behaviour (service name = agent, execution-bound incidents and
+reproduction) switch to `/v1/otlp/legacy/v1/traces`; there is no header switching between the two. Incident lists that
+were read from `/v1/incidents` for OTLP traffic should also read `/v1/telemetry/incidents`.
