@@ -2,6 +2,8 @@
 
 **Status: BLOCKED for new load measurements.** The new exclusive host window has not been confirmed. No integrated rate sweep, clean 100K, multi-replica or 1,000-overlapping authoritative-workflow trial has been run on this branch. Do not reuse M2 telemetry throughput as an integrated product or execution capacity number.
 
+Read-only host preflight at 2026-12-04 11:55:50 UTC: 16 logical CPUs, 54 GiB RAM (17 GiB available), 2 GiB swap almost fully used, and only 22 GiB free on the 234 GiB root NVMe filesystem (91% used). The unrelated port 8787 Studio API/worker stack and several PostgreSQL containers were running; the Studio API showed about 10% CPU in one `docker stats --no-stream` sample. A separate Darshak voice process and desktop/browser load were also active. These are competing workloads, not AgentFabric M2 measurements. The two disposable local verification servers on ports 8879/4387 were stopped. A sustained 100K campaign needs a fresh quiet-window preflight and a tighter disk stop condition; no unrelated container or file was changed.
+
 ## Preserved M2 result
 
 The three comparable mixed 1K/50 PostgreSQL trials improved request p95 from 237.021/187.722/270.413 ms on the M1 behavior to 12.587/13.184/12.256 ms with the set-based all-new single-trace path. Query p95 on the optimized mixed trials was 10.021/10.219/9.592 ms. The scoped-lock experiment regressed and was reverted. These are request/query measurements on M2 revisions, not on the integrated M3/M4/Studio candidate. See `docs/performance/PERFORMANCE_OPTIMIZATION_REPORT.md` and its raw trial records.
