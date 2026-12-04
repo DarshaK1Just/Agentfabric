@@ -5,6 +5,7 @@
 * Verification is per table: row count plus an order-independent digest of every row, computed on both sides from
   the values actually read back (so a type or encoding change would be caught, not assumed away).
 * The source is opened read-only and is never modified. It must already be at this build's schema version.
+  API and workers must be stopped for cutover; a source write observed during the copy fails closed.
 * Only the control-plane database moves. Execution journals and run directories live on the filesystem
   (AGENTFABRIC_DATA_DIR) and must be copied separately; the evidence rows reference them by path and digest.
 """
@@ -58,6 +59,11 @@ def copy_sqlite_to_postgres(sqlite_path, postgres_url):
         raise MigrationError("the target must be a postgresql:// URL")
     src = sqlite3.connect("file:" + urllib.parse.quote(str(sqlite_path)) + "?mode=ro", uri=True)
     with closing(src):
+        # Pin one source snapshot. Without this, a worker heartbeat can change
+        # workers between the row copy and the second digest read.
+        src.execute("BEGIN")
+        src.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+        source_version = src.execute("PRAGMA data_version").fetchone()[0]
         if src.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS):
             raise MigrationError("the source is not at this build's schema version; open it once with this build first")
         tables = [t for t in _order(src, _tables(src))]
@@ -93,6 +99,9 @@ def copy_sqlite_to_postgres(sqlite_path, postgres_url):
                     report[table] = {"rows": count, "digest": dst_digest}
                 if "audit_log" in report and report["audit_log"]["rows"]:
                     target.execute("SELECT setval(pg_get_serial_sequence('audit_log','id'), (SELECT MAX(id) FROM audit_log))")
+                src.execute("COMMIT")
+                if src.execute("PRAGMA data_version").fetchone()[0] != source_version:
+                    raise MigrationError("SQLite source changed during copy; stop API and workers and retry")
                 target.execute("COMMIT")
             except BaseException:
                 target.execute("ROLLBACK")

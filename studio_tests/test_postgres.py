@@ -274,6 +274,7 @@ class DataMigrationTests(StudioCase):
         self.assertEqual(self.post("/v1/ingest/events", {"events": events}, key=created["ingest_token"]).status_code, 200)
         before = self.get(f"/v1/runs/{run['id']}").json()
         self.client.close()
+        self.stop_workers()  # a migration cutover requires a quiescent source
 
         schema = "t_" + uuid.uuid4().hex[:16]
         create_schema(schema)
@@ -314,6 +315,36 @@ class DataMigrationTests(StudioCase):
             with self.assertRaises(MigrationError):
                 copy_sqlite_to_postgres(self.settings.control_db, url)
             self.assertEqual([r[0] for r in target.execute("SELECT id FROM workspaces").fetchall()], ["ws_keep"])
+
+    def test_a_source_write_during_copy_is_rejected_and_target_rolls_back(self):
+        import sqlite3
+        from unittest import mock
+        from agentfabric.studio import migrate_data
+        from agentfabric.studio.db import connect
+
+        self.conn.execute("INSERT INTO workers(id,pid,started_at,heartbeat_ts,runtime_version) "
+                          "VALUES ('migration-worker',1,'2026-12-01T00:00:00Z',1,'test')")
+        schema = "t_" + uuid.uuid4().hex[:16]
+        create_schema(schema)
+        self.addCleanup(drop_schema, schema)
+        url = schema_url(schema)
+        original_digest = migrate_data._digest
+        changed = False
+
+        def concurrent_heartbeat(rows):
+            nonlocal changed
+            if not changed:
+                changed = True
+                with sqlite3.connect(self.settings.control_db) as writer:
+                    writer.execute("UPDATE workers SET heartbeat_ts=2 WHERE id='migration-worker'")
+            return original_digest(rows)
+
+        with mock.patch.object(migrate_data, "_digest", side_effect=concurrent_heartbeat):
+            with self.assertRaisesRegex(migrate_data.MigrationError, "source changed during copy"):
+                migrate_data.copy_sqlite_to_postgres(self.settings.control_db, url)
+        self.assertTrue(changed)
+        with closing(connect(url)) as target:
+            self.assertEqual(target.execute("SELECT COUNT(*) FROM workers").fetchone()[0], 0)
 
 
 @postgres_required
