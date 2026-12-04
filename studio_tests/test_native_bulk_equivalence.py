@@ -50,7 +50,7 @@ class NativeBulkEquivalenceTests(StudioCase):
             spans.append({"span_id": row["span_id"], "name": row["name"],
                           "parent_span_id": row["parent_span_id"], "service_name": row["service_name"],
                           "status_code": row["status_code"], "source_connections": len(row["source_connections"]),
-                          "source_exports": len(row["source_exports"])})
+                          "source_exports": sorted(s["raw_sha256"] for s in row["source_exports"])})
         verify = self.get(f"/v1/telemetry/traces/{trace}/verify", key=key)
         self.assertEqual(verify.status_code, 200, verify.text)
         return {"watermark": data["watermark"], "span_count": len(spans),
