@@ -1,0 +1,71 @@
+{
+  "schema": "agentfabric.open-loop/1",
+  "source": {
+    "commit": "a806b0783e44a0c4c2161f63e0b0b6d1c9ab5cf1",
+    "dirty": false
+  },
+  "dataset_sha256": "8fcbcd8d61e54c1d19d86e9cf47022049b6feae296ca650e8ae01f983d326431",
+  "dataset": "/home/ai/Documents/ChatGPT/AgentFabric/AgentFabric-Ecosystem-Research/PERFORMANCE_RAW/open_loop_reference_2026-12-03_timeout_v2/corpus.jsonl",
+  "seed": 0,
+  "url": "http://127.0.0.1:46151",
+  "ingest_path": "/ingest",
+  "environment": {},
+  "qualification": "DRIVER_VALIDATION_ONLY",
+  "host": {
+    "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+    "cpu_logical": 16,
+    "cpu_physical": 16,
+    "ram_bytes": 58327240704,
+    "storage": "66306"
+  },
+  "config": {
+    "lane": "ingest",
+    "rate": 100.0,
+    "senders": 4,
+    "queue": 100,
+    "query_rate": 0,
+    "query_senders": 0,
+    "timeout_s": 0.005,
+    "count": 100
+  },
+  "elapsed_s": 0.998,
+  "counts": {
+    "scheduled": 100,
+    "sent": 100,
+    "accepted": 0,
+    "duplicated": 0,
+    "rejected": 0,
+    "timed_out": 100,
+    "unsent": 0,
+    "offered_spans": 100
+  },
+  "ingest_request": {
+    "p50_ms": 5.745,
+    "p95_ms": 7.184,
+    "p99_ms": 7.699,
+    "p99_9_ms": 8.367,
+    "max_ms": 8.441
+  },
+  "ingest_schedule_delay": {
+    "p50_ms": 0.277,
+    "p95_ms": 0.919,
+    "p99_ms": 2.023,
+    "p99_9_ms": 3.5,
+    "max_ms": 3.664
+  },
+  "query_request": {
+    "p50_ms": null,
+    "p95_ms": null,
+    "p99_ms": null,
+    "p99_9_ms": null,
+    "max_ms": null
+  },
+  "query_schedule_delay": {
+    "p50_ms": null,
+    "p95_ms": null,
+    "p99_ms": null,
+    "p99_9_ms": null,
+    "max_ms": null
+  },
+  "raw_sha256": "bcbdb81232c80dce480e7b712cb7f944d3020de8b69a094759e499a03ddc6b68"
+}
