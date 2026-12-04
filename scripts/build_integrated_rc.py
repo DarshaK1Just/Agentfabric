@@ -9,7 +9,6 @@ import gzip
 import hashlib
 import json
 import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -74,7 +73,7 @@ def main() -> int:
     files["embedded_m2_evidence_sha256"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
     manifest = {
         "kind": "AgentFabric integrated local release candidate, source only",
-        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "source_revision_utc": git(repos["backend"], "show", "-s", "--format=%cI", revisions["backend"]),
         "revisions": revisions,
         "archives_sha256": {name: digest for name, digest in files.items() if name.endswith(".tar.gz")},
         "embedded_m2_evidence_sha256": files["embedded_m2_evidence_sha256"],
