@@ -1,0 +1,104 @@
+"""Build a source-only, checksummed local RC from clean, pinned Git checkouts.
+
+No network, credentials, containers, deployment or database changes. The frozen Go
+Runner checkout is archived byte-for-byte at its current commit.
+"""
+
+import argparse
+import gzip
+import hashlib
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+def clean_head(repo: Path) -> str:
+    if git(repo, "status", "--porcelain"):
+        raise ValueError(f"checkout is dirty: {repo}")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def archive(repo: Path, revision: str, destination: Path, prefix: str) -> str:
+    raw = subprocess.check_output(["git", "-C", str(repo), "archive", "--format=tar", f"--prefix={prefix}/", revision])
+    with destination.open("wb") as out:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0) as compressor:
+            compressor.write(raw)
+    return hashlib.sha256(destination.read_bytes()).hexdigest()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", type=Path, required=True)
+    parser.add_argument("--studio", type=Path, required=True)
+    parser.add_argument("--go-runner", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    repos = {"backend": args.backend.resolve(), "studio": args.studio.resolve(), "go_runner": args.go_runner.resolve()}
+    revisions = {name: clean_head(repo) for name, repo in repos.items()}
+    required = {
+        "backend": [
+            "b239110b433051bafba026319ff5d03cb44edec9",  # M1
+            "d341f324a13eaa27d6ad7d914f9d61fe41eb8b25",  # M2
+            "f6a7654778e9fa27f4df4c15d774e8afa5094c31",  # M3
+            "a2cb0f6eb0c88c21ad6e52258643588d1343ba40",  # M4
+            "59a2c3f5c632678f14ade40f77ae0aedf4b26865",  # gaps
+        ],
+        "go_runner": ["0d26eed8b58c5b6d949c8e00686e9576934dc3cd"],
+    }
+    for name, ancestors in required.items():
+        for ancestor in ancestors:
+            subprocess.run(["git", "-C", str(repos[name]), "merge-base", "--is-ancestor", ancestor, revisions[name]], check=True)
+    pinned_backend = (repos["studio"] / "contracts/BACKEND_REF").read_text().strip()
+    subprocess.run(["git", "-C", str(repos["backend"]), "merge-base", "--is-ancestor", pinned_backend, revisions["backend"]], check=True)
+    backend_contract = (repos["backend"] / "docs/openapi.json").read_bytes()
+    studio_contract = (repos["studio"] / "contracts/openapi.json").read_bytes()
+    if backend_contract != studio_contract:
+        raise ValueError("Studio OpenAPI snapshot differs from integrated backend")
+    output = args.output.resolve()
+    if output.exists():
+        raise ValueError(f"refusing to overwrite existing package: {output}")
+    output.mkdir(parents=True)
+    files = {}
+    for name, repo in repos.items():
+        filename = f"agentfabric-{name}-{revisions[name][:12]}.tar.gz"
+        files[filename] = archive(repo, revisions[name], output / filename, name)
+
+    evidence = repos["backend"] / "docs/performance/evidence/m2-physical-2026-12-03.tar.gz"
+    if not evidence.is_file():
+        raise ValueError("M2 raw evidence archive is missing")
+    files["embedded_m2_evidence_sha256"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+    manifest = {
+        "kind": "AgentFabric integrated local release candidate, source only",
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "revisions": revisions,
+        "archives_sha256": {name: digest for name, digest in files.items() if name.endswith(".tar.gz")},
+        "embedded_m2_evidence_sha256": files["embedded_m2_evidence_sha256"],
+        "release_gate": "local synthetic demonstration only; restricted pilot and production blocked",
+        "deployment": "none",
+    }
+    manifest_path = output / "RELEASE_MANIFEST.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    files[manifest_path.name] = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    readme = output / "README.md"
+    readme.write_text(
+        "# AgentFabric integrated local RC\n\n"
+        "Verify with `sha256sum -c SHA256SUMS`, then extract the three source archives into separate directories. "
+        "See backend `docs/product-convergence/RELEASE_CANDIDATE.md` and `ONBOARDING_AND_RECOVERY.md` before starting a disposable local system. "
+        "This package does not deploy or certify a customer pilot or production service.\n"
+    )
+    files[readme.name] = hashlib.sha256(readme.read_bytes()).hexdigest()
+    (output / "SHA256SUMS").write_text("".join(
+        f"{digest}  {name}\n" for name, digest in sorted(files.items())
+        if name.endswith(".tar.gz") or name in {manifest_path.name, readme.name}
+    ))
+    print(json.dumps({"output": str(output), "revisions": revisions, "archives": len(manifest["archives_sha256"])}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
