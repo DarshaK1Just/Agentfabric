@@ -296,7 +296,10 @@ def resolve(conn, principal, intent_id, outcome, evidence, note, providers, quie
             if conn.execute("SELECT 1 FROM jobs WHERE " + _owned_sql(conn), (attempt["job_id"], attempt["worker_id"], attempt["lease_epoch"])).fetchone():
                 raise DispatchError("request_may_be_in_flight", "the dispatching attempt still owns its job; its request may still reach the provider", 409)
             age = conn.execute(f"SELECT {epoch_sql(conn)}").fetchone()[0] - _epoch_of(attempt["started_at"])
-            if age < quiescence_s:
+            # A zero window is an explicit policy choice: the attempt may have started in
+            # the current clock tick (or on a slightly skewed API host). It must not turn
+            # into an accidental wait because the database clock reads a fraction earlier.
+            if quiescence_s > 0 and age < quiescence_s:
                 raise DispatchError("quiescence_window_open", f"the attempt began {age:.0f}s ago; a request already sent may still commit "
                                     f"(wait {quiescence_s - age:.0f}s more)", 409)
         provenance = "provider_verified" if check["applied"] is not None else "operator_attested"

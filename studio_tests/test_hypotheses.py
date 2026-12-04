@@ -89,6 +89,25 @@ class LaggyLedger(LedgerProvider):
 
 
 class ReconciliationSafetyTests(DispatchCase):
+    def test_zero_quiescence_window_is_not_a_clock_skew_wait(self):
+        from datetime import datetime, timedelta, timezone
+        intent = self.begin()["intent"]
+        self.expire_and_reassign(self.job1)
+        # Reproduce the PostgreSQL CI failure deterministically: API timestamps can
+        # lead the database clock by a fraction of a second on another host.
+        future = (datetime.now(timezone.utc) + timedelta(milliseconds=200)).isoformat()
+        self.conn.execute("UPDATE effect_attempts SET started_at=? WHERE id=?",
+                          (future, intent["current_attempt_id"]))
+        with self.assertRaises(D.DispatchError) as caught:
+            D.resolve(self.conn, self.risk_officer(), intent["id"], "not_applied",
+                      {"source": "ops", "reference": "ticket-1"}, None,
+                      {"bank": LaggyLedger(self.ledger_path)}, 300, self.RISK)
+        self.assertEqual(caught.exception.code, "quiescence_window_open")
+        resolved = D.resolve(self.conn, self.risk_officer(), intent["id"], "not_applied",
+                             {"source": "ops", "reference": "ticket-1"}, None,
+                             {"bank": LaggyLedger(self.ledger_path)}, 0, self.RISK)
+        self.assertEqual(D.view(resolved)["resolution"]["provenance"], "risk_accepted")
+
     def test_a_missing_receipt_while_the_dispatching_attempt_still_owns_its_job_is_not_non_application(self):
         intent = self.begin()["intent"]
         with self.assertRaises(D.DispatchError) as caught:
