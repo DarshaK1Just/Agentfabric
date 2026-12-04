@@ -1,0 +1,8 @@
+{
+  "accepted_requests": 100,
+  "accepted_spans": 100,
+  "readback_verified_spans": 100,
+  "missing_spans": 0,
+  "mismatches": 0,
+  "readbacks_sha256": "5d39df57ecf14f2100a49b337bef4cd5e89efc5779785bf7053e3925e6c68350"
+}

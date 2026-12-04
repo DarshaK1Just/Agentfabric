@@ -9,7 +9,7 @@ import json
 import re
 
 from . import otlp
-from .db import tx
+from .db import is_postgres, tx
 from .ingest import IngestError, connection_for_key
 from . import incidents as legacy_incidents
 from .util import canonical_json, now_iso, redact, sha256_json
@@ -139,6 +139,43 @@ def _record_conflict(conn, workspace, trace_id, span_id, connection_id, stored_h
                  (workspace, trace_id, span_id, connection_id, offered_hash, stored_hash, now, now, raw_sha256))
 
 
+def _bulk_new_trace(conn, workspace, connection_id, records, raw_sha256):
+    """Insert one all-new trace export in four set-based writes under the caller's transaction.
+
+    Return False when any span already exists so the ordinary duplicate/conflict
+    path retains its exact partial-success and source-attribution behavior.
+    """
+    trace_id = records[0]["trace_id"]
+    span_ids = [record["span_id"] for record in records]
+    now = now_iso()
+    conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,created_at,updated_at) "
+                 "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,trace_id) DO NOTHING",
+                 (workspace, trace_id, SCHEMA_VERSION, now, now))
+    placeholders = ",".join("?" for _ in span_ids)
+    old = conn.execute("SELECT span_id FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id IN (" +
+                       placeholders + ")", (workspace, trace_id, *span_ids)).fetchone()
+    if old is not None:
+        return False
+    end_seq = conn.execute("UPDATE telemetry_traces SET ingest_seq=ingest_seq+?, span_count=span_count+?, updated_at=? "
+                           "WHERE workspace_id=? AND trace_id=? RETURNING ingest_seq",
+                           (len(records), len(records), now, workspace, trace_id)).fetchone()[0]
+    span_rows, source_rows = [], []
+    for offset, record in enumerate(records):
+        span_id = record["span_id"]
+        span_rows.extend((workspace, trace_id, span_id, canonical_json(record),
+                          _record_hash(workspace, trace_id, span_id, record), now,
+                          end_seq - len(records) + 1 + offset, 1))
+        source_rows.extend((workspace, trace_id, span_id, connection_id, now, raw_sha256,
+                            _source_hash(workspace, trace_id, span_id, connection_id, now, raw_sha256)))
+    conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at,"
+                 "ingest_seq,source_count) VALUES " + ",".join(["(?,?,?,?,?,?,?,?)"] * len(records)), span_rows)
+    conn.execute("INSERT INTO telemetry_span_sources(workspace_id,trace_id,span_id,connection_id,first_seen_at,"
+                 "raw_sha256,source_hash) VALUES " + ",".join(["(?,?,?,?,?,?,?)"] * len(records)), source_rows)
+    for record in records:
+        _observe_incident(conn, workspace, record, now, counted=True)
+    return True
+
+
 def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
     if len(spans) > otlp.MAX_SPANS:
         raise IngestError("too_many_spans", 413)
@@ -153,45 +190,58 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             rejected += 1
     accepted = duplicates = source_additions = conflicts = 0
     with tx(conn):
-        for record in records:
-            workspace, trace_id, span_id = principal.workspace_id, record["trace_id"], record["span_id"]
-            now = now_iso()
-            conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,created_at,updated_at) "
-                         "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,trace_id) DO NOTHING",
-                         (workspace, trace_id, SCHEMA_VERSION, now, now))
-            digest = _record_hash(workspace, trace_id, span_id, record)
-            old = conn.execute("SELECT record_hash FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id=?",
-                               (workspace, trace_id, span_id)).fetchone()
-            if old is None:
-                # The counter update takes the trace row lock, so same-trace exports commit in sequence order: a reader
-                # that sees watermark W sees exactly the spans numbered 1..W, never a gap.
-                conn.execute("UPDATE telemetry_traces SET ingest_seq=ingest_seq+1, span_count=span_count+1 "
-                             "WHERE workspace_id=? AND trace_id=?", (workspace, trace_id))
-                seq = conn.execute("SELECT ingest_seq FROM telemetry_traces WHERE workspace_id=? AND trace_id=?",
-                                   (workspace, trace_id)).fetchone()[0]
-                conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at,ingest_seq) "
-                             "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, canonical_json(record), digest, now, seq))
-                accepted += 1
-                _observe_incident(conn, workspace, record, now, counted=True)
-            elif old["record_hash"] != digest:
-                # First write wins and is never overwritten. The offer is recorded (bounded) and reported as rejected;
-                # the rest of the export is committed because exporters drop a whole batch on a 4xx.
-                _record_conflict(conn, workspace, trace_id, span_id, connection["id"], old["record_hash"], digest, raw_sha256, now)
-                conflicts += 1
-                continue
-            else:
-                duplicates += 1
-            source = conn.execute("SELECT 1 FROM telemetry_span_sources WHERE workspace_id=? AND trace_id=? "
-                                  "AND span_id=? AND connection_id=?", (workspace, trace_id, span_id, connection["id"])).fetchone()
-            if source is None:
-                conn.execute("INSERT INTO telemetry_span_sources(workspace_id,trace_id,span_id,connection_id,first_seen_at,raw_sha256,source_hash) "
-                             "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, connection["id"], now, raw_sha256,
-                                                         _source_hash(workspace, trace_id, span_id, connection["id"], now, raw_sha256)))
-                source_additions += 1
-                conn.execute("UPDATE telemetry_spans SET source_count=source_count+1 "
-                             "WHERE workspace_id=? AND trace_id=? AND span_id=?", (workspace, trace_id, span_id))
-            conn.execute("UPDATE telemetry_traces SET updated_at=? WHERE workspace_id=? AND trace_id=?",
-                         (now, workspace, trace_id))
+        bulk = (is_postgres(conn) and len(records) > 1 and
+                len({record["trace_id"] for record in records}) == 1 and
+                len({record["span_id"] for record in records}) == len(records) and
+                _bulk_new_trace(conn, principal.workspace_id, connection["id"], records, raw_sha256))
+        if bulk:
+            accepted = source_additions = len(records)
+        else:
+            seen_traces = set()
+            updated_traces = {}
+            for record in records:
+                workspace, trace_id, span_id = principal.workspace_id, record["trace_id"], record["span_id"]
+                now = now_iso()
+                if trace_id not in seen_traces:
+                    conn.execute("INSERT INTO telemetry_traces(workspace_id,trace_id,schema_version,created_at,updated_at) "
+                                 "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,trace_id) DO NOTHING",
+                                 (workspace, trace_id, SCHEMA_VERSION, now, now))
+                    seen_traces.add(trace_id)
+                digest = _record_hash(workspace, trace_id, span_id, record)
+                old = conn.execute("SELECT record_hash FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id=?",
+                                   (workspace, trace_id, span_id)).fetchone()
+                if old is None:
+                    # The counter update takes the trace row lock, so same-trace exports commit in sequence order: a reader
+                    # that sees watermark W sees exactly the spans numbered 1..W, never a gap.
+                    conn.execute("UPDATE telemetry_traces SET ingest_seq=ingest_seq+1, span_count=span_count+1 "
+                                 "WHERE workspace_id=? AND trace_id=?", (workspace, trace_id))
+                    seq = conn.execute("SELECT ingest_seq FROM telemetry_traces WHERE workspace_id=? AND trace_id=?",
+                                       (workspace, trace_id)).fetchone()[0]
+                    conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at,ingest_seq) "
+                                 "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, canonical_json(record), digest, now, seq))
+                    accepted += 1
+                    _observe_incident(conn, workspace, record, now, counted=True)
+                elif old["record_hash"] != digest:
+                    # First write wins and is never overwritten. The offer is recorded (bounded) and reported as rejected;
+                    # the rest of the export is committed because exporters drop a whole batch on a 4xx.
+                    _record_conflict(conn, workspace, trace_id, span_id, connection["id"], old["record_hash"], digest, raw_sha256, now)
+                    conflicts += 1
+                    continue
+                else:
+                    duplicates += 1
+                source = conn.execute("SELECT 1 FROM telemetry_span_sources WHERE workspace_id=? AND trace_id=? "
+                                      "AND span_id=? AND connection_id=?", (workspace, trace_id, span_id, connection["id"])).fetchone()
+                if source is None:
+                    conn.execute("INSERT INTO telemetry_span_sources(workspace_id,trace_id,span_id,connection_id,first_seen_at,raw_sha256,source_hash) "
+                                 "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, connection["id"], now, raw_sha256,
+                                                             _source_hash(workspace, trace_id, span_id, connection["id"], now, raw_sha256)))
+                    source_additions += 1
+                    conn.execute("UPDATE telemetry_spans SET source_count=source_count+1 "
+                                 "WHERE workspace_id=? AND trace_id=? AND span_id=?", (workspace, trace_id, span_id))
+                updated_traces[trace_id] = now
+            for trace_id, updated_at in updated_traces.items():
+                conn.execute("UPDATE telemetry_traces SET updated_at=? WHERE workspace_id=? AND trace_id=?",
+                             (updated_at, principal.workspace_id, trace_id))
         if records:
             conn.execute("UPDATE connections SET status='receiving', last_event_at=? WHERE id=?",
                          (now_iso(), connection["id"]))

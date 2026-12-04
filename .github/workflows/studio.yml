@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
-        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock -r requirements-postgres.lock -r requirements-s3.lock -r requirements-s3-test.lock -r requirements-secrets.lock
+        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock -r requirements-postgres.lock -r requirements-s3.lock -r requirements-s3-test.lock -r requirements-secrets.lock -r requirements-benchmark.lock
       - name: Core runtime tests
         run: python -m unittest discover -s tests -v
       - name: End-to-end demonstration (real OpenTelemetry SDK, real HTTP services, approval-gated read-only verification; asserts every claim it prints)

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="500" viewBox="0 0 840 500">
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="80" y="28" font-family="sans-serif" font-size="20" font-weight="bold">AgentFabric 1K native ingestion: offered rate vs request p95</text>
+<text x="80" y="47" font-family="sans-serif" font-size="12" fill="#555">Physical PostgreSQL; three trials at each point; individual trials and median shown</text>
+<line x1="80" y1="420.0" x2="790" y2="420.0" stroke="#ddd"/>
+<text x="68" y="424.0" text-anchor="end" font-family="sans-serif" font-size="12">0</text>
+<line x1="80" y1="343.8" x2="790" y2="343.8" stroke="#ddd"/>
+<text x="68" y="347.8" text-anchor="end" font-family="sans-serif" font-size="12">25</text>
+<line x1="80" y1="267.5" x2="790" y2="267.5" stroke="#ddd"/>
+<text x="68" y="271.5" text-anchor="end" font-family="sans-serif" font-size="12">50</text>
+<line x1="80" y1="191.2" x2="790" y2="191.2" stroke="#ddd"/>
+<text x="68" y="195.2" text-anchor="end" font-family="sans-serif" font-size="12">75</text>
+<line x1="80" y1="115.0" x2="790" y2="115.0" stroke="#ddd"/>
+<text x="68" y="119.0" text-anchor="end" font-family="sans-serif" font-size="12">100</text>
+<line x1="80" y1="54.0" x2="790" y2="54.0" stroke="#ddd"/>
+<text x="68" y="58.0" text-anchor="end" font-family="sans-serif" font-size="12">120</text>
+<text x="121.8" y="442" text-anchor="middle" font-family="sans-serif" font-size="12">50</text>
+<text x="330.6" y="442" text-anchor="middle" font-family="sans-serif" font-size="12">100</text>
+<text x="539.4" y="442" text-anchor="middle" font-family="sans-serif" font-size="12">150</text>
+<text x="748.2" y="442" text-anchor="middle" font-family="sans-serif" font-size="12">200</text>
+<line x1="80" y1="54" x2="80" y2="420" stroke="#333"/>
+<line x1="80" y1="420" x2="790" y2="420" stroke="#333"/>
+<text x="435.0" y="475" text-anchor="middle" font-family="sans-serif" font-size="13">Offered envelopes / second</text>
+<text transform="translate(22 250) rotate(-90)" text-anchor="middle" font-family="sans-serif" font-size="13">HTTP request p95 (ms)</text>
+<line x1="80" y1="267.5" x2="790" y2="267.5" stroke="#bb3333" stroke-dasharray="5 4"/>
+<circle cx="121.8" cy="331.7" r="3" fill="#b24b42" opacity=".5"/>
+<circle cx="121.8" cy="295.2" r="3" fill="#b24b42" opacity=".5"/>
+<circle cx="121.8" cy="337.2" r="3" fill="#b24b42" opacity=".5"/>
+<circle cx="121.8" cy="331.7" r="6" fill="#b24b42" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330.6" cy="155.9" r="3" fill="#b24b42" opacity=".5"/>
+<circle cx="330.6" cy="98.5" r="3" fill="#b24b42" opacity=".5"/>
+<circle cx="330.6" cy="199.5" r="3" fill="#b24b42" opacity=".5"/>
+<circle cx="330.6" cy="155.9" r="6" fill="#b24b42" stroke="#fff" stroke-width="1.5"/>
+<polyline points="121.8,331.7 330.6,155.9" fill="none" stroke="#b24b42" stroke-width="2.5"/>
+<circle cx="121.8" cy="373.2" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="121.8" cy="370.6" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="121.8" cy="377.5" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="121.8" cy="373.2" r="6" fill="#136f91" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330.6" cy="375.8" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="330.6" cy="384.1" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="330.6" cy="376.4" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="330.6" cy="376.4" r="6" fill="#136f91" stroke="#fff" stroke-width="1.5"/>
+<circle cx="539.4" cy="272.1" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="539.4" cy="384.0" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="539.4" cy="346.9" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="539.4" cy="346.9" r="6" fill="#136f91" stroke="#fff" stroke-width="1.5"/>
+<circle cx="748.2" cy="269.1" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="748.2" cy="227.7" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="748.2" cy="248.1" r="3" fill="#136f91" opacity=".5"/>
+<circle cx="748.2" cy="248.1" r="6" fill="#136f91" stroke="#fff" stroke-width="1.5"/>
+<polyline points="121.8,373.2 330.6,376.4 539.4,346.9 748.2,248.1" fill="none" stroke="#136f91" stroke-width="2.5"/>
+<circle cx="575" cy="70" r="5" fill="#b24b42"/><text x="589" y="74" font-family="sans-serif" font-size="12">M1 behavior</text>
+<circle cx="575" cy="90" r="5" fill="#136f91"/><text x="589" y="94" font-family="sans-serif" font-size="12">M2 set-based</text>
+<text x="590" y="235" font-family="sans-serif" font-size="11" fill="#a22">50 ms target</text>
+</svg>
