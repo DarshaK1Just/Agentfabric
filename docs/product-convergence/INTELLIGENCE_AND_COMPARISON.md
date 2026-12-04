@@ -1,0 +1,9 @@
+# Intelligence and comparative evidence
+
+**Current integrated verdict: BLOCKED.** The frozen development-split and held-out campaign in `docs/intelligence-qualification-campaign.md` has not run on the integrated revision. The new exclusive host window is unconfirmed. No external dataset or production provider outcome is being claimed here.
+
+Claude's earlier synthetic-Lab evaluation predates the corrected M3/M4/evidence-gap API: root-cause service top-1 was 100%, **equal to a trivial baseline**; failure-category top-1 was about 64.5%; telemetry-invisible conditions were 0% detectable from telemetry alone; mismatch precision/recall was 1.0 only with a bound provider readback. The 429-contaminated run is invalid and preserved as such. These numbers cannot be promoted to the integrated candidate or presented as competitive advantage.
+
+The local unified reliability demo passed on the merged backend using a genuine OpenTelemetry SDK capture and a disposable provider double. It showed a distinct observed claim and independent `pending_review` provider state, an approval-gated read-only check, immutable evidence and observational change-impact signal. This establishes the product mechanism beyond ordinary tracing; it does not measure accuracy on held-out data or prove value against a competent product baseline.
+
+The integrated comparison must use equivalent telemetry retention, verified readback, provider authority, transaction durability, query behavior and resource budgets. Report diagnosis accuracy, correct abstention, evidence-gap resolution, verification overhead, change-impact quality and cost per verified success, including unfavorable cases and ordinary dependency failures. The 25% cost improvement target remains open. No architectural expansion is justified by the current evidence.
