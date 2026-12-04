@@ -16,7 +16,9 @@ Isolated branch: `codex/product-convergence-rc`, based on PR #21. Migrations 17â
 
 - Focused integrated SQLite suites: 115/115 passed (native telemetry, incidents, migration, connectors, intelligence, evidence gaps).
 - Existing authenticated end-to-end demonstration passed locally in 3.5 s. It stored 42 connector observations, used a genuine OpenTelemetry SDK capture, proposed and executed an approved read-only verification, distinguished a claimed success from the provider's `pending_review` state, and labelled change impact observational. Transcript is under `benchmarks/results/`.
-- PostgreSQL differential equivalence, interruption/restart, full integrated regression and Studio browser gates are pending. No new performance load was run; M2's unfavorable 100K/100 trial remains authoritative historical evidence.
+- Four new paired differential tests passed on SQLite (the optimized SQL path was forced to execute): all-new, duplicates/conflicts, split and multi-trace, multi-source provenance, concurrent exports, 128 error spans, incident counts, watermark/integrity, tenant separation and a forced post-write transaction exception followed by an app restart and clean retry. A deliberately disabled bulk insert made the test fail, confirming sensitivity.
+- One integrated SQLite test passed from M2 bulk native export through explicit M4 projection and M3 connector-bound evidence-gap planning, approval-gated read-only provider verification, assurance and immutable evidence. It confirms that observed success does not itself establish business authority.
+- PostgreSQL differential equivalence, full integrated regression and Studio browser gates are pending in PR CI. No new performance load was run; M2's unfavorable 100K/100 trial remains authoritative historical evidence.
 
 ## Resume
 
