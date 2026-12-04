@@ -20,6 +20,12 @@ Isolated branch: `codex/product-convergence-rc`, based on PR #21. Migrations 17â
 - One integrated SQLite test passed from M2 bulk native export through explicit M4 projection and M3 connector-bound evidence-gap planning, approval-gated read-only provider verification, assurance and immutable evidence. It confirms that observed success does not itself establish business authority.
 - PostgreSQL differential equivalence, full integrated regression and Studio browser gates are pending in PR CI. No new performance load was run; M2's unfavorable 100K/100 trial remains authoritative historical evidence.
 
+## Product convergence continuation
+
+Backend PR #22: `codex/product-convergence-rc`, with a deterministic fix for the historical zero-quiescence clock-skew test at `ac5360b`. It preserves the positive quiescence gate and has no API/schema change. Targeted dispatch suites passed locally (20/20). Studio PR #7: `codex/m5-integrated-studio` at `91d0f99`, consuming the merged OpenAPI through the authenticated proxy. Its native investigation, binding, approved read-only verification, connector authority, change impact and projection views passed `bun run verify` (78 endpoints, 136 schemas, 58 tests, typecheck, lint with six existing warnings, build). Go Runner remains at `ead77ac` and `make verify` passed locally. See `RELEASE_CANDIDATE.md`, `CAPABILITIES.md` and `ONBOARDING_AND_RECOVERY.md`.
+
+The new exclusive host benchmark window is **not confirmed**. Keep the 100K and mixed-load campaign blocked until Claude's heavy work is confirmed stopped and preflight shows available resources. Preserve the old 100K/100 failure. Backend/Studio remote CI continues independently on GitHub runners. Authenticated browser, PostgreSQL differential/recovery, held-out intelligence, competitive cost and independent acceptance gates remain open.
+
 ## Resume
 
 Continue in `/home/ai/.codex/worktrees/agentfabric-product-convergence/AgentFabric`. Inspect `git status --short` and the branch HEAD before work. Do not change M3/M4 shared contracts without coordinating with Claude. The M2 benchmark host window is released; do not restart its task-owned database or run heavy integrated benchmarks until a new exclusive window is confirmed. Work on differential tests, Studio contract and release packaging independently meanwhile.
