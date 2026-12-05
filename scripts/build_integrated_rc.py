@@ -38,6 +38,7 @@ def main() -> int:
     parser.add_argument("--go-runner", type=Path, required=True)
     parser.add_argument("--go-binary", type=Path, required=True)
     parser.add_argument("--qualification-evidence", type=Path, required=True)
+    parser.add_argument("--corrective-evidence", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     repos = {"backend": args.backend.resolve(), "studio": args.studio.resolve(), "go_runner": args.go_runner.resolve()}
@@ -84,6 +85,14 @@ def main() -> int:
     evidence_name = qualification.name
     shutil.copy2(qualification, output / evidence_name)
     files[evidence_name] = hashlib.sha256((output / evidence_name).read_bytes()).hexdigest()
+    corrective_evidence = None
+    if args.corrective_evidence is not None:
+        correction = args.corrective_evidence.resolve()
+        if not correction.is_file() or correction.name == evidence_name:
+            raise ValueError("corrective evidence must be a distinct existing archive")
+        shutil.copy2(correction, output / correction.name)
+        files[correction.name] = hashlib.sha256((output / correction.name).read_bytes()).hexdigest()
+        corrective_evidence = {"file": correction.name, "sha256": files[correction.name]}
 
     evidence = repos["backend"] / "docs/performance/evidence/m2-physical-2026-12-03.tar.gz"
     if not evidence.is_file():
@@ -98,6 +107,7 @@ def main() -> int:
         "go_runner_binary": {"file": binary_name, "sha256": files[binary_name],
                              "build_command": "CGO_ENABLED=0 .tools/go/bin/go build -trimpath -buildvcs=false -o bin/afr ./cmd/afr"},
         "qualification_evidence": {"file": evidence_name, "sha256": files[evidence_name]},
+        "corrective_evidence": corrective_evidence,
         "archives_sha256": source_archives,
         "embedded_m2_evidence_sha256": files["embedded_m2_evidence_sha256"],
         "release_gate": "local synthetic demonstration passed; restricted pilot blocked; unrestricted production failed qualification",
@@ -111,7 +121,7 @@ def main() -> int:
         "# AgentFabric integrated local RC\n\n"
         "Verify with `sha256sum -c SHA256SUMS`, then extract the three source archives into separate directories. "
         "The Go binary is a frozen assembly build; its source ancestor and checksum are separate manifest fields. "
-        "The evidence archive contains synthetic raw requests and unfavorable results; private credentials are excluded. "
+        "The qualification and optional corrective evidence archives preserve synthetic raw requests and unfavorable results; private credentials are excluded. "
         "See backend `docs/product-convergence/RELEASE_CANDIDATE.md` and `ONBOARDING_AND_RECOVERY.md` before starting a disposable local system. "
         "This package does not deploy or certify a customer pilot or production service.\n"
     )
