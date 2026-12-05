@@ -17,6 +17,8 @@ import re
 import threading
 import time
 
+from . import diagnostics
+
 try:  # optional dependency: the stdlib-only core must import without it
     import psycopg
 except ImportError:  # pragma: no cover - exercised only when the extra is absent
@@ -102,10 +104,19 @@ class _Pool:
         self._idle, self._lock = [], threading.Lock()
 
     def _open(self):
-        return psycopg.connect(self.url, autocommit=True, row_factory=_row_factory, connect_timeout=10)
+        started = time.monotonic_ns() if diagnostics.active() else None
+        try:
+            return psycopg.connect(self.url, autocommit=True, row_factory=_row_factory, connect_timeout=10)
+        finally:
+            if started is not None:
+                diagnostics.record("pool_open", started)
 
     def acquire(self, timeout=10.0):
-        if not self._slots.acquire(timeout=timeout):
+        started = time.monotonic_ns() if diagnostics.active() else None
+        acquired = self._slots.acquire(timeout=timeout)
+        if started is not None:
+            diagnostics.record("pool_slot_wait", started)
+        if not acquired:
             raise PoolExhausted(f"no database connection became free within {timeout:.0f}s (pool size {self.size})")
         try:
             while True:
@@ -117,7 +128,12 @@ class _Pool:
                 try:
                     if raw.closed:
                         continue
-                    raw.execute("SELECT 1")
+                    ping_started = time.monotonic_ns() if diagnostics.active() else None
+                    try:
+                        raw.execute("SELECT 1")
+                    finally:
+                        if ping_started is not None:
+                            diagnostics.record("pool_checkout_ping", ping_started)
                     return raw
                 except Exception:
                     self._discard(raw)
@@ -204,15 +220,35 @@ class PgConnection:
     def execute(self, sql, params=()):
         head = sql.strip().rstrip(";").upper()
         if head in ("BEGIN", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
-            self._conn.execute("BEGIN")
+            started = time.monotonic_ns() if diagnostics.active() else None
+            try:
+                self._conn.execute("BEGIN")
+            finally:
+                if started is not None:
+                    diagnostics.record("db_begin", started)
             if head != "BEGIN":
-                self._conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK_KEY,))
+                started = time.monotonic_ns() if diagnostics.active() else None
+                try:
+                    self._conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK_KEY,))
+                finally:
+                    if started is not None:
+                        diagnostics.record("advisory_lock_wait", started)
             return None
         if head.startswith("BEGIN ") and head not in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
             return self._conn.execute(head)  # e.g. BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY (snapshot reads)
         if head in ("COMMIT", "ROLLBACK"):
-            return self._conn.execute(head)
-        return self._conn.execute(translate(sql), tuple(params))
+            started = time.monotonic_ns() if diagnostics.active() else None
+            try:
+                return self._conn.execute(head)
+            finally:
+                if started is not None:
+                    diagnostics.record("db_" + head.lower(), started)
+        started = time.monotonic_ns() if diagnostics.active() else None
+        try:
+            return self._conn.execute(translate(sql), tuple(params))
+        finally:
+            if started is not None:
+                diagnostics.record("sql_" + head.split(None, 1)[0].lower(), started)
 
     def close(self):
         if self._conn is not None:
