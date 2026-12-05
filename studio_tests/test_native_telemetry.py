@@ -37,6 +37,24 @@ class NativeTelemetryTests(StudioCase):
     def read(self, trace="a" * 32, key=None):
         return self.get(f"/v1/telemetry/traces/{trace}", key=key)
 
+    def test_native_connection_activity_is_durable_and_immediately_visible_without_a_hot_row(self):
+        document = envelope()
+        first = self.send(document)
+        self.assertEqual(first.status_code, 200, first.text)
+        row = self.conn.execute("SELECT id,status,last_event_at FROM connections WHERE name='native'").fetchone()
+        self.assertEqual(row["status"], "receiving")
+        self.assertIsNone(row["last_event_at"], "high-volume native exports must not rewrite the connection row")
+        view = next(item for item in self.get("/v1/connections").json()["items"] if item["id"] == row["id"])
+        self.assertEqual(view["status"], "receiving")
+        self.assertIsNotNone(view["last_event_at"])
+        second = self.send(document)  # duplicate delivery still counts as connection activity
+        self.assertEqual(second.headers["X-AgentFabric-Duplicate-Spans"], "1")
+        receipts = self.conn.execute("SELECT COUNT(*) FROM telemetry_connection_activity WHERE connection_id=?",
+                                     (row["id"],)).fetchone()[0]
+        self.assertEqual(receipts, 2)
+        updated = next(item for item in self.get("/v1/connections").json()["items"] if item["id"] == row["id"])
+        self.assertGreaterEqual(updated["last_event_at"], view["last_event_at"])
+
     def test_native_multi_service_provenance_and_no_business_completion(self):
         root = envelope()
         child = envelope(parent="b" * 16, service="worker", version="v2", span="c" * 16,
