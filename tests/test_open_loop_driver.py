@@ -86,6 +86,23 @@ class ReferenceHandler(BaseHTTPRequestHandler):
 
 @unittest.skipIf(run is None, "optional benchmark dependencies unavailable")
 class OpenLoopDriverTest(unittest.TestCase):
+    def test_resource_stop_records_planned_but_unoffered_requests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            corpus = base / "corpus.jsonl"
+            corpus.write_text(json.dumps(envelope(0)) + "\n")
+            stop_file = base / "stop.json"
+            stop_file.write_text('{"reason":"disk_below_guard"}\n')
+            args = Namespace(url="http://127.0.0.1:1", ingest_token="local", query_token="",
+                corpus=corpus, out=base / "run", count=1, rate=40, senders=1,
+                queue=1, timeout=1, seed=0, query_rate=0, query_senders=0,
+                ingest_path="/ingest", query_path="/trace/{trace_id}", stop_file=stop_file)
+            run(args)
+            report = json.loads((args.out / "summary.json").read_text())
+            self.assertEqual(report["planned_count"], 1)
+            self.assertEqual(report["counts"]["scheduled"], 0)
+            self.assertIn("disk_below_guard", report["stop_reason"])
+
     def test_concurrent_arrivals_and_post_run_verification(self):
         ReferenceHandler.stored = {}
         server = ThreadingHTTPServer(("127.0.0.1", 0), ReferenceHandler)
@@ -111,6 +128,12 @@ class OpenLoopDriverTest(unittest.TestCase):
                 self.assertLess(report["ingest_schedule_delay"]["p95_ms"], 100)
                 self.assertGreater(report["ingest_request"]["p50_ms"], 18)
                 self.assertEqual(len((args.out / "requests.jsonl").read_text().splitlines()), 50)
+                first = json.loads((args.out / "requests.jsonl").read_text().splitlines()[0])
+                self.assertEqual(first["request_id"], f"afbench-ingest-{first['index']}")
+                self.assertLessEqual(first["scheduled_monotonic_ns"], first["enqueued_monotonic_ns"])
+                self.assertLessEqual(first["enqueued_monotonic_ns"], first["sent_monotonic_ns"])
+                self.assertLess(first["sent_monotonic_ns"], first["ended_monotonic_ns"])
+                self.assertGreater(first["sent_unix_ns"], 1_000_000_000_000_000_000)
                 verify(Namespace(run=args.out, corpus=corpus, url=url, query_token="local",
                                  timeout=2, query_path="/trace/{trace_id}"))
                 check = json.loads((args.out / "verification.json").read_text())
@@ -126,6 +149,7 @@ class OpenLoopDriverTest(unittest.TestCase):
                 query_rows = [json.loads(line) for line in (args.out / "requests.jsonl").read_text().splitlines()]
                 self.assertEqual(len(query_rows), 50)
                 self.assertTrue(all(row["status"] == 200 for row in query_rows))
+                self.assertTrue(all(row["request_id"].startswith("afbench-query-") for row in query_rows))
                 args.out = base / "tail_limited_run"
                 args.lane = "ingest"
                 args.rate = 1000

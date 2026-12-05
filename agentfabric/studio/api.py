@@ -39,6 +39,7 @@ from . import intel_projection, intelligence
 from . import verification as vf
 from . import evidence_gaps as eg
 from . import telemetry
+from . import diagnostics
 from ..connectors.kit import EgressPolicy
 from . import repro
 from .sandbox import get_sandbox
@@ -93,18 +94,28 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
     async def guard(request: Request, call_next):
         rid = request.headers.get("x-request-id", "")
         request.state.request_id = rid if re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", rid) else uuid.uuid4().hex[:16]
-        if request.method in ("POST", "PUT", "PATCH"):
-            length = request.headers.get("content-length")
-            if length is None:
-                return _err(request, 411, "length_required", "Content-Length is required")
-            is_upload = request.method == "PUT" and request.url.path.startswith("/v1/artifacts/intents/") and request.url.path.endswith("/content")
-            if not length.isdigit() or int(length) > (settings.max_artifact_bytes if is_upload else settings.max_body_bytes):
-                return _err(request, 413, "payload_too_large", "Request body is too large")
-        response = await call_next(request)
-        response.headers["X-Request-Id"] = request.state.request_id
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+        started = diagnostics.begin(request.state.request_id)
+        status = 0
+        try:
+            if request.method in ("POST", "PUT", "PATCH"):
+                length = request.headers.get("content-length")
+                if length is None:
+                    response = _err(request, 411, "length_required", "Content-Length is required")
+                    status = response.status_code
+                    return response
+                is_upload = request.method == "PUT" and request.url.path.startswith("/v1/artifacts/intents/") and request.url.path.endswith("/content")
+                if not length.isdigit() or int(length) > (settings.max_artifact_bytes if is_upload else settings.max_body_bytes):
+                    response = _err(request, 413, "payload_too_large", "Request body is too large")
+                    status = response.status_code
+                    return response
+            response = await call_next(request)
+            status = response.status_code
+            response.headers["X-Request-Id"] = request.state.request_id
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            return response
+        finally:
+            diagnostics.end(started, status)
 
     @app.exception_handler(ApiError)
     async def _api_error(request, exc):
@@ -694,16 +705,21 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
               responses={200: {"description": "Native span observations committed; counts in response headers"}})
     async def otlp_traces(request: Request, principal=Depends(ingester), conn=Depends(get_conn)):
         """Store native OTLP observations without asserting execution or business authority."""
+        route_started = time.monotonic_ns()
         body = await request.body()
         content_type = request.headers.get("content-type", "")
         try:
+            decode_started = time.monotonic_ns()
             spans = otlp.decode(body, content_type, request.headers.get("content-encoding"))
+            diagnostics.record("otlp_decode", decode_started)
         except otlp.OtlpError as exc:
             payload, media = otlp.status_response(content_type, exc.code)
             return Response(content=payload, media_type=media, status_code=exc.status)
         try:
+            ingest_started = time.monotonic_ns()
             counts = await run_in_threadpool(telemetry.ingest, conn, principal, spans,
                                              store_content=settings.store_content, raw_sha256=hashlib.sha256(body).hexdigest())
+            diagnostics.record("telemetry_ingest", ingest_started)
         except IngestError as exc:
             payload, media = otlp.status_response(content_type, exc.code)
             return Response(content=payload, media_type=media, status_code=exc.status,
@@ -712,6 +728,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         message = (f"{counts['invalid']} invalid span(s), {counts['conflicts']} conflicting with stored evidence"
                    if counts["conflicts"] else "invalid span observation")
         payload, media = otlp.export_response(content_type, counts["rejected"], message)
+        diagnostics.record("otlp_route", route_started)
         return Response(content=payload, media_type=media, headers={
             "X-AgentFabric-Conflicting-Spans": str(counts["conflicts"]),
             "X-AgentFabric-Accepted-Spans": str(counts["accepted"]),

@@ -1,0 +1,21 @@
+# Excellence qualification checkpoint
+
+Branch `codex/agentfabric-excellence-qualification` was created in `/home/ai/.codex/worktrees/agentfabric-excellence-qualification/AgentFabric` from clean corrective backend `966d5982eee3f54533d857e4d5edd5a2f9e9579f`. Accepted Studio and Go revisions, the frozen release and both sealed V1 evidence archives remain unchanged. The original 100K/40 failure remains FAIL. The historical 18.8× M2 result retains its own workload and revision.
+
+**Latest checkpoint:** the founder supplied a quiet window and restored local disk headroom. On clean instrumented revision `b47c76b177bf7834dafe90aa9e51fe870d6bd152`, one complete physical-storage 100K/40 run finished **FAIL**: 358 unsent, four uncertain timeouts, 452,579 acknowledged spans all readback-verified, request p99 186.192 ms, p99.9 970.262 ms, arrival-delay p99.9 12.029 s. Minimum sampled free disk was 23.177 GiB; no resource stop occurred. The late stall reproduced around offer 97K with PostgreSQL WAL/data-file I/O waits amplified by the global advisory lock. See `SUSTAINED_100K40_2026-12-05.md` and `/home/ai/Documents/ChatGPT/AgentFabric/AgentFabric-Ecosystem-Research/AgentFabric-Excellence-100K40-20261205.tar.gz` (SHA-256 `f16224dd9b407a9df447348002757eaf6c2cd1d71539cf448a10fb21077179f6`). Its 19-file internal checksum manifest verified. Task-owned API and PostgreSQL are stopped; database state is retained at `/home/ai/Documents/ChatGPT/AgentFabric/AgentFabric-Ecosystem-Research/PERFORMANCE_RAW/excellence_20261205/sustained_100k40_20261205/pgdata`. The 100K/40 operating gate remains FAIL.
+
+## Completed in this checkpoint
+
+- Read the actual release manifest, final qualification, corrective report, requirement matrix, README, architecture and prior raw evidence summary. Verified the current PR #22 and Studio PR #7 heads still match the accepted corrective identities.
+- Added opt-in per-request UTC/monotonic driver and API timings, PostgreSQL pool/transaction/SQL timing, and a bounded host/PostgreSQL sampler. `docs/excellence/DIAGNOSTIC_PROTOCOL.md` defines the controlled campaign and guardrails. The one authorized sustained run is reported in `SUSTAINED_100K40_2026-12-05.md`.
+- `tests.test_open_loop_driver` and `studio_tests.test_diagnostics` passed six focused tests in the research virtual environment. A local SQLite API probe emitted four diagnostic rows. Low-load task-owned PostgreSQL smokes validated the sampler, API request-ID join, checkout ping, SQL counts, transaction, advisory-lock and commit stages; see `DIAGNOSTIC_VALIDATION.md`. No sustained load was run.
+- `SCORECARD.md` records existing PASS/FAIL/BLOCKED evidence without ratings. `CUSTOMER_VALIDATION.md` is a founder protocol, not customer evidence. The README and requirement matrix now point to the corrective runtime change without altering historical raw results.
+- A low-load read-only HTTP recovery replay on the exact accepted backend passed three task-owned PostgreSQL restarts after independent readiness. First trace and integrity GETs returned 200 with matching payload hashes; see `RECOVERY_HTTP_RECHECK.md`. This does not qualify in-flight writes or uncertain external effects. Task-owned services were stopped.
+
+## Remaining gates and resume boundary
+
+1. Keep the 100K/40 gate FAIL. The exact run is complete; do not rerun it or change the fixed acceptance criteria to obtain a pass. The host is released and the task-owned services are stopped. Raw evidence and PostgreSQL state remain at the cited research path.
+2. Any future lock/transaction correction requires an explicitly bounded cycle, differential evidence-equivalence tests and a comparable physical-storage run. The present synchronized measurements show the immediate convoy and I/O waits, but the underlying storage-stall source remains unisolated. No correction was made in this checkpoint.
+3. Independently route original AF-A/H and GR probes to a separate reviewer, and seek genuine external provider, dataset and customer evidence under separate authorization. None of those can be called PASS from implementer tests.
+
+No deployment, public merge, customer contact, purchase or unsupported scale claim is authorized by this checkpoint.
