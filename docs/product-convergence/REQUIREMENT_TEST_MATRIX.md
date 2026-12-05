@@ -1,11 +1,11 @@
 # Requirement to evidence matrix
 
-Evidence is revision-bound to accepted backend PR #22 `3ead4b1` plus harness/report-only commits, and accepted Studio PR #7 `834bdc4` plus release-pin and mobile wrapping commits. See `FINAL_V1_QUALIFICATION.md` and the final package manifest for exact heads. A test written by the implementer is not independent acceptance.
+Historical V1 evidence is revision-bound to accepted runtime backend PR #22 `3ead4b1` and accepted Studio PR #7 `834bdc4`. The final corrective backend `966d598` also changes PostgreSQL pool checkout behavior, and final Studio `fbbdce4` fixes formatting and pins that backend. See `FINAL_V1_QUALIFICATION.md`, `FINAL_CORRECTIVE_RELEASE.md` and the final package manifest for exact scope. The excellence branch adds opt-in diagnostics but is not a qualified release. A test written by the implementer is not independent acceptance.
 
 | Requirement | Direct check | Status |
 | --- | --- | --- |
 | Native OTLP, provenance, watermarks, partial success, tenant isolation | Existing native telemetry/incident suites plus `studio_tests/test_native_bulk_equivalence.py` paired baseline vs optimized path | SQLite and PostgreSQL PR CI PASS |
-| M2 transaction interruption and restart | Paired forced exception after bulk writes; task-owned PostgreSQL restart of 503,298-span database, 50 trace hashes/integrity checks; terminated open transaction | PR CI PASS; bounded disposable restart/rollback PASS; first post-restart read failed, full crash recovery BLOCKED |
+| M2 transaction interruption and restart | Paired forced exception after bulk writes; task-owned PostgreSQL restart of 503,298-span database, 50 trace hashes/integrity checks; terminated open transaction; corrective pool checkout regression | PR CI PASS; bounded disposable restart/rollback and first pooled DB read after readiness PASS; original HTTP reset replay and full crash recovery BLOCKED |
 | Connector authority, durable pull and provider identity | Existing `studio_tests/test_connectors.py` and unified demo; Studio live connector test | SQLite PASS; external provider acceptance BLOCKED |
 | Projection ownership, gap planning, bound verification | Existing intelligence/evidence-gap suites and `studio_tests/test_converged_journey.py` | SQLite and PostgreSQL PR CI PASS |
 | Studio authenticated proxy and customer journey | Existing Studio CI plus Chrome/Playwright desktop/mobile screenshots, 401, wrong password, connection, investigation, binding, approval/execution, verified outcome, missing trace; mobile overflow correction | Local synthetic browser PASS; viewer denial and broad accessibility audit BLOCKED |
