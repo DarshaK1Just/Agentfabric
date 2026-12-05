@@ -8,6 +8,7 @@ Branch `codex/agentfabric-excellence-qualification` was created in `/home/ai/.co
 - Added opt-in per-request UTC/monotonic driver and API timings, PostgreSQL pool/transaction/SQL timing, and a bounded host/PostgreSQL sampler. `docs/excellence/DIAGNOSTIC_PROTOCOL.md` defines the intended one controlled campaign and guardrails. No heavy benchmark has run on this branch.
 - `tests.test_open_loop_driver` and `studio_tests.test_diagnostics` passed six focused tests in the research virtual environment. A local SQLite API probe emitted four diagnostic rows with named OTLP stages. PostgreSQL stage coverage has not yet been exercised on this branch.
 - `SCORECARD.md` records existing PASS/FAIL/BLOCKED evidence without ratings. `CUSTOMER_VALIDATION.md` is a founder protocol, not customer evidence. The README and requirement matrix now point to the corrective runtime change without altering historical raw results.
+- A low-load read-only HTTP recovery replay on the exact accepted backend passed three task-owned PostgreSQL restarts after independent readiness. First trace and integrity GETs returned 200 with matching payload hashes; see `RECOVERY_HTTP_RECHECK.md`. This does not qualify in-flight writes or uncertain external effects. Task-owned services were stopped.
 
 ## Resume sequence
 
