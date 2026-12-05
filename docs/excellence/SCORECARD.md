@@ -13,7 +13,7 @@ PASS means the stated *bounded* requirement was verified on its cited revision. 
 | Ingestion and query latency in three short integrated 1K/40 trials | PASS | Short duration: `docs/product-convergence/FINAL_V1_QUALIFICATION.md`: ingestion p95 12.121–16.942 ms, query p95 9.697–13.418 ms in mixed trials. |
 | Evidence visibility p95 ≤500 ms under bounded active ingest | PASS | Historical 100-offer probe: 100/100 acknowledged and visible; acknowledgement-to-readback p95 upper bound 16.925 ms. Not a crash-durability result. |
 | Eligible in-process hot paths p99 <1 ms on current candidate | BLOCKED | No revision-bound, uncontaminated microbenchmark with declared eligibility and resource envelope. |
-| Clean sustained 100K/40 and p99.9 ≤500 ms | FAIL | Sealed V1 raw archive: 72 unsent, eight uncertain timeouts, request p99.9 612.789 ms, arrival p99.9 5,349.627 ms. Cause unestablished. |
+| Clean sustained 100K/40 and p99.9 ≤500 ms | FAIL | Sealed V1 run: 72 unsent, eight uncertain timeouts. Instrumented revision `b47c76b` repeated the 100K/40 failure: 358 unsent, four uncertain timeouts, request p99.9 970.262 ms, arrival p99.9 12,029.262 ms; all 452,579 acknowledged spans verified. `SUSTAINED_100K40_2026-12-05.md` shows synchronized WAL/data-file I/O waits and advisory-lock convoy. |
 | Burst recovery, tenant skew and sustained fairness | BLOCKED | Two-tenant 1K sample is bounded; no burst-recovery or skew boundary under retention. |
 | Horizontal scalability and 100M workflows/day planning load | BLOCKED | No multi-replica efficiency or authoritative workflow-throughput campaign; span ingestion cannot establish workflow capacity. |
 | Storage and infrastructure efficiency | BLOCKED | Historical 100K/40 measured ~2,136 database bytes and ~3,987 WAL bytes per acknowledged span, but no equivalent-quality cost or target resource budget. |
@@ -36,4 +36,4 @@ PASS means the stated *bounded* requirement was verified on its cited revision. 
 | Unrestricted production | FAIL qualification | Sustained capacity, recovery, external interoperability and independent certification are absent. |
 | Hyperscale deployment | FAIL qualification | 100M workflows/day and fivefold peak are planning requirements, not measured capacity. |
 
-The next diagnostic result must update this scorecard with its exact branch commit and raw archive checksum, retaining every unfavorable observation. A positive sustained-capacity claim requires at least three comparable complete runs.
+The diagnostic result is one failed trial on the clean instrumented branch. A positive sustained-capacity claim still requires at least three comparable complete runs meeting the original gate. The original V1 failure and this negative result remain preserved.
