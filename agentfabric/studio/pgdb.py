@@ -93,9 +93,8 @@ class PoolExhausted(RuntimeError):
 
 class _Pool:
     """A bounded per-process connection pool. A connection returns to the pool only if it is healthy and idle (any open
-    transaction is rolled back first); pings a connection that sat idle for a while before reusing it."""
-
-    PING_AFTER = 5.0
+    transaction is rolled back first); pings every idle connection before reusing it, since a database restart
+    may close even a connection that has only just returned to the pool."""
 
     def __init__(self, url, size):
         self.url, self.size = url, size
@@ -114,12 +113,11 @@ class _Pool:
                     entry = self._idle.pop() if self._idle else None
                 if entry is None:
                     return self._open()
-                raw, since = entry
+                raw, _since = entry
                 try:
                     if raw.closed:
                         continue
-                    if time.monotonic() - since > self.PING_AFTER:
-                        raw.execute("SELECT 1")
+                    raw.execute("SELECT 1")
                     return raw
                 except Exception:
                     self._discard(raw)

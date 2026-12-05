@@ -53,6 +53,24 @@ class TranslationTests(unittest.TestCase):
         self.assertNotIn("AUTOINCREMENT", out)
 
 
+class PoolRecoveryTests(unittest.TestCase):
+    def test_recently_idle_connection_closed_by_restart_is_replaced_before_a_read(self):
+        from unittest.mock import Mock
+        from agentfabric.studio.pgdb import _Pool
+
+        pool = _Pool("postgresql://unused/unused", 1)
+        stale = Mock(closed=False)
+        stale.execute.side_effect = OSError("connection reset by peer")
+        replacement = Mock()
+        pool._open = Mock(return_value=replacement)
+        pool._idle.append((stale, time.monotonic()))
+
+        self.assertIs(pool.acquire(), replacement)
+        stale.execute.assert_called_once_with("SELECT 1")
+        stale.close.assert_called_once()
+        pool._open.assert_called_once()
+
+
 class ConfigTests(unittest.TestCase):
     def problems(self, url, env="production"):
         from agentfabric.studio.config import load_settings, production_problems
