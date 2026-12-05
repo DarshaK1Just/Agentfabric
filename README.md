@@ -13,7 +13,9 @@
 
 </div>
 
-> **Development preview.** AgentFabric is an independent systems-engineering and applied AI research project. This branch includes a Python/SQLite **S01 local reference runtime**, executable tests and a real process-crash recovery demo. The architecture below also describes later stages: distributed execution, governed provider integration, adaptive policies and benchmark targets remain planned. See the [S01 operating contract](docs/public/s01-runtime.md) and [audit](docs/reports/s01-audit.md) for implemented behavior, evidence and limits.
+> **Current integrated V1 candidate:** backend `966d5982eee3f54533d857e4d5edd5a2f9e9579f`, Studio `fbbdce4223f23cfa2ec2f8f68b340bfab1215824` and Go assembly `ead77ac9f9a190a812c860cd714f5dbe8d41bc5e` are bound by the checksummed release manifest. See [supported capabilities](docs/product-convergence/CAPABILITIES.md), [final qualification](docs/product-convergence/FINAL_V1_QUALIFICATION.md) and [corrective limits](docs/product-convergence/FINAL_CORRECTIVE_RELEASE.md). The S01 architecture and development-status sections below describe the historical reference runtime and targets; they are not the current integrated capability contract. Local synthetic demonstration passed, while restricted pilot and unrestricted production remain unqualified.
+
+> **Historical S01 reference description.** AgentFabric is an independent systems-engineering and applied AI research project. The earlier Python/SQLite S01 runtime, process-crash demo, architecture targets and benchmark objectives are preserved below for their original revision scope. Some later components are implemented in the current integrated candidate, with limits stated in the V1 capability and qualification reports above. See the [S01 operating contract](docs/public/s01-runtime.md) and [audit](docs/reports/s01-audit.md) for the older reference runtime's exact evidence.
 
 ## Why AgentFabric?
 
@@ -148,7 +150,7 @@ See the [benchmark and evaluation protocol](docs/public/benchmarks.md) for exper
 
 These workloads exercise the same runtime contracts without requiring private customer data, employer code or restricted assessment assets.
 
-## Development status
+## Historical S01 development status
 
 The S01 backend supports immutable versioned sequential definitions, idempotent admission, a transactional journal/state projection, deterministic replay, historical checkpoint validation, explicit uncertain-effect resolution and cancellation between dispatches. One local runtime owns a database at a time; trusted adapters execute outside database transactions. There are no runtime third-party dependencies or paid API requirements.
 
