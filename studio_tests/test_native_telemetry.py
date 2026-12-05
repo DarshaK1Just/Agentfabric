@@ -54,6 +54,15 @@ class NativeTelemetryTests(StudioCase):
         self.assertEqual(receipts, 2)
         updated = next(item for item in self.get("/v1/connections").json()["items"] if item["id"] == row["id"])
         self.assertGreaterEqual(updated["last_event_at"], view["last_event_at"])
+        checked = self.post(f"/v1/connections/{row['id']}/verify")
+        self.assertEqual(checked.status_code, 200, checked.text)
+        self.assertEqual(checked.json()["status"], "awaiting_events")
+        again = self.send(document)
+        self.assertEqual(again.status_code, 200, again.text)
+        resumed = next(item for item in self.get("/v1/connections").json()["items"] if item["id"] == row["id"])
+        self.assertEqual(resumed["status"], "receiving")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM telemetry_connection_activity WHERE connection_id=?",
+                                           (row["id"],)).fetchone()[0], 3)
 
     def test_native_multi_service_provenance_and_no_business_completion(self):
         root = envelope()

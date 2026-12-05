@@ -265,12 +265,13 @@ NEW_TABLES_BY_VERSION = {17: {"telemetry_traces", "telemetry_spans", "telemetry_
                          20: {"connector_invalidations", "connector_exchanges", "connector_observations"},
                          21: {"intel_checkpoint", "intel_entities", "intel_edges", "intel_service_versions", "intel_version_traces", "intel_pending"},
                          22: {"verification_bindings", "verification_evidence"},
-                         23: {"verification_plans", "verification_steps"}}
+                         23: {"verification_plans", "verification_steps"},
+                         24: {"telemetry_connection_activity"}}
 
 
 @postgres_required
 class PopulatedUpgradeTests(unittest.TestCase):
-    """Upgrades on PostgreSQL from older, already populated schemas to the latest, keeping every row (AF-M3/M4 migrations 19-23)."""
+    """Upgrades on PostgreSQL from older populated schemas, including the native receipt migration."""
 
     def fresh_schema(self):
         schema = "t_" + uuid.uuid4().hex[:16]
@@ -300,7 +301,7 @@ class PopulatedUpgradeTests(unittest.TestCase):
         from agentfabric.studio import db
         latest = len(db.MIGRATIONS)
         self.assertGreaterEqual(latest, 23)
-        for start in (16, 17, 18, 19, 20, 21, 22):
+        for start in (16, 17, 18, 19, 20, 21, 22, 23):
             with self.subTest(start=start):
                 conn = db.connect(self.fresh_schema())
                 self.addCleanup(conn.close)

@@ -1,9 +1,12 @@
 """Real PostgreSQL concurrency checks for the native observation transaction."""
 
 import json
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from unittest import mock
 
-from .helpers import StudioCase
+from .helpers import CANDIDATE, StudioCase
+from .test_connectors import manifest
 from .test_native_telemetry import envelope
 from .test_postgres import postgres_required
 
@@ -59,3 +62,84 @@ class ObservationConcurrencyTests(StudioCase):
         self.assertEqual([r[0] for r in rows], list(range(1, 25)))
         detail = self.get(f"/v1/telemetry/traces/{trace}").json()
         self.assertEqual((detail["watermark"], len(detail["spans"]), detail["integrity_verified"]), (24, 24, True))
+
+    def test_unrelated_trace_commits_while_another_observation_is_held_open(self):
+        from agentfabric.studio import telemetry
+
+        slow_trace, fast_trace = "a" * 32, "b" * 32
+        self.assertEqual(self.send(envelope(trace="c" * 32, span="c" * 16)).status_code, 200)
+        entered, release = threading.Event(), threading.Event()
+        original = telemetry._observe_incident
+
+        def delay(conn, workspace, record, now, counted):
+            if record["trace_id"] == slow_trace:
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("controlled observation hold timed out")
+            return original(conn, workspace, record, now, counted)
+
+        with mock.patch.object(telemetry, "_observe_incident", side_effect=delay):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                slow = executor.submit(self.send, envelope(trace=slow_trace, span="a" * 16))
+                try:
+                    self.assertTrue(entered.wait(2))
+                    fast = executor.submit(self.send, envelope(trace=fast_trace, span="b" * 16))
+                    try:
+                        fast_response = fast.result(timeout=2)
+                    except FutureTimeout:
+                        self.fail("unrelated observation blocked on the held transaction")
+                    self.assertEqual(fast_response.status_code, 200, fast_response.text)
+                finally:
+                    release.set()
+                self.assertEqual(slow.result(timeout=5).status_code, 200)
+        for trace in (slow_trace, fast_trace):
+            verified = self.get(f"/v1/telemetry/traces/{trace}/verify")
+            self.assertEqual(verified.status_code, 200, verified.text)
+            self.assertTrue(verified.json()["integrity_verified"])
+
+    def test_reversed_multi_trace_exports_do_not_deadlock(self):
+        a, b = "d" * 32, "e" * 32
+        first = envelope(trace=a, span="1" * 16)
+        first["resourceSpans"].extend(envelope(trace=b, span="2" * 16)["resourceSpans"])
+        second = envelope(trace=b, span="3" * 16)
+        second["resourceSpans"].extend(envelope(trace=a, span="4" * 16)["resourceSpans"])
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(self.send, doc) for doc in (first, second)]
+            responses = [future.result(timeout=5) for future in futures]
+        self.assertTrue(all(r.status_code == 200 for r in responses), [r.text for r in responses])
+        self.assertEqual(sum(int(r.headers["X-AgentFabric-Accepted-Spans"]) for r in responses), 4)
+        for trace in (a, b):
+            detail = self.get(f"/v1/telemetry/traces/{trace}").json()
+            self.assertEqual((detail["watermark"], detail["integrity_verified"]), (2, True))
+
+    def test_observation_projection_catalog_and_authoritative_admission_overlap(self):
+        def ingest(index):
+            return self.send(envelope(trace=f"{index + 1000:032x}", span=f"{index + 1000:016x}", service="worker"))
+
+        def catalog():
+            return self.post("/v1/connectors/catalog/import", {"entries": [manifest()]})
+
+        def admission():
+            return self.post("/v1/jobs/scenario-runs", {"scenario_id": "refund", "revision": CANDIDATE,
+                                                        "role": "candidate"})
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            ingests = [executor.submit(ingest, i) for i in range(20)]
+            connector = executor.submit(catalog)
+            job = executor.submit(admission)
+            projection = executor.submit(lambda: self.post("/v1/intelligence/project"))
+            responses = [future.result(timeout=15) for future in ingests]
+            connector_response, job_response, projection_response = (future.result(timeout=15) for future in
+                                                                     (connector, job, projection))
+        self.assertTrue(all(r.status_code == 200 for r in responses), [r.text for r in responses if r.status_code != 200])
+        self.assertEqual(connector_response.status_code, 200, connector_response.text)
+        self.assertEqual(job_response.status_code, 202, job_response.text)
+        self.assertEqual(projection_response.status_code, 200, projection_response.text)
+        final = self.post("/v1/intelligence/project")
+        self.assertEqual(final.status_code, 200, final.text)
+        self.assertTrue(final.json()["complete"])
+        graph = self.get("/v1/intelligence/graph").json()
+        worker = next(entity for entity in graph["entities"] if entity["kind"] == "service" and entity["name"] == "worker")
+        self.assertEqual(worker["spans"], 20)
+        self.assertEqual(self.get("/v1/connectors/counts").json()["discoverable"], 1)
+        self.assertEqual(self.get(f"/v1/jobs/{job_response.json()['id']}").status_code, 200)
