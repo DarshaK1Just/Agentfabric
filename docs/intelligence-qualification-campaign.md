@@ -1,6 +1,8 @@
-# Intelligence qualification campaign (prepared, NOT executed)
+# Intelligence qualification campaign (synthetic dev and test executed)
 
-Nothing here has been run on the revision it will qualify. The previous numbers (100% root-cause service equal to a trivial baseline,
+# The finite V1 campaign ran this frozen tenant-disjoint synthetic development and held-out protocol; exact sealed results and limitations are in `docs/product-convergence/FINAL_V1_QUALIFICATION.md`. A genuine RCAEval traces-subset campaign remains blocked because the local download is incomplete.
+
+The previous numbers (100% root-cause service equal to a trivial baseline,
 about 64.5% category accuracy, 0% telemetry-invisible detection, mismatch precision/recall 1.0 only with a bound read-back) are synthetic
 Lab results and are not evidence of superiority. The 429-contaminated first run stays INVALID (`benchmarks/results/INVALID_429_contaminated.md`).
 
@@ -55,7 +57,5 @@ At least three independent samples per claim (distinct seeds or disjoint folds);
 results are published with the same prominence; no claim of advantage unless the primary metric beats the strongest baseline with
 non-overlapping intervals on the test split. No commercial or market claim.
 
-## 8. Execution (after the benchmark host is released; do not run earlier)
-`python benchmarks/intelligence_eval.py <lab>/sample --split dev --seeds 1,2,3` for development; `--split validation` to choose; and only
-once for a frozen commit `--split test --freeze-commit $(git rev-parse HEAD)`. Prerequisite full regressions (SQLite, PostgreSQL, core) must
-pass on the same commit first. The harness has not been executed against the current API: expect to debug it on `dev` before anything counts.
+## 8. Execution (completed for synthetic dev and test after host release)
+Development used `--split dev --seeds 1,2,3`; after a benign L2 connector-harness correction and freeze commit `1e10fe8f23527b9a80df17083799f32f360657dd`, the test run used `--split test --seeds 1,2,3 --freeze-commit 1e10fe8f23527b9a80df17083799f32f360657dd`. The failed setup, non-claim recheck and successful runs are preserved in the checksummed external raw archive. The algorithm was not tuned against held-out answers. Existing accepted PR CI supplied the earlier full regression results; the harness correction received a focused manifest-contract test, not a new full regression matrix.

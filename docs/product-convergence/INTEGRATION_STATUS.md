@@ -1,5 +1,7 @@
 # AgentFabric integration checkpoint — 2026-12-04
 
+**Historical checkpoint.** The finite V1 qualification completed on 2026-12-05; `FINAL_V1_QUALIFICATION.md` and root `STATUS.md` supersede this page's then-pending benchmark, browser and recovery instructions. The old status is retained to preserve the sequence of evidence.
+
 ## Exact source
 
 | Layer | Verified input head | Integration state |
