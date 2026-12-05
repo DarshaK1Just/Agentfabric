@@ -121,6 +121,62 @@ class SchemaCase(unittest.TestCase):
 
 
 @postgres_required
+class ObservationLockTests(SchemaCase):
+    def test_observations_overlap_but_a_global_writer_waits_for_both(self):
+        from agentfabric.studio.db import connect, migrate, tx
+
+        setup = connect(self.url)
+        self.addCleanup(setup.close)
+        migrate(setup)
+        entered = [threading.Event(), threading.Event()]
+        release = threading.Event()
+        global_entered = threading.Event()
+        failures = []
+
+        def observation(index):
+            conn = connect(self.url)
+            try:
+                with tx(conn, observation=True):
+                    entered[index].set()
+                    if not release.wait(3):
+                        raise AssertionError("observation release timed out")
+            except BaseException as exc:
+                failures.append(exc)
+            finally:
+                conn.close()
+
+        def global_writer():
+            conn = connect(self.url)
+            try:
+                with tx(conn):
+                    global_entered.set()
+            except BaseException as exc:
+                failures.append(exc)
+            finally:
+                conn.close()
+
+        workers = [threading.Thread(target=observation, args=(index,)) for index in range(2)]
+        writer = None
+        both_entered = False
+        for worker in workers:
+            worker.start()
+        try:
+            both_entered = all(event.wait(1) for event in entered)
+            if both_entered:
+                writer = threading.Thread(target=global_writer)
+                writer.start()
+                self.assertFalse(global_entered.wait(.1), "global writer must wait for observation commits")
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(5)
+        self.assertTrue(both_entered, f"different observations must overlap: {failures}")
+        writer.join(5)
+        self.assertTrue(global_entered.is_set())
+        self.assertEqual(failures, [])
+
+
+@postgres_required
 class ConcurrencyTests(SchemaCase):
     def test_simultaneous_first_starts_migrate_exactly_once(self):
         code = ("import sys\nfrom agentfabric.studio.db import connect, migrate, schema_version\n"
@@ -209,12 +265,13 @@ NEW_TABLES_BY_VERSION = {17: {"telemetry_traces", "telemetry_spans", "telemetry_
                          20: {"connector_invalidations", "connector_exchanges", "connector_observations"},
                          21: {"intel_checkpoint", "intel_entities", "intel_edges", "intel_service_versions", "intel_version_traces", "intel_pending"},
                          22: {"verification_bindings", "verification_evidence"},
-                         23: {"verification_plans", "verification_steps"}}
+                         23: {"verification_plans", "verification_steps"},
+                         24: {"telemetry_connection_activity"}}
 
 
 @postgres_required
 class PopulatedUpgradeTests(unittest.TestCase):
-    """Upgrades on PostgreSQL from older, already populated schemas to the latest, keeping every row (AF-M3/M4 migrations 19-23)."""
+    """Upgrades on PostgreSQL from older populated schemas, including the native receipt migration."""
 
     def fresh_schema(self):
         schema = "t_" + uuid.uuid4().hex[:16]
@@ -244,7 +301,7 @@ class PopulatedUpgradeTests(unittest.TestCase):
         from agentfabric.studio import db
         latest = len(db.MIGRATIONS)
         self.assertGreaterEqual(latest, 23)
-        for start in (16, 17, 18, 19, 20, 21, 22):
+        for start in (16, 17, 18, 19, 20, 21, 22, 23):
             with self.subTest(start=start):
                 conn = db.connect(self.fresh_schema())
                 self.addCleanup(conn.close)

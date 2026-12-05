@@ -1,4 +1,4 @@
-"""Encrypted backup and restore must preserve every new evidence table with its integrity, provenance and history (migrations 17-23)."""
+"""Encrypted backup and restore preserve observation, connector and verification history through migration 24."""
 import json
 import os
 import tempfile
@@ -41,7 +41,9 @@ class RecoveryOfConnectorAndVerificationEvidenceTests(GapCase):
             headers = {"Authorization": f"Bearer {key}"}
             get = lambda path: client.get(path, headers=headers).json()
             observations = get(f"/v1/connectors/{self.cid}/observations?limit=500")
-            return {"observations": [(i["seq"], i["key"], i["hash"], i["integrity"]) for i in observations["items"]], "obs_integrity": observations["integrity_verified"],
+            native = next(c for c in get("/v1/connections")["items"] if c["name"] == "native")
+            return {"native_connection": (native["status"], native["last_event_at"]),
+                    "observations": [(i["seq"], i["key"], i["hash"], i["integrity"]) for i in observations["items"]], "obs_integrity": observations["integrity_verified"],
                     "invalidations": get(f"/v1/connectors/{self.cid}/invalidations")["items"],
                     "exchanges": [(e["id"], e["status"], e["fingerprint"], e["new_records"]) for e in get(f"/v1/connectors/{self.cid}/exchanges")["items"]],
                     "evidence": [(e["id"], e["classification"], e["integrity"], e["connector_fingerprint"]) for e in get(f"/v1/intelligence/traces/{tid(1)}/verification-evidence")["items"]],
