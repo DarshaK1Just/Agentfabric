@@ -106,6 +106,14 @@ def run(args):
     query_jobs = queue.Queue(maxsize=args.queue)
     stop = object()
     producer_errors = []
+    stop_reason = []
+    stop_file = getattr(args, "stop_file", None)
+
+    def stopped():
+        if stop_file and stop_file.exists():
+            stop_reason.append(stop_file.read_text()[:500])
+            return True
+        return False
     driver_process = psutil.Process()
     driver_cpu_before = driver_process.cpu_times()
     driver_rss_before = driver_process.memory_info().rss
@@ -118,7 +126,14 @@ def run(args):
 
     monitor = threading.Thread(target=sample_driver, daemon=True)
     monitor.start()
-    start = time.monotonic() + .1
+    clock_anchor_monotonic_ns = time.monotonic_ns()
+    clock_anchor_unix_ns = time.time_ns()
+    start_monotonic_ns = clock_anchor_monotonic_ns + 100_000_000
+    start = start_monotonic_ns / 1_000_000_000
+
+    def scheduled_clocks(index, rate):
+        monotonic_ns = start_monotonic_ns + round(index / rate * 1_000_000_000)
+        return monotonic_ns, clock_anchor_unix_ns + monotonic_ns - clock_anchor_monotonic_ns
     counts = {"scheduled": 0, "sent": 0, "accepted": 0, "duplicated": 0,
               "rejected": 0, "conflicting": 0, "timed_out": 0, "unsent": 0, "offered_spans": 0}
 
@@ -142,16 +157,19 @@ def run(args):
                 if item is stop:
                     work.task_done()
                     break
-                index, scheduled, body, trace_id, offered = item
-                sent = time.monotonic()
+                index, scheduled, body, trace_id, offered, enqueued_monotonic_ns, enqueued_unix_ns = item
+                scheduled_monotonic_ns, scheduled_unix_ns = scheduled_clocks(index, args.rate if lane == "ingest" else args.query_rate)
+                sent_monotonic_ns, sent_unix_ns = time.monotonic_ns(), time.time_ns()
+                sent = sent_monotonic_ns / 1_000_000_000
                 try:
+                    headers = {"Authorization": f"Bearer {args.ingest_token if lane == 'ingest' else args.query_token}",
+                               "X-Request-Id": f"afbench-{lane}-{index}"}
                     if lane == "ingest":
                         response = client.post(args.ingest_path, content=body,
-                            headers={"Authorization": f"Bearer {args.ingest_token}",
-                                     "Content-Type": "application/json"})
+                            headers={**headers, "Content-Type": "application/json"})
                     else:
                         response = client.get(args.query_path.format(trace_id=trace_id),
-                            headers={"Authorization": f"Bearer {args.query_token}"})
+                            headers=headers)
                     status, error = response.status_code, None
                     accepted = int(response.headers.get("X-AgentFabric-Accepted-Spans", 0))
                     duplicated = int(response.headers.get("X-AgentFabric-Duplicate-Spans", 0))
@@ -159,12 +177,22 @@ def run(args):
                     conflicting = int(response.headers.get("X-AgentFabric-Conflicting-Spans", 0))
                 except httpx.RequestError as exc:
                     status, error, accepted, duplicated, rejected, conflicting = 0, type(exc).__name__, 0, 0, 0, 0
-                ended = time.monotonic()
+                ended_monotonic_ns, ended_unix_ns = time.monotonic_ns(), time.time_ns()
+                ended = ended_monotonic_ns / 1_000_000_000
                 emit({"lane": lane, "index": index, "trace_id": trace_id,
+                      "request_id": f"afbench-{lane}-{index}",
                       "offered_spans": offered if lane == "ingest" else 0,
                       "sent": True, "status": status, "error": error,
                       "accepted": accepted, "duplicated": duplicated, "rejected": rejected,
                       "conflicting": conflicting,
+                      "scheduled_unix_ns": scheduled_unix_ns,
+                      "scheduled_monotonic_ns": scheduled_monotonic_ns,
+                      "enqueued_unix_ns": enqueued_unix_ns,
+                      "enqueued_monotonic_ns": enqueued_monotonic_ns,
+                      "sent_unix_ns": sent_unix_ns,
+                      "sent_monotonic_ns": sent_monotonic_ns,
+                      "ended_unix_ns": ended_unix_ns,
+                      "ended_monotonic_ns": ended_monotonic_ns,
                       "schedule_delay_ms": round((sent - scheduled) * 1000, 3),
                       "request_ms": round((ended - sent) * 1000, 3),
                       "scheduled_to_response_ms": round((ended - scheduled) * 1000, 3)})
@@ -181,16 +209,25 @@ def run(args):
         try:
             query_corpus = getattr(args, "query_corpus", None) or args.corpus
             for index, doc in enumerate(documents(query_corpus, args.count)):
+                if stopped():
+                    break
                 scheduled = start + index / args.query_rate
+                scheduled_monotonic_ns, scheduled_unix_ns = scheduled_clocks(index, args.query_rate)
                 delay = scheduled - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
                 trace_id = next(iter(source_spans(doc).values()))["trace_id"]
                 try:
-                    query_jobs.put_nowait((index, scheduled, None, trace_id, 0))
+                    enqueued_monotonic_ns, enqueued_unix_ns = time.monotonic_ns(), time.time_ns()
+                    query_jobs.put_nowait((index, scheduled, None, trace_id, 0,
+                                           enqueued_monotonic_ns, enqueued_unix_ns))
                 except queue.Full:
                     emit({"lane": "query", "index": index, "trace_id": trace_id,
-                          "sent": False, "error": "driver_queue_full"})
+                          "sent": False, "error": "driver_queue_full",
+                          "producer_monotonic_ns": time.monotonic_ns(),
+                          "producer_unix_ns": time.time_ns(),
+                          "scheduled_unix_ns": scheduled_unix_ns,
+                          "scheduled_monotonic_ns": scheduled_monotonic_ns})
         except Exception as exc:
             producer_errors.append(exc)
 
@@ -202,7 +239,10 @@ def run(args):
             query_producer.start()
         try:
             for index, doc in enumerate(documents(args.corpus, args.count) if lane != "query" else ()):
+                if stopped():
+                    break
                 scheduled = start + index / args.rate
+                scheduled_monotonic_ns, scheduled_unix_ns = scheduled_clocks(index, args.rate)
                 delay = scheduled - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
@@ -212,10 +252,16 @@ def run(args):
                 counts["scheduled"] += 1
                 counts["offered_spans"] += len(spans)
                 try:
-                    jobs.put_nowait((index, scheduled, body, trace_id, len(spans)))
+                    enqueued_monotonic_ns, enqueued_unix_ns = time.monotonic_ns(), time.time_ns()
+                    jobs.put_nowait((index, scheduled, body, trace_id, len(spans),
+                                     enqueued_monotonic_ns, enqueued_unix_ns))
                 except queue.Full:
                     emit({"lane": "ingest", "index": index, "trace_id": trace_id,
                           "offered_spans": len(spans), "sent": False, "error": "driver_queue_full",
+                          "producer_monotonic_ns": time.monotonic_ns(),
+                          "producer_unix_ns": time.time_ns(),
+                          "scheduled_unix_ns": scheduled_unix_ns,
+                          "scheduled_monotonic_ns": scheduled_monotonic_ns,
                           "accepted": 0, "duplicated": 0, "rejected": 0})
         finally:
             if query_producer:
@@ -226,11 +272,15 @@ def run(args):
             for work, work_lane in ((jobs, "ingest"), (query_jobs, "query")):
                 while True:
                     try:
-                        index, scheduled, body, trace_id, offered = work.get_nowait()
+                        index, scheduled, body, trace_id, offered, enqueued_monotonic_ns, enqueued_unix_ns = work.get_nowait()
                     except queue.Empty:
                         break
                     emit({"lane": work_lane, "index": index, "trace_id": trace_id,
                           "offered_spans": offered, "sent": False,
+                          "scheduled_unix_ns": scheduled_clocks(index, args.rate if work_lane == "ingest" else args.query_rate)[1],
+                          "scheduled_monotonic_ns": scheduled_clocks(index, args.rate if work_lane == "ingest" else args.query_rate)[0],
+                          "enqueued_monotonic_ns": enqueued_monotonic_ns,
+                          "enqueued_unix_ns": enqueued_unix_ns,
                           "error": "driver_tail_limit", "accepted": 0,
                           "duplicated": 0, "rejected": 0, "conflicting": 0})
                     work.task_done()
@@ -263,6 +313,7 @@ def run(args):
                     "unsent": sum(row["lane"] == "query" and not row["sent"] for row in records)}
     source_at_end = git_identity()
     report = {"schema": "agentfabric.open-loop/1", "source": source_at_start,
+              "clock_anchor": {"monotonic_ns": clock_anchor_monotonic_ns, "unix_ns": clock_anchor_unix_ns},
               "source_at_end": source_at_end,
               "source_changed_during_run": source_at_end != source_at_start,
               "dataset_sha256": sha256(args.corpus), "dataset": str(args.corpus),
@@ -288,6 +339,7 @@ def run(args):
                          "timeout_s": args.timeout, "max_tail_s": getattr(args, "max_tail_s", 30),
                          "count": args.count},
               "elapsed_s": round(elapsed, 3), "counts": counts, "query_counts": query_counts,
+              "planned_count": args.count, "stop_reason": stop_reason[0] if stop_reason else None,
               "ingest_request": summary([x["request_ms"] for x in ingest]),
               "ingest_schedule_delay": summary([x["schedule_delay_ms"] for x in ingest]),
               "query_request": summary([x["request_ms"] for x in queries]),
@@ -318,6 +370,7 @@ if __name__ == "__main__":
     parser.add_argument("--query-senders", type=int, default=4)
     parser.add_argument("--lane", choices=("ingest", "query", "mixed"), default="ingest")
     parser.add_argument("--ingest-path", default="/v1/otlp/v1/traces")
+    parser.add_argument("--stop-file", type=Path, help="stop scheduling when the bounded resource sampler trips")
     parser.add_argument("--query-path", default="/v1/telemetry/traces/{trace_id}")
     args = parser.parse_args()
     args.ingest_token = os.environ[args.ingest_token_env]
