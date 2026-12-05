@@ -2,6 +2,8 @@
 
 This is a disposable, synthetic-data demonstration. Use the source revisions in `RELEASE_CANDIDATE.md`; keep the frozen release and unrelated port 8787 stack untouched. Choose another free loopback port. The Go Runner is an independent frozen component and is not needed to demonstrate read-only connector verification.
 
+For the final V1 package, first run `sha256sum -c SHA256SUMS` inside the package directory, then compare the backend, Studio and Go assembly heads and the separate runner-source ancestor and binary checksum in `RELEASE_MANIFEST.json`. Extract source archives into separate disposable directories. Confirm Studio `contracts/BACKEND_REF` equals the packaged backend head and the two OpenAPI files have identical hashes. The package performs no deployment or database migration by itself. `FINAL_V1_QUALIFICATION.md` states the finite release gates and raw evidence archive hash.
+
 ## Prepare
 
 1. Create a private, empty data directory and install the backend from its pinned source. Run `python -m agentfabric.studio bootstrap --workspace demo --data-dir <private-data-dir> --env-file <private-0600-key-file>`. Keep the key file outside every checkout and never print it in logs.
@@ -24,3 +26,5 @@ This is a disposable, synthetic-data demonstration. Use the source revisions in 
 - Roll back the Studio source to its pinned earlier revision without altering evidence. A schema rollback is **not** automatic; use a verified pre-upgrade backup and an isolated target rather than attempting a down migration. Stop API and worker traffic before endpoint switch. Never overwrite the frozen `ead77ac` release.
 - For a SQLite→PostgreSQL cutover, stop API and workers before `migrate-to-postgres`. The copy now pins one SQLite read snapshot and refuses a source change observed during the copy; it does not substitute for an exclusive cutover window.
 - PostgreSQL physical durability and backup recovery require separate storage-level qualification. A successful readback from a live process is not crash durability.
+
+The V1 disposable drill restarted a task-owned PostgreSQL instance, compared 50 acknowledged trace payload hashes and integrity checks, terminated a separate open transaction and observed rollback, then verified an encrypted backup and restored one four-span trace into an empty PostgreSQL target behind a fresh API. The first API request immediately after restart failed on a stale connection; a later request succeeded. Keep retry/error handling visible during a real cutover. The drill did not prove recovery of uncertain external effects or a full physical crash of every acknowledged trace; those checks remain for independent acceptance.

@@ -1,14 +1,14 @@
 # Requirement to evidence matrix
 
-Evidence is revision-bound to backend PR #22 and Studio PR #7; see `RELEASE_CANDIDATE.md` for exact parent revisions. A test written by the implementer is not independent acceptance.
+Evidence is revision-bound to accepted backend PR #22 `3ead4b1` plus harness/report-only commits, and accepted Studio PR #7 `834bdc4` plus release-pin and mobile wrapping commits. See `FINAL_V1_QUALIFICATION.md` and the final package manifest for exact heads. A test written by the implementer is not independent acceptance.
 
 | Requirement | Direct check | Status |
 | --- | --- | --- |
 | Native OTLP, provenance, watermarks, partial success, tenant isolation | Existing native telemetry/incident suites plus `studio_tests/test_native_bulk_equivalence.py` paired baseline vs optimized path | SQLite and PostgreSQL PR CI PASS |
-| M2 transaction interruption and restart | Paired forced exception after bulk writes; new client restart and retry; incident/readback comparison | SQLite and PostgreSQL PR CI PASS; physical crash recovery BLOCKED |
+| M2 transaction interruption and restart | Paired forced exception after bulk writes; task-owned PostgreSQL restart of 503,298-span database, 50 trace hashes/integrity checks; terminated open transaction | PR CI PASS; bounded disposable restart/rollback PASS; first post-restart read failed, full crash recovery BLOCKED |
 | Connector authority, durable pull and provider identity | Existing `studio_tests/test_connectors.py` and unified demo; Studio live connector test | SQLite PASS; external provider acceptance BLOCKED |
 | Projection ownership, gap planning, bound verification | Existing intelligence/evidence-gap suites and `studio_tests/test_converged_journey.py` | SQLite and PostgreSQL PR CI PASS |
-| Studio authenticated proxy and customer journey | Studio `proxy.test.ts`, `live-contract.test.ts`, `live-ecosystem-connectors.test.tsx`, `investigate-journey.test.tsx`; Studio CI | Automated PASS, 59/59 local; desktop/mobile browser BLOCKED (browser surface unavailable) |
+| Studio authenticated proxy and customer journey | Existing Studio CI plus Chrome/Playwright desktop/mobile screenshots, 401, wrong password, connection, investigation, binding, approval/execution, verified outcome, missing trace; mobile overflow correction | Local synthetic browser PASS; viewer denial and broad accessibility audit BLOCKED |
 | AF-A01 commitments | `studio_tests/test_telemetry_integrity.py` | Implementer regression retained; original negative probe BLOCKED |
 | AF-A02 evaluation/release digests | `studio_tests/test_assurance_corrections.py` | Implementer regression retained; original negative probe BLOCKED |
 | AF-A03 tenant-scoped provider authority | `studio_tests/test_hypotheses.py`, scoped provider/credential tests | Implementer regression retained; original cross-tenant kit BLOCKED |
@@ -18,9 +18,10 @@ Evidence is revision-bound to backend PR #22 and Studio PR #7; see `RELEASE_CAND
 | AF-H03/H04 late attempt and release integrity | `studio_tests/test_hypotheses.py` and release checks | Implementer regression retained; original negative probes BLOCKED |
 | AF-H05/H06 reproduction provenance and quotas | `studio_tests/test_hypotheses.py` | Implementer regression retained; original negative probes BLOCKED |
 | GR-F01/R01/R02 | Frozen Go Runner `make verify`, `reports/unified/ACCEPTANCE_MATRIX.md` | Go race/vet/adapter PASS; original independent probes BLOCKED |
-| Integrated PostgreSQL, migration, recovery | Backend PR CI Studio Python 3.11/3.12 PostgreSQL matrix, existing backup tests, deterministic source-change rollback test | 524/524 SQLite and 524/524 PostgreSQL on each Python version PASS; full restored-candidate drill BLOCKED |
-| Clean 100K integrated telemetry and mixed load | Preserved M2 raw archive and future exclusive-window campaign | BLOCKED pending quiet host and resource preflight |
+| Integrated PostgreSQL, migration, recovery | Backend PR CI Studio Python 3.11/3.12 PostgreSQL matrix, existing backup tests, deterministic source-change rollback; encrypted backup verified and restored into separate empty PostgreSQL candidate | 524/524 SQLite and 524/524 PostgreSQL on each Python version PASS; bounded restored-candidate cutover PASS; uncertain external-effect replay BLOCKED |
+| Short integrated ingestion, query and mixed load | Three 1K trials each on physical PostgreSQL with independent query and exhaustive readback | PASS at 40/s per lane; exact latency and host conditions in final report |
+| Clean 100K integrated telemetry | 100K/40 raw per-offer records, readback, WAL/storage/CPU, retained query and tenant/visibility probes | FAIL: 72 unsent, eight uncertain timeouts, 32 unacknowledged visible spans; all 453,144 acknowledged spans verified |
 | 1,000 overlapping authoritative workflows and 25% cost-per-verified-success | Separate execution and equivalent-quality comparative campaigns | BLOCKED; no telemetry-to-workflow inference |
-| Intelligence held-out, abstention and competent baseline | `docs/intelligence-qualification-campaign.md` frozen evaluation contract | BLOCKED pending exclusive host and dataset permission |
+| Intelligence held-out, abstention and competent baseline | Frozen tenant-disjoint synthetic development/test splits, three seeds each; first-error-span baseline; sealed raw results | Synthetic PASS with limits: root-cause equal to baseline, category 63.59–65.00%, zero abstentions; genuine RCAEval traces subset BLOCKED |
 
 See `docs/assurance-corrections.md`, `docs/hypothesis-results.md`, and Go Runner `CODEX_QA_HANDOFF.md` for exact independent reproducers and historical limitations. No AF-A, AF-H or GR item is labelled independently accepted here.
