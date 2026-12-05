@@ -74,6 +74,8 @@ class Provider:
                     return self._send(401, {})
                 if self.path == "/v1/account":
                     return self._send(200, {"account": {"id": "acct_lab"}, "mode": "synthetic"})
+                if self.path == "/v1/metadata":
+                    return self._send(200, {"items": [{"id": "lab-dataset", "kind": "evaluation_metadata"}]})
                 if self.path.startswith("/v1/entities/"):
                     ident = self.path.rsplit("/", 1)[1]
                     return self._send(200, {"id": ident, "state": outer[ident]}) if ident in outer else self._send(404, {})
@@ -89,6 +91,7 @@ def manifest():
             "mechanism": "http", "source": {"origin": "custom", "license": "proprietary"}, "auth": {"scheme": "bearer"},
             "capabilities": {"L1": {"supported": True}, "L2": {"supported": True}, "L3": {"supported": True}},
             "health": {"method": "GET", "path": "/v1/account", "expect_status": [200], "requires_auth": True},
+            "observe": {"method": "GET", "path": "/v1/metadata", "record": {"key": "$.id"}},
             "verification": {"read_only": True, "objects": {"entity": {"method": "GET", "path": "/v1/entities/{id}"}},
                              "authority": {"account_path": "/v1/account", "account_field": "account.id", "environment_field": "mode"}}}
 
@@ -171,9 +174,12 @@ def run(lab, per_scenario, seed, workdir, split):
     provider = Provider({row["expected_provider_state"]["entity"]: row["expected_provider_state"]["state"] for row in chosen.values()})
     call("post", "/v1/connectors/catalog/import", json={"entries": [manifest()]})
     cid = call("post", "/v1/connectors", json={"entry_id": "lab.provider", "name": "labprov", "base_url": provider.url, "credential": TOKEN}).json()["id"]
-    call("post", f"/v1/connectors/{cid}/pull")  # a data exchange: L2 needs one (a health check is not one)
-    call("post", f"/v1/connectors/{cid}/grant", json={"level": "L2"})
-    call("post", f"/v1/connectors/{cid}/verify")
+    pulled = call("post", f"/v1/connectors/{cid}/pull")  # benign metadata only; never disclose oracle state
+    assert pulled.status_code == 200, pulled.text
+    level2 = call("post", f"/v1/connectors/{cid}/grant", json={"level": "L2"})
+    assert level2.status_code == 200, level2.text
+    verified = call("post", f"/v1/connectors/{cid}/verify")
+    assert verified.status_code == 200, verified.text
     granted = call("post", f"/v1/connectors/{cid}/grant", json={"level": "L3"})
     assert granted.status_code == 200, granted.text
     binding = call("post", "/v1/intelligence/bindings", json={"name": "labbind", "connector_id": cid, "object": "entity", "id_attribute": "business.entity.id",
