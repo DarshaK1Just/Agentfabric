@@ -217,6 +217,21 @@ class PgConnection:
     def in_transaction(self):
         return self._conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE
 
+    def begin_observation(self):
+        """Allow observation writers to overlap while excluding global control-plane writers.
+
+        An ordinary BEGIN IMMEDIATE takes the exclusive side of this same advisory
+        key. Migration, restore, connector and release transactions therefore do
+        not silently bypass a native observation transaction.
+        """
+        started = time.monotonic_ns() if diagnostics.active() else None
+        try:
+            self._conn.execute("BEGIN")
+            self._conn.execute("SELECT pg_advisory_xact_lock_shared(%s)", (WRITE_LOCK_KEY,))
+        finally:
+            if started is not None:
+                diagnostics.record("observation_barrier_wait", started)
+
     def execute(self, sql, params=()):
         head = sql.strip().rstrip(";").upper()
         if head in ("BEGIN", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):

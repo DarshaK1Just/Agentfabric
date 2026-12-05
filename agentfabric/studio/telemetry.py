@@ -12,7 +12,7 @@ from . import otlp
 from .db import is_postgres, tx
 from .ingest import IngestError, connection_for_key
 from . import incidents as legacy_incidents
-from .util import canonical_json, now_iso, redact, sha256_json
+from .util import canonical_json, new_id, now_iso, redact, sha256_json
 
 SCHEMA_VERSION = 1
 HEX_TRACE = re.compile(r"^[0-9a-f]{32}$")
@@ -139,7 +139,7 @@ def _record_conflict(conn, workspace, trace_id, span_id, connection_id, stored_h
                  (workspace, trace_id, span_id, connection_id, offered_hash, stored_hash, now, now, raw_sha256))
 
 
-def _bulk_new_trace(conn, workspace, connection_id, records, raw_sha256):
+def _bulk_new_trace(conn, workspace, connection_id, records, raw_sha256, prepared=None):
     """Insert one all-new trace export in four set-based writes under the caller's transaction.
 
     Return False when any span already exists so the ordinary duplicate/conflict
@@ -162,8 +162,9 @@ def _bulk_new_trace(conn, workspace, connection_id, records, raw_sha256):
     span_rows, source_rows = [], []
     for offset, record in enumerate(records):
         span_id = record["span_id"]
-        span_rows.extend((workspace, trace_id, span_id, canonical_json(record),
-                          _record_hash(workspace, trace_id, span_id, record), now,
+        serialized, digest = prepared[offset] if prepared is not None else (canonical_json(record), _record_hash(workspace, trace_id, span_id, record))
+        span_rows.extend((workspace, trace_id, span_id, serialized,
+                          digest, now,
                           end_seq - len(records) + 1 + offset, 1))
         source_rows.extend((workspace, trace_id, span_id, connection_id, now, raw_sha256,
                             _source_hash(workspace, trace_id, span_id, connection_id, now, raw_sha256)))
@@ -188,18 +189,34 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
             if exc.status not in (413, 422):
                 raise
             rejected += 1
+    workspace = principal.workspace_id
+    prepared = [(canonical_json(record), _record_hash(workspace, record["trace_id"], record["span_id"], record))
+                for record in records]
     accepted = duplicates = source_additions = conflicts = 0
-    with tx(conn):
+    with tx(conn, observation=True):
+        if getattr(conn, "dialect", None) == "postgres":
+            for trace_id in sorted({record["trace_id"] for record in records}):
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (f"telemetry:{workspace}:{trace_id}",))
+            incident_keys = set()
+            for record in records:
+                failure = _failure(record)
+                if failure is not None:
+                    error_type, message = failure
+                    pattern = legacy_incidents.normalize_message(message)
+                    fingerprint = legacy_incidents.fingerprint(record["service_name"], record["name"], error_type, pattern)
+                    incident_keys.add(f"telemetry-incident:{workspace}:{fingerprint}")
+            for key in sorted(incident_keys):
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (key,))
         bulk = (is_postgres(conn) and len(records) > 1 and
                 len({record["trace_id"] for record in records}) == 1 and
                 len({record["span_id"] for record in records}) == len(records) and
-                _bulk_new_trace(conn, principal.workspace_id, connection["id"], records, raw_sha256))
+                _bulk_new_trace(conn, workspace, connection["id"], records, raw_sha256, prepared))
         if bulk:
             accepted = source_additions = len(records)
         else:
             seen_traces = set()
             updated_traces = {}
-            for record in records:
+            for record, (serialized, digest) in zip(records, prepared):
                 workspace, trace_id, span_id = principal.workspace_id, record["trace_id"], record["span_id"]
                 now = now_iso()
                 if trace_id not in seen_traces:
@@ -207,7 +224,6 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
                                  "VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,trace_id) DO NOTHING",
                                  (workspace, trace_id, SCHEMA_VERSION, now, now))
                     seen_traces.add(trace_id)
-                digest = _record_hash(workspace, trace_id, span_id, record)
                 old = conn.execute("SELECT record_hash FROM telemetry_spans WHERE workspace_id=? AND trace_id=? AND span_id=?",
                                    (workspace, trace_id, span_id)).fetchone()
                 if old is None:
@@ -218,7 +234,7 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
                     seq = conn.execute("SELECT ingest_seq FROM telemetry_traces WHERE workspace_id=? AND trace_id=?",
                                        (workspace, trace_id)).fetchone()[0]
                     conn.execute("INSERT INTO telemetry_spans(workspace_id,trace_id,span_id,record_json,record_hash,received_at,ingest_seq) "
-                                 "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, canonical_json(record), digest, now, seq))
+                                 "VALUES (?,?,?,?,?,?,?)", (workspace, trace_id, span_id, serialized, digest, now, seq))
                     accepted += 1
                     _observe_incident(conn, workspace, record, now, counted=True)
                 elif old["record_hash"] != digest:
@@ -243,8 +259,13 @@ def ingest(conn, principal, spans, *, store_content=False, raw_sha256=""):
                 conn.execute("UPDATE telemetry_traces SET updated_at=? WHERE workspace_id=? AND trace_id=?",
                              (updated_at, principal.workspace_id, trace_id))
         if records:
-            conn.execute("UPDATE connections SET status='receiving', last_event_at=? WHERE id=?",
-                         (now_iso(), connection["id"]))
+            # A durable receipt preserves immediate last-event visibility for
+            # duplicates/conflicts without rewriting one hot connection row on
+            # every export. The status row changes only on a state transition.
+            conn.execute("INSERT INTO telemetry_connection_activity(connection_id,observed_at,receipt_id) VALUES (?,?,?)",
+                         (connection["id"], now_iso(), new_id("recv")))
+            conn.execute("UPDATE connections SET status='receiving' WHERE id=? AND status<>'receiving'",
+                         (connection["id"],))
     return {"accepted": accepted, "duplicates": duplicates, "source_additions": source_additions,
             "rejected": rejected + conflicts, "invalid": rejected, "conflicts": conflicts, "schema_version": SCHEMA_VERSION}
 

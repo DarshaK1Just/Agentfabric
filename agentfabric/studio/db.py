@@ -460,6 +460,14 @@ MIGRATIONS = [
         approved_by TEXT, approved_at TEXT, approval_expires_at TEXT, status TEXT NOT NULL DEFAULT 'proposed', result_json TEXT,
         evidence_id TEXT, executed_at TEXT, started_at TEXT, UNIQUE(plan_id, seq));
     """,
+    # --- 24: durable, append-only native export activity. Connection views derive
+    # last_event_at from it, avoiding a shared connection-row write per export.
+    """
+    CREATE TABLE telemetry_connection_activity(
+        connection_id TEXT NOT NULL REFERENCES connections(id),
+        observed_at TEXT NOT NULL, receipt_id TEXT NOT NULL,
+        PRIMARY KEY(connection_id, observed_at, receipt_id));
+    """,
 ]
 
 
@@ -620,15 +628,21 @@ def for_update(conn):
 
 
 @contextmanager
-def tx(conn, *, row=False, key=None):
+def tx(conn, *, row=False, key=None, observation=False):
     """Write transaction.
 
     Default: serialised against every other write transaction (SQLite ``BEGIN IMMEDIATE``; PostgreSQL one advisory lock).
+    ``observation=True``: PostgreSQL takes a shared global barrier; observation writers must also lock their own
+    trace and incident keys before touching shared observation rows. An exclusive default writer waits for them.
     ``row=True``: PostgreSQL uses a plain READ COMMITTED transaction and the caller must rely on row locks or conditional
     updates. ``key``: PostgreSQL serialises only transactions that share the key (e.g. one workspace's admission quota).
     SQLite is always fully serialised, which is stricter and therefore still correct."""
+    if observation and (row or key):
+        raise ValueError("observation transactions cannot combine with row or key mode")
     try:
-        if is_postgres(conn) and (row or key):
+        if observation and is_postgres(conn):
+            conn.begin_observation()
+        elif is_postgres(conn) and (row or key):
             conn.execute("BEGIN")
             if key:
                 conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (key,))

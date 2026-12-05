@@ -100,7 +100,13 @@ def key_info(conn, row):
 
 
 def view(row, conn=None):
-    return {"ingest_key": key_info(conn, row) if conn is not None else None, **_view(row)}
+    result = _view(row)
+    if conn is not None:
+        activity = conn.execute("SELECT observed_at FROM telemetry_connection_activity WHERE connection_id=? "
+                                "ORDER BY observed_at DESC,receipt_id DESC LIMIT 1", (row["id"],)).fetchone()
+        if activity and (result["last_event_at"] is None or activity["observed_at"] > result["last_event_at"]):
+            result["last_event_at"] = activity["observed_at"]
+    return {"ingest_key": key_info(conn, row) if conn is not None else None, **result}
 
 
 def _view(row):
