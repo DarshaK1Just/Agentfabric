@@ -1,0 +1,14 @@
+{
+  "schema": "agentfabric.consolidation.v1",
+  "status": "PRE_MERGE_DEPLOYMENT_GATE_PENDING",
+  "backend_accepted_base": "966d5982eee3f54533d857e4d5edd5a2f9e9579f",
+  "studio_accepted_base": "fbbdce4223f23cfa2ec2f8f68b340bfab1215824",
+  "go_assembly": "ead77ac9f9a190a812c860cd714f5dbe8d41bc5e",
+  "go_runner_source": "0d26eed8b58c5b6d949c8e00686e9576934dc3cd",
+  "go_binary_local_sha256": "64029e27868244942ee3a644033984229712bdb6bf44f0f754b90657ff530913",
+  "storage_correction_archived": "766dcd491db5d98cd443de6f13ff7a625e2b6b83",
+  "storage_correction_runtime_active": false,
+  "deployment": "none",
+  "production_certified": false,
+  "notes": "Exact consolidation commits, main heads, bundle hashes and verification results are recorded in the private checksum manifest after pre-merge qualification."
+}
