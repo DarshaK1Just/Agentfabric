@@ -1,3 +1,11 @@
+# AgentFabric current product
+
+This repository contains the integrated AgentFabric backend: durable authoritative execution, native OTLP observation, connector evidence, investigation, read-only verification and release assurance. The Studio frontend is maintained in the separate [Agent Reliability Studio repository](https://github.com/DarshaK1Just/agent-reliability-studio). The Go Runner is a separate source project; its assembly and source revisions are recorded in [FINAL_PRODUCT_STATUS.md](docs/consolidation/FINAL_PRODUCT_STATUS.md).
+
+The original S01 design narrative below is preserved as historical research and does **not** describe the current API or installation. For current setup, capabilities, recovery and test evidence, use [onboarding and recovery](docs/product-convergence/ONBOARDING_AND_RECOVERY.md), [capabilities](docs/product-convergence/CAPABILITIES.md), [final qualification](docs/product-convergence/FINAL_V1_QUALIFICATION.md) and [consolidation status](docs/consolidation/FINAL_PRODUCT_STATUS.md). The sustained 100K/40 performance gate and independent acceptance remain unresolved. The unqualified storage correction is retained in archive, not active runtime.
+
+---
+
 <div align="center">
 
 <h1>AgentFabric</h1>
