@@ -1,6 +1,6 @@
 {
   "schema": "agentfabric.consolidation.v1",
-  "status": "PRE_MERGE_DEPLOYMENT_GATE_PENDING",
+  "status": "SOURCE_CONSOLIDATION",
   "backend_accepted_base": "966d5982eee3f54533d857e4d5edd5a2f9e9579f",
   "studio_accepted_base": "fbbdce4223f23cfa2ec2f8f68b340bfab1215824",
   "go_assembly": "ead77ac9f9a190a812c860cd714f5dbe8d41bc5e",
@@ -10,5 +10,5 @@
   "storage_correction_runtime_active": false,
   "deployment": "none",
   "production_certified": false,
-  "notes": "Exact consolidation commits, main heads, bundle hashes and verification results are recorded in the private checksum manifest after pre-merge qualification."
+  "notes": "This source manifest has no self-referential Git SHA. Exact canonical main heads, bundle hashes and verification results belong in the checksummed release package produced after both merges."
 }
