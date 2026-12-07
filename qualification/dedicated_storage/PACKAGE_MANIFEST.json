@@ -1,0 +1,16 @@
+{
+  "baseline_backend": "966d5982eee3f54533d857e4d5edd5a2f9e9579f",
+  "candidate_runtime": "e8831edd23461fb40d3a862d8e7bf0c65c2042ba",
+  "corpus_sha256": "224a9b919149761b042ceaf76a1536beed269edb6f9922bd0671831758f70f33",
+  "files": {
+    "README.md": "c9102a47528080f542f00b7b3324613a4a45d0b4584db7db207b7dabd8ddbc08",
+    "idle_baseline.py": "d7b4b187d687286ce83022507277bb824eb9fb89e3ebba20639003da818f69ef",
+    "run_campaign.py": "3705989db314610de59f83cce6138d9a374aded0a8fd5128eacaee63f44d8eae",
+    "sample_transactions.py": "3699972703909e8347a0171c1fe47588606493879ae561a13f976fc2532f595a",
+    "seal_evidence.py": "bce94ad3e08cc78450b6d6cedee637ec064b80ee4c8d5f4a35b1b8628b5bbd24",
+    "storage_probe.py": "f74df65a701460b8af23bce343bf09e16a0f457bddac034362359aa07eff2647"
+  },
+  "historical_failed_archive_sha256": "fe83d9d1941ff4c0f75b325442248d3e50d2d822735b155848e9418cb0575104",
+  "package": "AgentFabric Dedicated Storage Qualification v4",
+  "previous_checkpoint": "941b4c20ee979094508108c60e3875c9a0cad237"
+}
