@@ -1,0 +1,109 @@
+{
+ "transcript": [
+  {
+   "stage": "1 connect",
+   "message": "health check passed; this is reachability, not integration",
+   "connected": "connected",
+   "executed": false
+  },
+  {
+   "stage": "2 observe",
+   "message": "orders read and stored as connector observations with provenance",
+   "new": 42,
+   "repeat_duplicates": 42
+  },
+  {
+   "stage": "2 observe",
+   "message": "verification authority established and explicitly bound",
+   "account": "acct_demo",
+   "binding": "vbind_9978fbc61839e51a"
+  },
+  {
+   "stage": "2 observe",
+   "message": "35 healthy checkouts exported with the genuine OpenTelemetry SDK (payments 1.4)"
+  },
+  {
+   "stage": "3 diagnose",
+   "message": "evidence-backed hypothesis, cause not asserted",
+   "origin": "payments",
+   "category": "tool_or_provider_failure",
+   "confidence": "medium",
+   "basis": "rule-based evidence strength, not a calibrated probability",
+   "alternatives": [
+    "infrastructure_or_resource",
+    "recent_change"
+   ],
+   "uncertainty": [
+    "Telemetry shows what services reported; it does not establish the business outcome."
+   ]
+  },
+  {
+   "stage": "4 missing evidence",
+   "message": "success claimed, business outcome unestablished; read-only verification proposed",
+   "blocks": [
+    "business_outcome"
+   ],
+   "step": "readonly_provider_read",
+   "authorization": "not_requested"
+  },
+  {
+   "stage": "6 establish outcome",
+   "message": "the application claimed success; the independent read found another state",
+   "observed": "success_claimed",
+   "independent": "verified_other_state",
+   "provider_value": "pending_review",
+   "discrepancy": "claimed_success_differs_from_provider_state",
+   "integrity": true,
+   "completeness": "no_gaps_observed"
+  },
+  {
+   "stage": "6 establish outcome",
+   "message": "failure reported, but the effect is present: a retry is advised against",
+   "discrepancy": "failure_reported_but_effect_present",
+   "guidance": "do_not_repeat_until_resolved"
+  },
+  {
+   "stage": "7 change impact",
+   "message": "observed signal, separate from predicted and experimental impact",
+   "status": "regression_signal",
+   "design": "sequential_before_after",
+   "before": {
+    "traces": 35,
+    "failing_traces": 0,
+    "failure_rate": 0.0
+   },
+   "after": {
+    "traces": 38,
+    "failing_traces": 18,
+    "failure_rate": 0.4737
+   },
+   "adjusted_risk_difference": 0.4865,
+   "caveat": "Sequential comparison: time of day, traffic and any other change between the periods can explain a difference. Observational data cannot establish that the change caused the difference.",
+   "predicted_callers": [
+    "orders",
+    "frontend"
+   ],
+   "experimental": "none_linked",
+   "regression_cases": [
+    [
+     "failed",
+     "1b354b6c"
+    ],
+    [
+     "no_error_observed",
+     "2fe59b8b"
+    ],
+    [
+     "no_error_observed",
+     "aba5b2fe"
+    ]
+   ]
+  },
+  {
+   "stage": "done",
+   "message": "end-to-end demonstration complete",
+   "seconds": 3.5
+  }
+ ],
+ "note": "local end-to-end demonstration with a local test double of a business system"
+}

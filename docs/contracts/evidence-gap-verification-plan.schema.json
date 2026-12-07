@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentfabric.local/contracts/evidence-gap-verification-plan.schema.json",
+  "title": "Evidence gaps and verification plan (proposed, not implemented)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id",
+    "gaps",
+    "plan"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gap_id",
+          "kind",
+          "blocks",
+          "why_it_matters",
+          "resolvable_by"
+        ],
+        "properties": {
+          "gap_id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "missing_spans",
+              "contradictory_timestamps",
+              "no_independent_outcome",
+              "unconfirmed_at_provider",
+              "provider_unavailable",
+              "provider_authority_unverified",
+              "identifier_not_in_telemetry"
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "business_outcome",
+                "root_cause",
+                "completeness"
+              ]
+            },
+            "minItems": 1
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "span_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "why_it_matters": {
+            "type": "string"
+          },
+          "resolvable_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "status",
+        "steps"
+      ],
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "partially_executed",
+            "complete",
+            "expired"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step_id",
+              "action",
+              "side_effects",
+              "authorization",
+              "can_run",
+              "blocked_by"
+            ],
+            "properties": {
+              "step_id": {
+                "type": "string"
+              },
+              "action": {
+                "enum": [
+                  "readonly_provider_read",
+                  "await_late_telemetry",
+                  "ask_exporter_owner",
+                  "human_review"
+                ]
+              },
+              "resolves": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "side_effects": {
+                "const": "none"
+              },
+              "connector_instance_id": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              },
+              "identifier_source": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "key"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "span_attribute"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                }
+              },
+              "requires": {
+                "type": "object",
+                "properties": {
+                  "capability": {
+                    "const": "L3"
+                  },
+                  "granted": {
+                    "type": "boolean"
+                  },
+                  "authority_verified": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "authorization": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "not_requested",
+                      "approved",
+                      "denied",
+                      "expired"
+                    ]
+                  },
+                  "approved_by": {
+                    "type": "string"
+                  },
+                  "approved_at": {
+                    "type": "string"
+                  },
+                  "expires_at": {
+                    "type": "string"
+                  }
+                }
+              },
+              "cost": {
+                "type": "object",
+                "properties": {
+                  "requests": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "can_run": {
+                "type": "boolean"
+              },
+              "blocked_by": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "no_l3_grant",
+                    "authority_unverified",
+                    "identifier_absent",
+                    "credential_expired",
+                    "not_authorized",
+                    "provider_unavailable",
+                    "manual_action",
+                    "plan_expired"
+                  ]
+                }
+              },
+              "result": {
+                "type": "object",
+                "description": "present only after execution; new evidence, never a rewrite of the telemetry verdict"
+              },
+              "status": {
+                "enum": [
+                  "proposed",
+                  "approved",
+                  "running",
+                  "done",
+                  "failed",
+                  "refused"
+                ]
+              },
+              "binding_id": {
+                "type": "string"
+              },
+              "identifier": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "plan_digest": {
+          "type": "string"
+        },
+        "created_by": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string"
+        }
+      }
+    },
+    "trace_watermark": {
+      "type": "integer"
+    },
+    "abstention": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "observed_application_outcome": {
+      "enum": [
+        "failure_observed",
+        "success_claimed",
+        "indeterminate"
+      ]
+    },
+    "already_executed": {
+      "type": "boolean"
+    }
+  }
+}
