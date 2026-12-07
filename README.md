@@ -1,3 +1,11 @@
+# AgentFabric current product
+
+This repository contains the integrated AgentFabric backend: durable authoritative execution, native OTLP observation, connector evidence, investigation, read-only verification and release assurance. The Studio frontend is maintained in the separate [Agent Reliability Studio repository](https://github.com/DarshaK1Just/agent-reliability-studio). The Go Runner is a separate source project; its assembly and source revisions are recorded in [FINAL_PRODUCT_STATUS.md](docs/consolidation/FINAL_PRODUCT_STATUS.md).
+
+The original S01 design narrative below is preserved as historical research and does **not** describe the current API or installation. For current setup, capabilities, recovery and test evidence, use [onboarding and recovery](docs/product-convergence/ONBOARDING_AND_RECOVERY.md), [capabilities](docs/product-convergence/CAPABILITIES.md), [final qualification](docs/product-convergence/FINAL_V1_QUALIFICATION.md) and [consolidation status](docs/consolidation/FINAL_PRODUCT_STATUS.md). The sustained 100K/40 performance gate and independent acceptance remain unresolved. The unqualified storage correction is retained in archive, not active runtime.
+
+---
+
 <div align="center">
 
 <h1>AgentFabric</h1>
@@ -9,11 +17,11 @@
 <img alt="Design: event sourced" src="https://img.shields.io/badge/design-event%20sourced-0f766e?style=flat-square">
 <img alt="Target language: Python" src="https://img.shields.io/badge/target-Python%203.11%2B-3776ab?style=flat-square">
 
-[Architecture](#architecture) · [Execution semantics](#execution-semantics) · [Evaluation](#evaluation-and-adaptive-execution) · [Benchmarks](#benchmark-objectives) · [Roadmap](docs/public/roadmap.md)
+[Run locally](#development-status) · [Architecture](#architecture) · [Execution semantics](#execution-semantics) · [S01 contract](docs/public/s01-runtime.md) · [Audit](docs/reports/s01-audit.md) · [Roadmap](docs/public/roadmap.md)
 
 </div>
 
-> **Development preview.** AgentFabric is an independent systems-engineering and applied AI research project. A local deterministic execution prototype is under development and adversarial validation. This public documentation describes the intended architecture and release criteria; distributed execution, adaptive policies and benchmark targets are not claims of released functionality. Runtime source and reproducible result artifacts are pending publication review.
+> **Development preview.** AgentFabric is an independent systems-engineering and applied AI research project. This branch includes a Python/SQLite **S01 local reference runtime**, executable tests and a real process-crash recovery demo. The architecture below also describes later stages: distributed execution, governed provider integration, adaptive policies and benchmark targets remain planned. See the [S01 operating contract](docs/public/s01-runtime.md) and [audit](docs/reports/s01-audit.md) for implemented behavior, evidence and limits.
 
 ## Why AgentFabric?
 
@@ -150,19 +158,24 @@ These workloads exercise the same runtime contracts without requiring private cu
 
 ## Development status
 
-The initial local implementation explores typed workflows, SQLite persistence, deterministic replay and restart recovery. Public source, exact module layout, independent acceptance and reproducible benchmark artifacts are not included in this documentation package.
+The S01 backend supports immutable versioned sequential definitions, idempotent admission, a transactional journal/state projection, deterministic replay, historical checkpoint validation, explicit uncertain-effect resolution and cancellation between dispatches. One local runtime owns a database at a time; trusted adapters execute outside database transactions. There are no runtime third-party dependencies or paid API requirements.
 
-The intended developer workflow after runtime publication is:
+Run from a Linux/POSIX checkout with Python 3.11+:
 
 ```bash
-# Planned interface; the documentation-only branch does not yet ship these targets.
-uv sync --locked
+python -m unittest discover -s tests -v
+python -m examples.durable_demo
+python -m agentfabric --help
+
+# Equivalent convenience targets, plus a local synthetic benchmark:
 make verify
 make demo
 make benchmark
 ```
 
-The demo must show workflow admission, a real process interruption, durable recovery, replay and a verified final outcome. No paid model API should be required for the deterministic baseline.
+The demo kills a subprocess after a separate fake-provider ledger commits an effect, recovers the run as uncertain, reconciles the durable receipt, and finishes without a second physical effect. Replay invokes no adapters. The provider ledger deliberately does not deduplicate calls, so it cannot hide an unsafe redispatch.
+
+**Scope:** local disk, synchronous sequential execution and trusted Python adapters. No distributed workers, tenant security, sandbox, HTTP service or live model integration. Checkpoint replay validates the full historical prefix and makes no acceleration claim. The local benchmark measures sequential synthetic execution; it does not establish the 1,000-in-flight or cost-reduction objectives above.
 
 ### Milestones
 
@@ -184,6 +197,9 @@ A milestone advances only on evidence tied to the tested revision. A passing tes
 
 | Document | Contents |
 | :--- | :--- |
+| [S01 runtime](docs/public/s01-runtime.md) | Working Python API, data contracts, recovery, cancellation, ownership and limitations |
+| [Backend audit](docs/reports/s01-audit.md) | Baseline evidence, failure modes, research decisions and next backend gate |
+| [S01 acceptance](docs/reports/s01-acceptance.md) | Independent review, tested source SHA, original logs, crash-demo result and raw local benchmark samples |
 | [Architecture](docs/public/architecture.md) | Execution contracts, failure model, scheduling, trust boundaries and diagrams |
 | [Benchmarks](docs/public/benchmarks.md) | Reliability, scalability, cost and held-out evaluation protocols |
 | [Research](docs/public/research.md) | Public engineering requirements, published research and resulting design decisions |
@@ -195,3 +211,91 @@ A milestone advances only on evidence tied to the tested revision. A passing tes
 AgentFabric draws on [Temporal](https://github.com/temporalio/temporal), [Beldi (OSDI 2020)](https://www.usenix.org/conference/osdi20/presentation/zhang-haoran), [OpenAI's harness engineering research](https://openai.com/index/harness-engineering/), [Anthropic's agent evaluation methodology](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), [PostgreSQL](https://www.postgresql.org/docs/) and [MCP](https://modelcontextprotocol.io/). See the [research notes](docs/public/research.md) for the relationship between each source and our design.
 
 Independent engineering project. References do not imply affiliation, inherited performance guarantees or a claim to replace mature workflow engines. Source-release and licensing terms remain subject to review.
+
+### S03 local capability example
+
+Run `python3 -m examples.governed_demo` from the checkout. Schema-v2
+workflows use the trusted host's `LocalCapabilities` registry. The host
+chooses the run namespace as principal. A grant must match that namespace,
+tool name and version exactly. Each adapter also binds the declared step
+kind. Missing grants, explicit denies, unavailable bindings and invalid
+arguments fail the run before a dispatch intent. Duplicate policy keys
+invalidate the configuration. Schema-v1 workflows use the legacy registry.
+Use a capabilities-only Runtime for a governed workload.
+
+Pure adapters receive the declared argument object. Governed effect adapters use
+`handler(args, *, effect_key)`. The runtime supplies the immutable key from
+the committed effect intent, and reserves that argument name in effect schemas.
+An adapter should use the key to deduplicate its business operation. If it
+raises after dispatch, the journal records only `AdapterError` and the effect
+becomes uncertain. Replay and restart leave dispatch suspended until an operator
+reconciles the outcome. An explicit `not_applied` resolution permits a retry
+with the same key. Pure adapter exceptions also record `AdapterError` and fail
+the run. Public arguments and successful results remain visible in the journal.
+
+For the adapter argument schema, all fields are required,
+additional fields are rejected, and supported types are string, integer and
+boolean. The argument object is limited to 4,096 canonical JSON bytes.
+Durable start and rejection events refer to the committed step ID. A
+rejection records zero new attempts and excludes argument values. The S01
+journal still stores workflow data and results, so supply public values only.
+
+Handlers execute as trusted Python in the runtime process. The per-call
+max_steps limit and cancellation operate between dispatches. Host principal
+authentication, OS-level isolation and hard resource limits,
+and integration with S02 remain future work.
+
+A next isolation slice could run one fixed, packaged pure adapter under a
+separate Linux identity with a read-only filesystem, no inherited secrets or
+host descriptors, denied network access, syscall restrictions, and enforced
+CPU, memory, wall-time and output limits. Acceptance should exercise those
+controls with benign fixtures and verify cleanup and fail-closed startup on
+hosts missing a required control. Current capability checks rely on trusted
+in-process adapters and the host's choice of principal.
+
+### Trusted local MCP stdio
+
+The host calls `caps.register_stdio(name, version, kind, schema, argv=...,
+peer_tool=..., timeout=5)` and passes the capabilities to `Runtime`.
+Use an absolute executable and fixed arguments. The host binds the peer's
+tool name at registration. The workflow supplies validated public arguments.
+Run `python3 -m unittest tests.test_mcp -v` to exercise the fixture from
+submission through durable recovery.
+
+Each permitted call launches one trusted Linux peer with an empty environment,
+a working directory of `/`, and pipes for newline-delimited UTF-8 JSON-RPC.
+The client pins MCP 2025-06-18, requires the tools capability, sends
+`notifications/initialized`, and issues one `tools/call`. Its supported
+result is a list of text content blocks. The returned object contains only
+`content`. Rejected responses include protocol errors, tool errors, unknown
+response IDs, unsupported content, and unsolicited messages. This profile
+supports fixed bindings without discovery or server-initiated requests.
+See the [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle),
+[stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports),
+and [tool calls](https://modelcontextprotocol.io/specification/2025-06-18/server/tools).
+
+Stdout and stderr each have a cumulative 65,536-byte limit, including
+shutdown. A single deadline covers the exchange and exit. Shutdown requires Linux pidfd support, default SIGCHLD handling, and sole
+wait ownership of the peer. On normal exit the supervisor observes the leader
+without reaping it, signals the original process group to terminate remaining
+helpers, then reaps the leader. Failure and exception cleanup use the same
+signal-before-reap order. This covers cooperating helpers in that group.
+Processes that leave it require a stronger external containment boundary. Diagnostics are discarded. An
+interrupted effect remains uncertain and carries its runtime-generated key in
+`params._meta["agentfabric.local/effectKey"]` for a cooperating provider.
+No credentials are required by the fixture. The peer has the host user's
+filesystem and network privileges. Only operator-reviewed executables and
+arguments qualify for this profile. Untrusted execution remains unsupported.
+
+## Studio control plane (optional)
+
+`agentfabric.studio` adds a workspace-scoped HTTP control plane, a durable-job worker, four native
+fault-injected workloads, independent verification and evidence export on top of the unchanged
+standard-library runtime. See [docs/studio/architecture.md](docs/studio/architecture.md).
+
+```bash
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-studio.lock
+make verify        # core runtime tests: standard library only, no installs
+make studio-test   # Studio tests; every optional dependency is REQUIRED here (missing => failure, not skip)
+make openapi                                              # regenerate docs/openapi.json
+```

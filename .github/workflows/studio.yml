@@ -1,0 +1,85 @@
+name: Studio control plane
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        # A throwaway CI database (no real data, never exposed): the PostgreSQL backend is tested against a real server.
+        image: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d # postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: agentfabric_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      AGENTFABRIC_TEST_DATABASE_URL: postgresql://postgres:ci-only-password@127.0.0.1:5432/agentfabric_ci
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install the pinned studio dependencies (and the real OpenTelemetry exporter for conformance tests)
+        run: pip install -r requirements-studio.lock -r requirements-otel-test.lock -r requirements-langgraph-test.lock -r requirements-postgres.lock -r requirements-s3.lock -r requirements-s3-test.lock -r requirements-secrets.lock -r requirements-benchmark.lock
+      - name: Core runtime tests
+        run: python -m unittest discover -s tests -v
+      - name: End-to-end demonstration (real OpenTelemetry SDK, real HTTP services, approval-gated read-only verification; asserts every claim it prints)
+        run: python examples/unified_reliability_demo.py --out "$RUNNER_TEMP/demo"
+      - name: Studio tests (real worker processes, real SQLite + PostgreSQL concurrency and migration tests, real OpenTelemetry exporter, real Docker sandbox)
+        # Every optional dependency is REQUIRED here: a missing one fails the run (AGENTFABRIC_REQUIRE_FULL). The outcome is read from
+        # unittest's own summary (scripts/check_unittest_result.py), not scraped for words: test names contain "skipped" and "Error".
+        # It rejects a non-zero exit, a missing summary, anything but a bare "OK" (so any skip fails) and fewer than the minimum test count.
+        shell: bash
+        env:
+          AGENTFABRIC_REQUIRE_FULL: "1"
+        run: |
+          set +e
+          python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests.log
+          status=${PIPESTATUS[0]}
+          set -e
+          python scripts/check_unittest_result.py studio-tests.log --exit-code "$status" --min-tests 400
+      - name: Studio tests on PostgreSQL (the whole suite, every test in its own schema)
+        shell: bash
+        env:
+          AGENTFABRIC_REQUIRE_FULL: "1"
+          AGENTFABRIC_STUDIO_TEST_BACKEND: postgres
+        run: |
+          set +e
+          python -m unittest discover -s studio_tests -t . -v 2>&1 | tee studio-tests-pg.log
+          status=${PIPESTATUS[0]}
+          set -e
+          python scripts/check_unittest_result.py studio-tests-pg.log --exit-code "$status" --min-tests 400
+      - name: OpenAPI contract is current
+        run: |
+          python -m agentfabric.studio openapi --output "$RUNNER_TEMP/openapi.json"
+          diff -u docs/openapi.json "$RUNNER_TEMP/openapi.json"
+
+  image:
+    # The production image must keep building; builds only, nothing is published.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: docker build --build-arg BUILD_SHA=${{ github.sha }} -t agentfabric-api:ci .
+      - name: The container refuses an unsafe production configuration
+        run: |
+          set +e
+          docker run --rm -e AGENTFABRIC_ENV=production -e AGENTFABRIC_DATA_DIR=/tmp/x agentfabric-api:ci python -m agentfabric.studio worker
+          test $? -eq 2
