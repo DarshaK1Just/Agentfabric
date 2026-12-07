@@ -1,5 +1,7 @@
 # Storage correction candidate — not a qualified release
 
+**Latest measurement:** `FINAL_STORAGE_RECHECK_2026-12-07.md` records a failed third corrected physical-storage 1K/40 trial after disk headroom was restored. The exact 100K/40 gate remains BLOCKED on this candidate. The draft PR and accepted release are unchanged.
+
 **Final disposition:** see `FINAL_DURABLE_STORAGE_DECISION_2026-12-07.md`. Candidate-code CI passed at `e8831edd`; later documentation-head CI was pending at publication. Storage qualification and sustained 100K/40 remain BLOCKED for this candidate. No release promotion occurred.
 
 | Component | Exact identity | Status |
