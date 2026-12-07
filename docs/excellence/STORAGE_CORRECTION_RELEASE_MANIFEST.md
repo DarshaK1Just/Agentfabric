@@ -1,6 +1,6 @@
 # Storage correction candidate — not a qualified release
 
-**Final disposition:** see `FINAL_DURABLE_STORAGE_DECISION_2026-12-07.md`. PR #24 CI passed; storage qualification and sustained 100K/40 remain BLOCKED for this candidate. No release promotion occurred.
+**Final disposition:** see `FINAL_DURABLE_STORAGE_DECISION_2026-12-07.md`. Candidate-code CI passed at `e8831edd`; later documentation-head CI was pending at publication. Storage qualification and sustained 100K/40 remain BLOCKED for this candidate. No release promotion occurred.
 
 | Component | Exact identity | Status |
 | --- | --- | --- |

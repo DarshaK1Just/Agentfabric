@@ -1,6 +1,6 @@
 # Final durable-storage decision — qualification blocked
 
-**Candidate:** `e8831edd23461fb40d3a862d8e7bf0c65c2042ba`, draft PR #24, based on diagnostic `d9019741a8adaebadbb75e0e0256a1cea7a6e830`. Accepted backend `966d5982eee3f54533d857e4d5edd5a2f9e9579f`, Studio `fbbdce4223f23cfa2ec2f8f68b340bfab1215824` and Go revisions are unchanged. PR #24's GitHub image, Studio 3.11/3.12 and verify 3.11/3.12/3.13 checks all passed when checked on 2026-12-07. This is implementer CI, not independent acceptance.
+**Candidate code:** `e8831edd23461fb40d3a862d8e7bf0c65c2042ba`, draft PR #24, based on diagnostic `d9019741a8adaebadbb75e0e0256a1cea7a6e830`. Accepted backend `966d5982eee3f54533d857e4d5edd5a2f9e9579f`, Studio `fbbdce4223f23cfa2ec2f8f68b340bfab1215824` and Go revisions are unchanged. PR #24's GitHub image, Studio 3.11/3.12 and verify 3.11/3.12/3.13 checks passed for the code revision when checked on 2026-12-07. The later documentation-only decision commit triggered fresh CI, which was pending at this report's publication. This is implementer CI, not independent acceptance.
 
 ## Root-cause boundary
 
@@ -22,7 +22,7 @@ The prior full SQLite suite passed 492 tests (17 skipped); PostgreSQL passed 517
 | --- | --- | --- |
 | Cross-trace convoy removal under controlled hold | PASS | Three paired hold repetitions; `PERFORMANCE_CORRECTION_REPORT.md` |
 | Bounded native semantic equivalence | PASS | `SEMANTIC_EQUIVALENCE_REPORT.md`; local SQLite/PostgreSQL tests |
-| PR #24 CI | PASS | GitHub image, Studio and verify matrices checked 2026-12-07 |
+| Candidate code CI | PASS; final documentation-head CI pending | GitHub image, Studio and verify matrices passed on `e8831edd` |
 | Remaining storage root cause conclusively isolated | BLOCKED | Dedicated durable volume and exclusive comparison unavailable |
 | Three passing short physical-storage trials | FAIL on existing corrected evidence; new comparison BLOCKED | Third no-log trial missed p99/p99.9; no qualified new volume |
 | Exact 100K/40, three comparable passes | FAIL on two historical runs; candidate BLOCKED | 20 GiB preflight and passing short trials absent |
