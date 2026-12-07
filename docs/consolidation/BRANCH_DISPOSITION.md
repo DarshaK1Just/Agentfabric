@@ -16,4 +16,4 @@ The canonical backend base is `966d5982eee3f54533d857e4d5edd5a2f9e9579f`. The ca
 
 Private recovery archive: `/home/ai/Documents/ChatGPT/AgentFabric-Repository-Consolidation-Archive-2026-12-07`. It contains `backend-all.bundle`, `studio-all.bundle`, `go-runner-all.bundle`, ref snapshots, the dirty S02 patch/source tar and checksums. Bundles were independently mirror-cloned and their key source revisions resolved. Do not push the private dirty-work backup or raw research artifacts to public GitHub.
 
-The two main branches and remote development branches have **not** been modified or deleted at this checkpoint. Branch cleanup requires both canonical main merges and verification first.
+At the initial archival checkpoint, neither main nor any remote development branch had been modified or deleted. Cleanup requires both canonical main merges and verification first. Final branch and PR disposition is recorded in the checksummed release package after cleanup.
