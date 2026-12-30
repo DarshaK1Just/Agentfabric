@@ -252,6 +252,79 @@ class AssuranceTests(IntelligenceCase):
         self.record(704)
         self.assertEqual(self.assure(704)["discrepancy"], "failure_reported_but_effect_present")
 
+    def charge_trace(self, n, **attrs):
+        self.send(sp(tid(n), sid(n * 10 + 1), "agent", "refund customer", 0, 100, status=200, attrs={"order.id": "ord_0001", **attrs}))
+
+    def provider_record(self, **fields):
+        from unittest import mock
+        from . import test_connectors
+        patched = mock.patch.dict(next(o for o in test_connectors.ORDERS if o["id"] == "ord_0001"), {"status": "paid", **fields})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_real_but_unrelated_object_is_not_accepted_as_proof(self):
+        """Found by attacking our own check: an old charge of another customer has the right status, and used to count as success."""
+        strict = self.bind(name="orders-matched", match_fields={"amount": "refund.amount", "customer": "customer.id"}, created_field="created")
+        self.provider_record(amount=1, customer="cus_somebody_else", created="2020-01-01T00:00:00Z")
+        self.charge_trace(730, **{"refund.amount": 4200, "customer.id": "cus_7"})
+        evidence = self.record(730, binding=strict)
+        self.assertEqual((evidence["state_value"], evidence["classification"], evidence["match"]["different"]),
+                         ("paid", "different_object", ["amount", "customer", "created"]))
+        out = self.assure(730, binding=strict["id"])
+        self.assertEqual((out["independent_outcome"], out["discrepancy"], out["repeat_guidance"]),
+                         ("verified_different_object", "claimed_success_refers_to_a_different_object", "do_not_repeat_until_resolved"))
+
+    def test_the_right_object_is_accepted_and_a_missing_field_is_unknown_not_success(self):
+        strict = self.bind(name="orders-matched", match_fields={"amount": "refund.amount"}, created_field="created")
+        self.provider_record(amount="4200.00", created=T0 // 10**9 + 1)
+        self.charge_trace(731, **{"refund.amount": 4200})
+        self.assertEqual(self.record(731, binding=strict)["classification"], "success")
+        self.assertEqual(self.assure(731, binding=strict["id"])["independent_outcome"], "verified_success")
+        self.charge_trace(732)
+        evidence = self.record(732, binding=strict)
+        self.assertEqual((evidence["classification"], evidence["match"]["missing"]), ("unknown", ["amount"]))
+        self.assertEqual(self.assure(732, binding=strict["id"])["independent_outcome"], "unconfirmed_at_provider")
+
+    def test_a_binding_that_compares_only_the_state_says_so(self):
+        self.ok_trace(733, "ord_0001")
+        self.record(733)
+        self.assertTrue(any("Only the object's state was compared" in u for u in self.assure(733)["uncertainty"]))
+
+    def forge(self, evidence_id, **changes):
+        """What someone with write access to the database can do: change the row and recompute its public checksum."""
+        from agentfabric.studio import verification as vf
+        from agentfabric.studio.util import sha256_json
+        for column, value in changes.items():
+            self.conn.execute(f"UPDATE verification_evidence SET {column}=? WHERE id=?", (value, evidence_id))
+        row = self.conn.execute("SELECT * FROM verification_evidence WHERE id=?", (evidence_id,)).fetchone()
+        self.conn.execute("UPDATE verification_evidence SET evidence_hash=? WHERE id=?", (sha256_json(vf._body(row)), evidence_id))
+
+    def test_forged_evidence_is_rejected_when_a_key_is_set_and_never_called_sealed_without_one(self):
+        import os
+        from unittest import mock
+        self.ok_trace(734, "ord_9999")
+        forged = {"status": "ok", "state_value": "paid", "classification": "success"}
+        with mock.patch.dict(os.environ, {"AGENTFABRIC_EVIDENCE_KEY": "k" * 32}):
+            evidence = self.record(734, identifier="ord_9999")
+            self.assertEqual((evidence["integrity"], evidence["integrity_kind"], evidence["classification"]), (True, "sealed", "absent"))
+            self.forge(evidence["id"], **forged)
+            out = self.assure(734)
+            self.assertEqual((out["independent_outcome"], out["reason"]), ("unverified", "verification_evidence_failed_integrity_check"))
+            self.forge(evidence["id"], seal=None)
+            self.assertEqual(self.assure(734)["reason"], "verification_evidence_failed_integrity_check", "removing the seal is not a way around it")
+        self.assertTrue(any("not deliberate changes" in u for u in self.assure(734)["uncertainty"]))
+
+    def test_evidence_written_before_migration_24_keeps_a_valid_checksum(self):
+        from agentfabric.studio.util import sha256_json
+        self.ok_trace(735, "ord_0001")
+        row = dict(self.conn.execute("SELECT * FROM verification_evidence WHERE id=?", (self.record(735)["id"],)).fetchone())
+        old = {"workspace": row["workspace_id"], "trace": row["trace_id"], "watermark": row["trace_watermark"], "binding": row["binding_id"],
+               "connector": row["connector_id"], "fingerprint": row["connector_fingerprint"], "account": row["provider_account"],
+               "environment": row["provider_environment"], "object": row["object"], "identifier": row["identifier"], "status": row["status"],
+               "state": row["state_value"], "class": row["classification"], "reason": row["reason"], "at": row["observed_at"]}
+        self.conn.execute("UPDATE verification_evidence SET match_result=NULL, evidence_hash=? WHERE id=?", (sha256_json(old), row["id"]))
+        self.assertEqual(self.assure(735)["independent_outcome"], "verified_success")
+
     def test_an_incomplete_trace_never_establishes_a_successful_application_outcome(self):
         t = tid(710)
         self.send(sp(t, sid(71002), "worker", "job", 5, 50, parent=sid(71001), attrs={"order.id": "ord_0003"}))  # root never arrived

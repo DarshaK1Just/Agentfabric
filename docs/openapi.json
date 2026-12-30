@@ -4056,7 +4056,8 @@
               "verified_failure",
               "verified_absent",
               "unconfirmed_at_provider",
-              "verified_other_state"
+              "verified_other_state",
+              "verified_different_object"
             ],
             "title": "Independent Outcome",
             "type": "string"
@@ -4223,6 +4224,17 @@
             "title": "Created By",
             "type": "string"
           },
+          "created_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Field"
+          },
           "expected": {
             "title": "Expected",
             "type": "string"
@@ -4245,6 +4257,13 @@
           "id_attribute": {
             "title": "Id Attribute",
             "type": "string"
+          },
+          "match_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Match Fields",
+            "type": "object"
           },
           "name": {
             "title": "Name",
@@ -4284,6 +4303,8 @@
           "expected",
           "failure_values",
           "unknown_values",
+          "match_fields",
+          "created_field",
           "created_by",
           "created_at",
           "valid",
@@ -4300,6 +4321,20 @@
             "minLength": 1,
             "title": "Connector Id",
             "type": "string"
+          },
+          "created_field": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Provider field holding the object's creation time; an object older than the trace is not its outcome",
+            "title": "Created Field"
           },
           "expected": {
             "maxLength": 64,
@@ -4333,6 +4368,15 @@
             "minLength": 1,
             "title": "Id Attribute",
             "type": "string"
+          },
+          "match_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Provider field -> trace attribute that must agree before the object counts as this trace's outcome",
+            "maxProperties": 10,
+            "title": "Match Fields",
+            "type": "object"
           },
           "name": {
             "maxLength": 48,

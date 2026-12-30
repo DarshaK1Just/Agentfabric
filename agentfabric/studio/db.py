@@ -460,6 +460,13 @@ MIGRATIONS = [
         approved_by TEXT, approved_at TEXT, approval_expires_at TEXT, status TEXT NOT NULL DEFAULT 'proposed', result_json TEXT,
         evidence_id TEXT, executed_at TEXT, started_at TEXT, UNIQUE(plan_id, seq));
     """,
+    # --- 24: a binding can say which provider fields must agree with the trace, and evidence carries a keyed seal.
+    """
+    ALTER TABLE verification_bindings ADD COLUMN match_fields TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE verification_bindings ADD COLUMN created_field TEXT;
+    ALTER TABLE verification_evidence ADD COLUMN match_result TEXT;
+    ALTER TABLE verification_evidence ADD COLUMN seal TEXT;
+    """,
 ]
 
 

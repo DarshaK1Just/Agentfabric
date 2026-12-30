@@ -1157,7 +1157,7 @@ class IntelAssurance(Loose):
     observed_outcome_reason: str
     evidence_completeness: dict[str, Any]
     evidence_integrity: dict[str, Any]
-    independent_outcome: Literal["unverified", "verified_success", "verified_failure", "verified_absent", "unconfirmed_at_provider", "verified_other_state"]
+    independent_outcome: Literal["unverified", "verified_success", "verified_failure", "verified_absent", "unconfirmed_at_provider", "verified_other_state", "verified_different_object"]
     binding_id: Optional[str] = None
     provider: Optional[str] = None
     object: Optional[str] = None
@@ -1188,6 +1188,10 @@ class IntelBindingCreate(Strict):
     expected: str = Field(min_length=1, max_length=64)
     failure_values: Optional[list[str]] = Field(default=None, max_length=20)
     unknown_values: Optional[list[str]] = Field(default=None, max_length=20)
+    match_fields: dict[str, str] = Field(default_factory=dict, max_length=10,
+                                         description="Provider field -> trace attribute that must agree before the object counts as this trace's outcome")
+    created_field: Optional[str] = Field(default=None, min_length=1, max_length=64,
+                                         description="Provider field holding the object's creation time; an object older than the trace is not its outcome")
 
 
 class IntelBinding(Loose):
@@ -1201,6 +1205,8 @@ class IntelBinding(Loose):
     expected: str
     failure_values: list[str]
     unknown_values: list[str]
+    match_fields: dict[str, str]
+    created_field: Optional[str]
     created_by: str
     created_at: str
     valid: bool

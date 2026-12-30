@@ -507,17 +507,25 @@ def assurance(conn, ws, trace_id, *, binding_id=None):
         return out
     out["provider_value"] = evidence["state_value"]
     out["independent_outcome"] = {"success": "verified_success", "failure": "verified_failure", "unknown": "unconfirmed_at_provider",
-                                  "other": "verified_other_state", "absent": "verified_absent"}[kind]
+                                  "other": "verified_other_state", "absent": "verified_absent",
+                                  "different_object": "verified_different_object"}[kind]
     if claim == "success_claimed":
         out["discrepancy"] = {"failure": "claimed_success_contradicted_by_provider", "absent": "claimed_success_contradicted_by_provider",
-                              "other": "claimed_success_differs_from_provider_state", "unknown": "claimed_success_unconfirmed_at_provider"}.get(kind)
+                              "other": "claimed_success_differs_from_provider_state", "unknown": "claimed_success_unconfirmed_at_provider",
+                              "different_object": "claimed_success_refers_to_a_different_object"}.get(kind)
     elif claim == "failure_observed":
         out["discrepancy"] = {"success": "failure_reported_but_effect_present", "unknown": "failure_reported_but_outcome_unconfirmed",
                               "other": "failure_reported_but_provider_state_differs"}.get(kind)
     out["repeat_guidance"] = ("provider_confirms_effect_absent" if kind == "absent"
-                              else "do_not_repeat_until_resolved" if kind in ("success", "unknown", "other") else "unknown")
+                              else "do_not_repeat_until_resolved" if kind in ("success", "unknown", "other", "different_object") else "unknown")
+    if kind == "different_object":
+        out["uncertainty"].append("The object the agent named is not the one this trace acted on (" + evidence["reason"] + "), so its state proves nothing here.")
+    elif kind in ("success", "failure", "other") and not (evidence["match"] or {}).get("checked"):
+        out["uncertainty"].append("Only the object's state was compared. Add match_fields to the binding to show that it is the object this trace acted on.")
+    if evidence["integrity_kind"] == "checksum_only":
+        out["uncertainty"].append("This evidence has a checksum but no seal: it detects corruption, not deliberate changes. Set AGENTFABRIC_EVIDENCE_KEY to seal it.")
     if kind == "unknown":
-        out["uncertainty"].append("The provider cannot say whether the operation happened; repeating it could duplicate the effect.")
+        out["uncertainty"].append(evidence["reason"] + "." if (evidence["reason"] or "").startswith("cannot_compare") else"The provider cannot say whether the operation happened; repeating it could duplicate the effect.")
     if claim == "indeterminate":
         out["uncertainty"].append("The application outcome itself is indeterminate (incomplete evidence); the provider state is reported without a discrepancy verdict.")
     return out
