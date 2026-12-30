@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 
 from agentfabric import Runtime, ToolRegistry
 import agentfabric.__main__ as cli_module
