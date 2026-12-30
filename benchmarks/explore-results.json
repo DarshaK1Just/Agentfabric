@@ -1,0 +1,494 @@
+[
+ {
+  "design": "retry",
+  "agents": 1,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 6,
+  "complete": true,
+  "broken": 3,
+  "outcomes": {
+   "all know it is done": 3,
+   "broken": 3
+  },
+  "first": {
+   "cost": 1,
+   "events": [
+    [
+     "agent 1",
+     "pays 4200: reply lost, but it happened"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "reports \"done\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.0
+ },
+ {
+  "design": "retry",
+  "agents": 2,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 2,
+  "complete": true,
+  "broken": 2,
+  "outcomes": {
+   "broken": 2
+  },
+  "first": {
+   "cost": 0,
+   "events": [
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 2",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "reports \"done\""
+    ],
+    [
+     "agent 2",
+     "reports \"done\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.0
+ },
+ {
+  "design": "look-first",
+  "agents": 1,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 9,
+  "complete": true,
+  "broken": 1,
+  "outcomes": {
+   "all know it is done": 6,
+   "someone is unsure": 2,
+   "broken": 1
+  },
+  "first": {
+   "cost": 1,
+   "events": [
+    [
+     "agent 1",
+     "looks: nothing found"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: nothing found (out of date)"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 1",
+     "reports \"unsure\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.0
+ },
+ {
+  "design": "look-first",
+  "agents": 2,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 28,
+  "complete": true,
+  "broken": 6,
+  "outcomes": {
+   "all know it is done": 16,
+   "someone is unsure": 6,
+   "broken": 6
+  },
+  "first": {
+   "cost": 1,
+   "events": [
+    [
+     "agent 1",
+     "looks: nothing found"
+    ],
+    [
+     "agent 1",
+     "is paused; agent 2 runs"
+    ],
+    [
+     "agent 2",
+     "looks: nothing found"
+    ],
+    [
+     "agent 2",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 2",
+     "looks: P1 4200"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 2",
+     "reports \"done\""
+    ],
+    [
+     "agent 1",
+     "reports \"unsure\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.1
+ },
+ {
+  "design": "key-per-run",
+  "agents": 1,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 180,
+  "complete": true,
+  "broken": 0,
+  "outcomes": {
+   "all know it is done": 134,
+   "someone is unsure": 46
+  },
+  "first": null,
+  "seconds": 0.1
+ },
+ {
+  "design": "key-per-run",
+  "agents": 2,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 28,
+  "complete": true,
+  "broken": 4,
+  "outcomes": {
+   "all know it is done": 18,
+   "someone is unsure": 6,
+   "broken": 4
+  },
+  "first": {
+   "cost": 1,
+   "events": [
+    [
+     "agent 1",
+     "looks: nothing found"
+    ],
+    [
+     "agent 1",
+     "is paused; agent 2 runs"
+    ],
+    [
+     "agent 2",
+     "looks: nothing found"
+    ],
+    [
+     "agent 2",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 2",
+     "looks: P1 4200"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 2",
+     "reports \"done\""
+    ],
+    [
+     "agent 1",
+     "reports \"unsure\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.1
+ },
+ {
+  "design": "guard",
+  "agents": 1,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 358,
+  "complete": true,
+  "broken": 1,
+  "outcomes": {
+   "all know it is done": 172,
+   "someone is unsure": 185,
+   "broken": 1
+  },
+  "first": {
+   "cost": 3,
+   "events": [
+    [
+     "agent 1",
+     "looks: nothing found"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: nothing found (out of date)"
+    ],
+    [
+     "agent 1",
+     "looks: nothing found (out of date)"
+    ],
+    [
+     "agent 1",
+     "looks: nothing found (out of date)"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 1",
+     "reports \"unsure\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.8
+ },
+ {
+  "design": "guard",
+  "agents": 2,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 48,
+  "complete": true,
+  "broken": 4,
+  "outcomes": {
+   "all know it is done": 36,
+   "someone is unsure": 8,
+   "broken": 4
+  },
+  "first": {
+   "cost": 1,
+   "events": [
+    [
+     "agent 1",
+     "looks: nothing found"
+    ],
+    [
+     "agent 1",
+     "is paused; agent 2 runs"
+    ],
+    [
+     "agent 2",
+     "looks: nothing found"
+    ],
+    [
+     "agent 2",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 2",
+     "looks: P1 4200"
+    ],
+    [
+     "agent 2",
+     "looks: P1 4200"
+    ],
+    [
+     "agent 2",
+     "looks: P1 4200"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "agent 2",
+     "reports \"done\""
+    ],
+    [
+     "agent 1",
+     "reports \"unsure\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.4
+ },
+ {
+  "design": "settle",
+  "agents": 1,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 653,
+  "complete": true,
+  "broken": 0,
+  "outcomes": {
+   "all know it is done": 588,
+   "someone is unsure": 65
+  },
+  "first": null,
+  "seconds": 0.5
+ },
+ {
+  "design": "settle",
+  "agents": 2,
+  "provider_honours_keys": true,
+  "person": false,
+  "limit": 3,
+  "schedules": 6506,
+  "complete": true,
+  "broken": 0,
+  "outcomes": {
+   "all know it is done": 6376,
+   "someone is unsure": 130
+  },
+  "first": null,
+  "seconds": 4.3
+ },
+ {
+  "design": "settle",
+  "agents": 2,
+  "provider_honours_keys": false,
+  "person": false,
+  "limit": 3,
+  "schedules": 7102,
+  "complete": true,
+  "broken": 0,
+  "outcomes": {
+   "all know it is done": 4616,
+   "someone is unsure": 2486
+  },
+  "first": null,
+  "seconds": 4.8
+ },
+ {
+  "design": "settle",
+  "agents": 1,
+  "provider_honours_keys": true,
+  "person": true,
+  "limit": 3,
+  "schedules": 34,
+  "complete": true,
+  "broken": 4,
+  "outcomes": {
+   "all know it is done": 30,
+   "broken": 4
+  },
+  "first": {
+   "cost": 1,
+   "events": [
+    [
+     "agent 1",
+     "looks: nothing found"
+    ],
+    [
+     "agent 1",
+     "is paused; person runs"
+    ],
+    [
+     "person",
+     "looks: nothing found"
+    ],
+    [
+     "person",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "pays 4200: ok"
+    ],
+    [
+     "agent 1",
+     "looks: P1 4200, P2 4200"
+    ],
+    [
+     "person",
+     "reports \"unsure\""
+    ],
+    [
+     "agent 1",
+     "reports \"unsure\""
+    ]
+   ],
+   "broken": "paid 2 times",
+   "outcome": "broken"
+  },
+  "seconds": 0.1
+ }
+]
