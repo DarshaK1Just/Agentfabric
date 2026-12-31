@@ -1,6 +1,6 @@
 # Observation and authority transaction architecture
 
-This is one measured correction alternative on `codex/agentfabric-storage-correction`, based on the clean `d901974` diagnostic checkpoint. The accepted release is unchanged. It keeps PostgreSQL synchronous durability and the original global control-plane lock.
+This is one measured correction alternative on `feat/storage-correction`, based on the clean `b450b6b` diagnostic checkpoint. The accepted release is unchanged. It keeps PostgreSQL synchronous durability and the original global control-plane lock.
 
 ## Ownership map
 

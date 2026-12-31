@@ -45,11 +45,11 @@ def main() -> int:
     revisions = {name: clean_head(repo) for name, repo in repos.items()}
     required = {
         "backend": [
-            "b239110b433051bafba026319ff5d03cb44edec9",  # M1
-            "d341f324a13eaa27d6ad7d914f9d61fe41eb8b25",  # M2
-            "f6a7654778e9fa27f4df4c15d774e8afa5094c31",  # M3
-            "a2cb0f6eb0c88c21ad6e52258643588d1343ba40",  # M4
-            "59a2c3f5c632678f14ade40f77ae0aedf4b26865",  # gaps
+            "658ad8f245c31e9d993f899838d0aadf0346f368",  # M1
+            "762957b796ba4bb7ecec1624d7b78d88cb7627e8",  # M2
+            "61c09537522e2f978b1d48b35c0dca5fe46e32b0",  # M3
+            "432c7eefea4c1f567d3ec32442287cbb8260c419",  # M4
+            "da262333a1cf11ae3f0106ff8087fadcf533e35f",  # gaps
         ],
         "go_runner": ["0d26eed8b58c5b6d949c8e00686e9576934dc3cd"],
     }

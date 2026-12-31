@@ -6,7 +6,7 @@
 critical/important findings identified by the independent agent review.
 
 **Tested source commit:** `730b9fe82e8cc0fa483f8c9f81620481549b02b9`.
-**Public base:** `0bc708199657ab91d065edc7ff058562e8e66ea3`.
+**Public base:** `401eb3adcf59d6a0eb7c145397ed280b29ab1b99`.
 
 The independent reviewer used a separate clean checkout and was not the runtime
 implementer or the acceptance-test author. The review found three real defects in

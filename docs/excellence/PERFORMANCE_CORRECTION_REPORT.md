@@ -1,6 +1,6 @@
 # PostgreSQL observation correction: measured partial improvement
 
-**Candidate source:** `5c8b9bd50543d70608d79fb3255993b2f5ab819c` (production correction introduced at `c5f51f4dd27ccdb000eca6820f2f7ba1c31e5533`). **Baseline source:** `d9019741a8adaebadbb75e0e0256a1cea7a6e830`. The accepted release `966d5982eee3f54533d857e4d5edd5a2f9e9579f` is unchanged. This is alternative 1 of at most 2; it is not a passing sustained release.
+**Candidate source:** `24218f486ca9fba8d4487ecd80de51d79ac52221` (production correction introduced at `c38d5d76c3db6d6eca57fbd9ba1c964d03f9d035`). **Baseline source:** `b450b6bde87eecf5fc86c282763c31a0c47afe93`. The accepted release `49f5c8726a1e6511e4fa61a2237b8936fa16ffac` is unchanged. This is alternative 1 of at most 2; it is not a passing sustained release.
 
 The correction keeps the exclusive global control-plane advisory lock and gives native OTLP transactions a shared barrier on the **same** key. It locks all touched traces and incident fingerprints in sorted order. An append-only receipt committed with each nonempty export supplies immediate connection `last_event_at` without rewriting one connection row per request; the status row changes only when entering `receiving`. Record serialization and hashes are computed before the transaction. PostgreSQL synchronous commit, fsync, WAL, evidence commitments and the per-request durable acknowledgement remain in place. `TRANSACTION_ARCHITECTURE.md` maps shared invariants and ordering.
 

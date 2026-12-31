@@ -250,7 +250,7 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--rate", type=float, default=20)
     parser.add_argument("--duration", type=float, default=120)
-    parser.add_argument("--backend", default="01d4d73ad4f033854ecf346dee699755fbdb8dc9 + research branch")
+    parser.add_argument("--backend", default="b5255b11adf089ab09fb617a815285e8f74ac5e8 + research branch")
     parser.add_argument("--database-url", default="", help="disposable PostgreSQL admin URL; creates and drops one private schema")
     parser.add_argument("--transport", choices=("testclient", "network"), default="testclient")
     parser.add_argument("--timeout", type=float, default=5.0)

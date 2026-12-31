@@ -1,4 +1,4 @@
-"""AF-H01 .. AF-H06 and the provider-authority part of AF-A03: each was first REPRODUCED as a defect against revision 0fb6b71
+"""AF-H01 .. AF-H06 and the provider-authority part of AF-A03: each was first REPRODUCED as a defect against revision 0b5244c
 (raw before/after observations are in docs/hypothesis-results.md), then corrected. These tests assert the corrected behaviour."""
 import hashlib
 import json

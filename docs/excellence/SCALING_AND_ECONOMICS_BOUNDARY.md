@@ -1,6 +1,6 @@
 # Scaling and economics boundary
 
-The historical 100K/40 physically durable run at backend `3ead4b1` was **unsuccessful**: 72 offers were unsent, eight requests timed out with uncertain outcomes, and 453,144 acknowledged spans were readback-verified. The final corrective runtime `966d598` adds a PostgreSQL checkout ping and has no sustained performance measurement. These figures are descriptive resource ratios from a failed run, not a capacity or cost guarantee.
+The historical 100K/40 physically durable run at backend `8278616` was **unsuccessful**: 72 offers were unsent, eight requests timed out with uncertain outcomes, and 453,144 acknowledged spans were readback-verified. The final corrective runtime `49f5c87` adds a PostgreSQL checkout ping and has no sustained performance measurement. These figures are descriptive resource ratios from a failed run, not a capacity or cost guarantee.
 
 | Historical observation | Computation | Limit |
 | --- | ---: | --- |

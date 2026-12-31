@@ -3,7 +3,7 @@
 ## Intent and evidence boundary
 
 Implement the first executable public backend for AgentFabric against the contracts
-in `docs/public/architecture.md`. Base revision: `0bc708199657ab91d065edc7ff058562e8e66ea3`.
+in `docs/public/architecture.md`. Base revision: `401eb3adcf59d6a0eb7c145397ed280b29ab1b99`.
 That revision contains eight documentation/image files and no runtime or tests.
 The separately described local prototype is unavailable here; this is original
 implementation, not a claimed repair or publication of that unseen code.

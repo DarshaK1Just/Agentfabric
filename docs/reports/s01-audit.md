@@ -1,7 +1,7 @@
 # AgentFabric backend audit and S01 delivery
 
 **Review date:** 28 November 2026.
-**Public base:** `0bc708199657ab91d065edc7ff058562e8e66ea3`.
+**Public base:** `401eb3adcf59d6a0eb7c145397ed280b29ab1b99`.
 **Scope:** Local backend prepared for publication; architecture-to-code audit and adversarial S01 validation.
 
 ## Executive finding

@@ -1,6 +1,6 @@
 # Independent acceptance handoff
 
-Review unmerged backend PR #22 and Studio PR #7 from the exact final heads in the checksummed `RELEASE_MANIFEST.json` of the latest `AgentFabric-Integrated-RC-<backend-short-sha>` package. The runtime backend accepted head is `3ead4b1c698b638bf7d1ebf57a3c0bc477b8b71d`; later backend commits contain only evaluation-harness and release evidence/package changes. Go Runner **assembly** is frozen at `ead77ac9f9a190a812c860cd714f5dbe8d41bc5e`, containing **runner source** `0d26eed8b58c5b6d949c8e00686e9576934dc3cd`; the binary SHA-256 is separately recorded in the manifest. Do not run the original acceptance kit against the unrelated port 8787 stack, a shared production account, or the frozen AgentFabric release.
+Review unmerged backend PR #22 and Studio PR #7 from the exact final heads in the checksummed `RELEASE_MANIFEST.json` of the latest `AgentFabric-Integrated-RC-<backend-short-sha>` package. The runtime backend accepted head is `827861699b3f8d0cf5db7ef6f1a8baa7c6637f6f`; later backend commits contain only evaluation-harness and release evidence/package changes. Go Runner **assembly** is frozen at `ead77ac9f9a190a812c860cd714f5dbe8d41bc5e`, containing **runner source** `0d26eed8b58c5b6d949c8e00686e9576934dc3cd`; the binary SHA-256 is separately recorded in the manifest. Do not run the original acceptance kit against the unrelated port 8787 stack, a shared production account, or the frozen AgentFabric release.
 
 ## Reproduce and challenge
 

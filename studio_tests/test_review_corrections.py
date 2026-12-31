@@ -1,4 +1,4 @@
-"""Source-level review corrections (each hypothesis was REPRODUCED against 369ef65 first; see docs/hypothesis-results.md):
+"""Source-level review corrections (each hypothesis was REPRODUCED against f1a893f first; see docs/hypothesis-results.md):
 shared-object deletion on rejection, cross-job completion, unbounded execution, runner-reported evidence presented as verified,
 and provider account identity taken from configuration."""
 import json

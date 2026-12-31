@@ -1,6 +1,6 @@
 # S01 implementation ledger
 
-Base: 0bc708199657ab91d065edc7ff058562e8e66ea3. Implementation branch: feat/s01-durable-local-runtime.
+Base: 401eb3adcf59d6a0eb7c145397ed280b29ab1b99. Implementation branch: feat/s01-durable-local-runtime.
 
 - Inventory verified: eight tracked docs/images; no public runtime or baseline test suite.
 - Separate local prototype path is not available in this workspace. No claim of repairing that revision.

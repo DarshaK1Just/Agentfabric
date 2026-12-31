@@ -1,6 +1,6 @@
 # Diagnostic instrumentation validation
 
-**Branch revision:** `99b7679bf882a834430f4ba936dbb577fae94b2f` at the focused validation smoke. This is not the accepted release revision and no sustained load was run.
+**Branch revision:** `f32fbaec1e4d0ac45982e49ae4a9701ac6e3e92f` at the focused validation smoke. This is not the accepted release revision and no sustained load was run.
 
 - Existing local reference-service driver tests plus the new resource-stop test: four tests passed. Six focused driver/diagnostic tests passed together in 9.249 seconds. A sent row carries a validated request ID and ordered scheduled, queue-entry, send and completion monotonic clocks. A pre-existing stop signal records planned but unoffered work without fabricating a request.
 - One local SQLite API test emitted four opt-in diagnostic rows with named OTLP decode, route and ingest stages; the corresponding native telemetry test passed.

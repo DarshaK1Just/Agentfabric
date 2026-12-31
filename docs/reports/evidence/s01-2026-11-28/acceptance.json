@@ -7,7 +7,7 @@
     "raw_timings.json": "8168c5ab38f906422cd7a168a671f200e517b63851e32e0ba4567da2f980ae0b",
     "source_manifest.txt": "470ab4dd31171ada7dbaad75feab7738f6a0e3e93d3797929c818e7a04c00281"
   },
-  "base_commit": "0bc708199657ab91d065edc7ff058562e8e66ea3",
+  "base_commit": "401eb3adcf59d6a0eb7c145397ed280b29ab1b99",
   "benchmark": {
     "command": "python -m benchmarks.local_runtime --output <new-local-directory> --repetitions 3 --runs 100 --warmup 10 --seed 1729",
     "filesystem": "ext4",

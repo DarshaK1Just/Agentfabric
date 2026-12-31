@@ -1,6 +1,6 @@
 # AgentFabric dedicated durable-storage qualification
 
-This package transfers the existing validated open-loop workload to an **authorized, disposable, dedicated Linux host**. It does not change AgentFabric code or durability. The accepted backend is `966d5982eee3f54533d857e4d5edd5a2f9e9579f`; PR #24's corrected runtime is `e8831edd23461fb40d3a862d8e7bf0c65c2042ba`. The failed shared-host trials and their hashes remain in `docs/excellence/FINAL_STORAGE_RECHECK_2026-12-07.md`. Do not run this package on the shared workstation, a production host or metered provider account.
+This package transfers the existing validated open-loop workload to an **authorized, disposable, dedicated Linux host**. It does not change AgentFabric code or durability. The accepted backend is `49f5c8726a1e6511e4fa61a2237b8936fa16ffac`; PR #24's corrected runtime is `09fb57f3babe000f2ee76dd37666da6d9a48350a`. The failed shared-host trials and their hashes remain in `docs/excellence/FINAL_STORAGE_RECHECK_2026-12-07.md`. Do not run this package on the shared workstation, a production host or metered provider account.
 
 ## Host and isolation contract
 
@@ -17,7 +17,7 @@ This package transfers the existing validated open-loop workload to an **authori
 ## Prepare the dedicated host
 
 1. Install Python 3.11+, PostgreSQL 16.15, Git and a task-owned PostgreSQL service/container on the dedicated physical mount. No production service may share the mount or device. Install benchmark, Studio, PostgreSQL and secrets dependencies from the repository lock files in one virtual environment.
-2. Obtain both exact commits in **separate clean checkouts**. For example, after cloning the repository once, use `git worktree add --detach /srv/af-baseline 966d5982eee3f54533d857e4d5edd5a2f9e9579f` and `git worktree add --detach /srv/af-candidate e8831edd23461fb40d3a862d8e7bf0c65c2042ba`. The runner rejects any other HEAD or dirty checkout.
+2. Obtain both exact commits in **separate clean checkouts**. For example, after cloning the repository once, use `git worktree add --detach /srv/af-baseline 49f5c8726a1e6511e4fa61a2237b8936fa16ffac` and `git worktree add --detach /srv/af-candidate 09fb57f3babe000f2ee76dd37666da6d9a48350a`. The runner rejects any other HEAD or dirty checkout.
 3. Transfer the existing native OTLP corpus. Its required SHA-256 is `224a9b919149761b042ceaf76a1536beed269edb6f9922bd0671831758f70f33`. Do not regenerate it. Place the PostgreSQL `CREATE DATABASE` URL in a task-owned mode-0600 file outside the portable evidence archive. Do not put credentials in command arguments or output.
 4. Confirm the PostgreSQL data directory and WAL physically reside on the declared mount, the 2-vCPU/2-GiB database limit is applied, durability settings are on, free disk is at least 100 GiB, and no competing host workloads are active. Create the task-owned evidence parent directory and record a 60-second idle disk/CPU/pressure baseline before load with `idle_baseline.py`. This operator check is required because a URL alone cannot prove where a container stores its WAL.
 

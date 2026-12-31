@@ -2,7 +2,7 @@
 
 ## Scope and source
 
-This branch starts at accepted corrective backend `966d5982eee3f54533d857e4d5edd5a2f9e9579f`. The instrumentation is opt-in and does not change persistence, durability, locking, authorization, rate limits or queue size. A diagnostic result must record this branch's exact commit and dirty state. It does not replace the sealed failed 100K/40 result or the historical 18.8× M2 comparison.
+This branch starts at accepted corrective backend `49f5c8726a1e6511e4fa61a2237b8936fa16ffac`. The instrumentation is opt-in and does not change persistence, durability, locking, authorization, rate limits or queue size. A diagnostic result must record this branch's exact commit and dirty state. It does not replace the sealed failed 100K/40 result or the historical 18.8× M2 comparison.
 
 ## Clock and request join
 

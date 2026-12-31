@@ -1,6 +1,6 @@
-# Codex integration handoff — backend `dev/phase-h-review` (stacked on PR #12 `369ef65`)
+# Codex integration handoff — backend `dev/phase-h-review` (stacked on PR #12 `f1a893f`)
 
-Base: PR #11 `737054cd8b8b9d28a76acb750b6bc5abfec9036b`. This branch adds the authoritative external-runner protocol. Python is the
+Base: PR #11 `49a456e152101e1cb0bcf3a5cfae8c3d51c830fe`. This branch adds the authoritative external-runner protocol. Python is the
 ONLY state machine; a runner is a client. **Never retry ambiguous Go work in Python, and never fall back to Python after an uncertain
 Go dispatch** — resolve it (below) or leave it unresolved.
 

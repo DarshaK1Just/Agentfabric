@@ -32,7 +32,7 @@
 
 **Files:** `agentfabric/studio/telemetry.py`, `.github/workflows/studio.yml`, `docs/product-convergence/INTEGRATION_STATUS.md`.
 
-**Interfaces:** Consume M1 `b239110`, M2 `d341f32`, stacked M3 `f6a7654`, M4 `a2cb0f6`, evidence gaps `59a2c3f`; produce one schema-23 backend revision.
+**Interfaces:** Consume M1 `658ad8f`, M2 `762957b`, stacked M3 `61c0953`, M4 `432c7ee`, evidence gaps `da26233`; produce one schema-23 backend revision.
 
 - [ ] Merge M2 into `codex/product-convergence-rc` from the #21 head and inspect every conflict.
 - [ ] Run focused native telemetry, connector, intelligence, evidence-gap and migration suites on SQLite and disposable PostgreSQL.

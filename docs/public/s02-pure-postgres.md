@@ -1,6 +1,6 @@
 # Named pure runs on PostgreSQL
 
-This local candidate extends public S01 commit `cd22eaa6f5375e8454cf485668410a16c3b545f0`.
+This local candidate extends public S01 commit `8f3001e04cb13108e4e303482ef3cfbfff0011ae`.
 Use a fresh disposable database with schema-creation permission and Python 3.11+
 with psycopg 3 available. The integration run used psycopg 3.3.9 and PostgreSQL
 17.12 on loopback. Ordinary SQLite execution still needs only the standard library.

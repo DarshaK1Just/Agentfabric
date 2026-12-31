@@ -1,10 +1,10 @@
 # AF-H01 .. AF-H06 — reproduced first, then corrected
 
-Each hypothesis was reproduced as a defect on candidate `0fb6b71` BEFORE any change (observations below are the raw printed
+Each hypothesis was reproduced as a defect on candidate `0b5244c` BEFORE any change (observations below are the raw printed
 output of the temporary reproduction tests, kept at the time in `/tmp`). The permanent tests are in
 `studio_tests/test_hypotheses.py` and run on SQLite and PostgreSQL.
 
-| ID | Before (0fb6b71, observed) | After |
+| ID | Before (0b5244c, observed) | After |
 |---|---|---|
 | H01 authorization binding | `H01 cross-job/provider accepted: dispatch` — an authorization requested for job 1 (and no provider) dispatched for job B against another provider | authorization must name its job (`execution_ref`) and provider; mismatch/unbound => `authorization_mismatch` / `authorization_not_bound`; policy digest, rule and requester recorded per attempt; double redemption under concurrency admits exactly one |
 | H02 reconciliation | `H02 not_applied accepted with in-flight request: not_applied`; `H02 provider effects: 2` (a duplicate) | `not_applied` needs the dispatching attempt's lease gone AND a quiescence window (`AGENTFABRIC_DISPATCH_QUIESCENCE_SECONDS`, default 300) AND no contradicting provider record; absence from a provider that cannot conclude it is `operator_attested`, never `provider_verified` |
@@ -29,7 +29,7 @@ objects can be bound to the request with `authority` bindings, and suites requir
 `require_object_authority` is explicitly false.
 
 
-## Final source-level review (against 369ef65)
+## Final source-level review (against f1a893f)
 Reproduced BEFORE the fix (raw observations): `H1 B register: 422 artifact_corrupt` then `H1 object still in store (A's artifact): False` (a
 rejection for a wrong MANIFEST deleted the content-addressed object another execution had registered); `H3 job2 token completes job1's
 attempt: 200 succeeded`. Confirmed by reading the source: the Stripe `account_id` was operator-supplied metadata never checked with the provider;

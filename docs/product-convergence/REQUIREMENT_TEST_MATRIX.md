@@ -1,6 +1,6 @@
 # Requirement to evidence matrix
 
-Evidence is revision-bound to accepted backend PR #22 `3ead4b1` plus harness/report-only commits, and accepted Studio PR #7 `834bdc4` plus release-pin and mobile wrapping commits. See `FINAL_V1_QUALIFICATION.md` and the final package manifest for exact heads. A test written by the implementer is not independent acceptance.
+Evidence is revision-bound to accepted backend PR #22 `8278616` plus harness/report-only commits, and accepted Studio PR #7 `834bdc4` plus release-pin and mobile wrapping commits. See `FINAL_V1_QUALIFICATION.md` and the final package manifest for exact heads. A test written by the implementer is not independent acceptance.
 
 | Requirement | Direct check | Status |
 | --- | --- | --- |

@@ -42,7 +42,7 @@ There is no operator release, automatic retry or production effect adapter.
 
 Stop all old clients before enabling this slice. Earlier worker versions do
 not understand the new eligibility markers. Apply the following once to a
-database provisioned by `0367dbce45e9ef7fd3860ebf78e5a8fd44414b2b`.
+database provisioned by `265be0164bdee5a26f04803e434ac8d89c76aefb`.
 That revision admitted only pure definitions, so both defaults are correct for
 all existing runs. Initialization of a fresh database creates both fields.
 

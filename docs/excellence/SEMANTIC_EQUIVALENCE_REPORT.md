@@ -1,6 +1,6 @@
 # Native observation semantic-equivalence evidence
 
-Candidate `5c8b9bd50543d70608d79fb3255993b2f5ab819c`; accepted release unchanged. This is implementer verification, not independent acceptance.
+Candidate `24218f486ca9fba8d4487ecd80de51d79ac52221`; accepted release unchanged. This is implementer verification, not independent acceptance.
 
 | Invariant | Result and exact check |
 | --- | --- |

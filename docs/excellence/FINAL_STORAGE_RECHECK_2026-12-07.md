@@ -1,6 +1,6 @@
 # Durable-storage recheck: short gate failed; stop
 
-The founder reported more than 28 GB free and instructed continuation. Candidate production code remained `e8831edd23461fb40d3a862d8e7bf0c65c2042ba` (PR #24, migration 24), with a clean worktree. The accepted backend, Studio and Go release identities remain unchanged. This report extends the earlier `FINAL_DURABLE_STORAGE_DECISION_2026-12-07.md`; it does not erase that preflight or either historical failed 100K campaign.
+The founder reported more than 28 GB free and instructed continuation. Candidate production code remained `09fb57f3babe000f2ee76dd37666da6d9a48350a` (PR #24, migration 24), with a clean worktree. The accepted backend, Studio and Go release identities remain unchanged. This report extends the earlier `FINAL_DURABLE_STORAGE_DECISION_2026-12-07.md`; it does not erase that preflight or either historical failed 100K campaign.
 
 ## Environment and independent storage probe
 

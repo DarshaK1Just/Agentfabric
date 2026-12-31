@@ -6,7 +6,7 @@ revision to build against. Do not build screens against anything not listed as *
 
 | Layer | Branch | Stability |
 |---|---|---|
-| M1 native telemetry (frozen, accepted as Codex M2 baseline) `b239110b433051bafba026319ff5d03cb44edec9` | `claude/m1-native-correctness` (PR #17) | **stable** |
+| M1 native telemetry (frozen, accepted as Codex M2 baseline) `658ad8f245c31e9d993f899838d0aadf0346f368` | `claude/m1-native-correctness` (PR #17) | **stable** |
 | M3 connectors (with authority lifecycle and durable evidence) | `claude/m3-connectors` (PR #19) | provisional |
 | M4 intelligence (projection ownership, bindings, change impact) | `claude/m4-intelligence` (PR #20) | provisional |
 | Evidence gaps and verification planning | `claude/m4-evidence-gaps` (stacked on M4) | provisional |
@@ -28,7 +28,7 @@ only on these unmerged branches and have never been applied outside tests; 21 wa
 `GET .../verification-plans/{id}`, `POST .../verification-plans/{id}/steps/{step}/{approve|execute}`, `GET .../changes`, `GET .../optimization`,
 `GET|POST|DELETE .../bindings`. See `intelligence.md`, `evidence-gap-verification-planning.md`.
 
-## Breaking differences from the first M3/M4 checkpoints (`4ce9603`, `4d8ac83`)
+## Breaking differences from the first M3/M4 checkpoints (`7119380`, `1240d44`)
 1. **Reads no longer project.** `graph`, `changes` and `optimization` return the model as it is plus `projection.{complete, traces_remaining}`;
    an operator calls `POST /v1/intelligence/project` (repeat while `complete` is false). Show staleness; never imply the model is current.
 2. **Assurance takes `binding`, not `provider/object/id_attribute`**, and never reads a provider. Without a binding: `independent_outcome:
@@ -63,5 +63,5 @@ only on these unmerged branches and have never been applied outside tests; 21 wa
 
 ## Verification state
 CI is green on the heads below (core, Studio on SQLite and on PostgreSQL 16, OpenAPI contract current, image build). The host has not been used. Not
-yet done: the development-split evaluation, any held-out test, independent acceptance. Code verified at: M3 `f6a7654`, M4 `a2cb0f6`, evidence gaps
-`5db980d` (the end-to-end demonstration also passes there); later commits are documentation only and the pull request head is authoritative.
+yet done: the development-split evaluation, any held-out test, independent acceptance. Code verified at: M3 `61c0953`, M4 `432c7ee`, evidence gaps
+`f441f8f` (the end-to-end demonstration also passes there); later commits are documentation only and the pull request head is authoritative.

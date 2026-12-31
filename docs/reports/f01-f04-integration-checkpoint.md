@@ -1,10 +1,10 @@
 # Studio integration checkpoint
 
-Frontend reviewed revision: `77427441d70c9b71341008d6849a3c41e1ec24be` (GitHub main). Backend base: `c4358bf4fd94d63686b4450bde67589f74c4ffc8` (S07 preview). This is a partial self-review, not independent acceptance.
+Frontend reviewed revision: `77427441d70c9b71341008d6849a3c41e1ec24be` (GitHub main). Backend base: `ffb177e42e7b839abc5c90acb3a7a74696e76094` (S07 preview). This is a partial self-review, not independent acceptance.
 
 ## Findings
 
-- Backend main `0bc708199657ab91d065edc7ff058562e8e66ea3` has documentation only; the S01 PR is open. The named S02 distributed-runtime branch points at the S01 SHA `cd22eaa6f5375e8454cf485668410a16c3b545f0`. Other S02 review branches have distinct code. The S03-S07 branches are previews; neither their names nor test counts establish readiness. S08 was not found in the enumerated remote branches.
+- Backend main `401eb3adcf59d6a0eb7c145397ed280b29ab1b99` has documentation only; the S01 PR is open. The named S02 distributed-runtime branch points at the S01 SHA `8f3001e04cb13108e4e303482ef3cfbfff0011ae`. Other S02 review branches have distinct code. The S03-S07 branches are previews; neither their names nor test counts establish readiness. S08 was not found in the enumerated remote branches.
 - S07 adds a one-shot local operator protocol around the S01 store, read-only and lock-aware. Inspect uses checkpoint replay and replay rebuilds the full journal. Its result contains status, sequence, aggregate step-status counts and cancellation; it does not contain individual step details, run discovery, workflow submission, production authentication or external receipts. The bridge does not add these capabilities.
 - Studio contains five primary destinations and an in-browser synthetic adapter. Its S07 snapshots are manually imported and unverified. The Context module has an HMR identity-preservation mechanism; the prior failure and correction have not been independently reproduced in a running browser. Local persisted-run validation is shallow and warrants adversarial testing. The frontend has not been fully audited or changed.
 - The demo's provider is a separate local SQLite fake; it is not an external connector. Native demo observed a single provider call and effect after SIGKILL recovery and zero adapter calls on replay.
