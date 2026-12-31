@@ -1,0 +1,109 @@
+# PostgreSQL and Kafka for a demo cluster. In production, use managed ones: this PostgreSQL has a single copy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: settled
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: settled}
+spec:
+  clusterIP: None
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres, namespace: settled}
+spec:
+  serviceName: postgres
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 70, runAsGroup: 70, fsGroup: 70, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          args: ["-c", "max_connections=300", "-c", "shared_buffers=512MB", "-c", "max_wal_size=2GB"]
+          env:
+            - {name: PGDATA, value: /data/pg}
+            - {name: POSTGRES_DB, value: settled}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: settled, key: db-password}}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}
+            periodSeconds: 2
+          resources: {requests: {cpu: 500m, memory: 768Mi}, limits: {memory: 2Gi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}, {name: shm, mountPath: /dev/shm}]
+      volumes: [{name: shm, emptyDir: {medium: Memory, sizeLimit: 256Mi}}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kafka, namespace: settled}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true   # brokers must find each other before any of them is ready
+  selector: {app: kafka}
+  ports: [{name: clients, port: 9092}, {name: controller, port: 9093}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: kafka, namespace: settled}
+spec:
+  serviceName: kafka
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: kafka}}
+  template:
+    metadata: {labels: {app: kafka}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false     # otherwise Kubernetes sets KAFKA_PORT, which Kafka reads as a setting
+      terminationGracePeriodSeconds: 60
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: kafka}}}
+      containers:
+        - name: kafka
+          image: apache/kafka:4.1.1
+          command: [bash, -c]
+          args:
+            - |
+              export KAFKA_NODE_ID=${HOSTNAME##*-}
+              export KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://$HOSTNAME.kafka.settled.svc.cluster.local:9092
+              exec /etc/kafka/docker/run
+          env:
+            - {name: CLUSTER_ID, value: c2V0dGxlZC1kZW1vLWs4cw}
+            - {name: KAFKA_HEAP_OPTS, value: -Xms512m -Xmx512m}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "0@kafka-0.kafka.settled.svc.cluster.local:9093,1@kafka-1.kafka.settled.svc.cluster.local:9093,2@kafka-2.kafka.settled.svc.cluster.local:9093"}
+            - {name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false"}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "2"}
+            - {name: KAFKA_LOG_DIRS, value: /data/kafka}
+          ports: [{containerPort: 9092}, {containerPort: 9093}]
+          readinessProbe: {tcpSocket: {port: 9092}, periodSeconds: 3}
+          resources: {requests: {cpu: 300m, memory: 900Mi}, limits: {memory: 1200Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: kafka, namespace: settled}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: kafka}}}

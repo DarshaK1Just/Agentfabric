@@ -1,0 +1,115 @@
+apiVersion: v1
+kind: Service
+metadata: {name: api, namespace: settled}
+spec:
+  selector: {app: api}
+  ports: [{port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: settled}
+spec:
+  replicas: 3
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api, uses-data: "yes"}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: api}}}
+      containers:
+        - name: api
+          image: settled:dev
+          # After being told to stop, it answers for 5 more seconds while Kubernetes stops sending it callers.
+          args: [api, -kafka=kafka:9092, -db-connections=8, -drain-notice=5s]
+          env:
+            - name: SETTLED_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: settled, key: database-url}}
+            - name: SETTLED_TOKEN
+              valueFrom: {secretKeyRef: {name: settled, key: token}}
+          ports: [{containerPort: 8080}, {name: ops, containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 3, timeoutSeconds: 3}
+          livenessProbe: {httpGet: {path: /livez, port: ops}, periodSeconds: 10, failureThreshold: 6}
+          resources: {requests: {cpu: 300m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: api, namespace: settled}
+spec: {minAvailable: 2, selector: {matchLabels: {app: api}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: settled}
+spec:
+  # No replica count: KEDA owns it.
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker, uses-data: "yes"}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60   # enough to finish payments in progress
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: settled:dev
+          args: [worker, -kafka=kafka:9092, -db-connections=8, "-provider=http://provider:8080", -provider-honours-keys]
+          env:
+            - name: SETTLED_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: settled, key: database-url}}
+          ports: [{name: ops, containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 3, timeoutSeconds: 3}
+          livenessProbe: {httpGet: {path: /livez, port: ops}, periodSeconds: 10, failureThreshold: 6}
+          resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+# Workers wait on the provider and the disk, not the processor, so CPU would be the wrong signal. The queue length is the right one.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: worker, namespace: settled}
+spec:
+  scaleTargetRef: {name: worker}
+  minReplicaCount: 1
+  maxReplicaCount: 8      # never above the 24 partitions
+  pollingInterval: 5
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Pods, value: 4, periodSeconds: 10}]}
+        scaleDown: {stabilizationWindowSeconds: 60, policies: [{type: Pods, value: 2, periodSeconds: 15}]}
+  triggers:
+    - type: kafka
+      metadata: {bootstrapServers: "kafka.settled.svc.cluster.local:9092", consumerGroup: settle-workers, topic: settle.requests, lagThreshold: "3000", offsetResetPolicy: earliest}
+---
+# Nothing may be reached unless a rule below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: closed, namespace: settled}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api, namespace: settled}
+spec:
+  podSelector: {matchLabels: {app: api}}
+  ingress: [{ports: [{port: 8080}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres, namespace: settled}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  ingress: [{from: [{podSelector: {matchLabels: {uses-data: "yes"}}}], ports: [{port: 5432}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: kafka, namespace: settled}
+spec:
+  podSelector: {matchLabels: {app: kafka}}
+  ingress:
+    - from: [{podSelector: {matchLabels: {uses-data: "yes"}}}, {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}}}]
+      ports: [{port: 9092}]
+    - from: [{podSelector: {matchLabels: {app: kafka}}}]

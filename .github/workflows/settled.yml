@@ -1,0 +1,74 @@
+name: Settle at scale
+
+on:
+  push:
+    paths: ["settled/**", ".github/workflows/settled.yml"]
+  pull_request:
+    paths: ["settled/**", ".github/workflows/settled.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d # postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+      kafka:
+        image: apache/kafka@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40 # apache/kafka:4.1.1
+        ports: ["9092:9092"]
+    env:
+      SETTLED_REQUIRE_FULL: "1"
+      SETTLED_TEST_DATABASE_URL: postgres://postgres:ci-only-password@127.0.0.1:5432/postgres
+      SETTLED_TEST_KAFKA: 127.0.0.1:9092
+    defaults:
+      run:
+        working-directory: settled
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: settled/go.mod
+          cache-dependency-path: settled/go.sum
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go mod verify
+      - run: go test -race -count=1 ./...
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CPUS: "4"
+      MEMORY: 12g
+      RATE: "300"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: settled/go.mod
+          cache: false
+      - name: Install kind
+        run: go install sigs.k8s.io/kind@v0.33.0 && echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: settled/deploy/demo.sh up
+      - name: Kill workers, a broker, the API and PostgreSQL while the provider ignores keys
+        run: KEYS=ignored FOR=45s settled/deploy/demo.sh chaos
+      - name: A wrong setup must be caught
+        run: |
+          if KEYS=lied FOR=15s settled/deploy/demo.sh load > lied.log 2>&1; then echo "the check missed it"; exit 1; fi
+          cat lied.log
+          grep -Eq '"paid_twice":[1-9]' lied.log
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          docker exec settled-control-plane kubectl get pods -A
+          docker exec settled-control-plane kubectl -n settled get events --sort-by=.lastTimestamp | tail -40

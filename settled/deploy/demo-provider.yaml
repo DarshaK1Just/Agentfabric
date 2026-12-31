@@ -1,0 +1,31 @@
+# A pretend payment provider that loses replies on purpose and keeps the true ledger. For the demo only.
+apiVersion: v1
+kind: Service
+metadata: {name: provider, namespace: settled}
+spec:
+  selector: {app: provider}
+  ports: [{port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: provider, namespace: settled}
+spec:
+  selector: {matchLabels: {app: provider}}
+  template:
+    metadata: {labels: {app: provider}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: provider
+          image: settled:dev
+          args: [fake-provider, -latency=20ms, -lose=0.02, -fail=0.02]
+          resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: provider, namespace: settled}
+spec:
+  podSelector: {matchLabels: {app: provider}}
+  ingress: [{from: [{podSelector: {matchLabels: {app: worker}}}, {podSelector: {matchLabels: {app: load}}}], ports: [{port: 8080}]}]

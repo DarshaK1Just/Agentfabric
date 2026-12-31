@@ -11,3 +11,4 @@ dist/
 *.db-wal
 .superpowers/
 artifacts/local/
+settled/deploy/.kubeconfig

@@ -1,0 +1,19 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate, namespace: settled}
+spec:
+  backoffLimit: 10
+  template:
+    metadata: {labels: {app: migrate, uses-data: "yes"}}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: migrate
+          image: settled:dev
+          args: [migrate, -kafka=kafka:9092, -replicas=3, -partitions=24]
+          env:
+            - name: SETTLED_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: settled, key: database-url}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
