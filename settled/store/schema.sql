@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS debts(
+    key text PRIMARY KEY,
+    namespace text NOT NULL,
+    debt text NOT NULL,
+    terms text NOT NULL,
+    state text NOT NULL CHECK (state IN ('sending','settled','refused','unsure','cancelled')),
+    attempt integer NOT NULL,
+    first_sent_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    proof text,
+    record text,
+    resolved_by text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((state = 'sending') = (lease_until IS NOT NULL)));
+CREATE INDEX IF NOT EXISTS debts_overdue ON debts(lease_until) WHERE state = 'sending';
+CREATE TABLE IF NOT EXISTS conflicts(
+    key text NOT NULL REFERENCES debts(key),
+    terms text NOT NULL,
+    seen_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (key, terms));
