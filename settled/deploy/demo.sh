@@ -2,14 +2,14 @@
 # Runs the whole system on a local Kubernetes cluster (needs Docker and kind) and tries to make it pay twice.
 #   demo.sh up      build and start everything
 #   demo.sh load    ask for debts at a steady pace, then check every answer against the provider's ledger
-#   demo.sh chaos   the same, while killing workers, a Kafka broker, an API copy and PostgreSQL
+#   demo.sh chaos   the same, while killing workers, a Kafka broker, an API copy, Redis and both databases
 #   demo.sh down    delete the cluster
 # KEYS=honoured (default), ignored: the provider pays again for a repeated key, or lied: it ignores keys but the workers were told
 # it honours them. "lied" must fail; it shows that the check can.
 set -euo pipefail
 cd "$(dirname "$0")"
 export KUBECONFIG=$PWD/.kubeconfig       # leaves your own kubectl settings alone
-RATE=${RATE:-5000} FOR=${FOR:-30s} KEYS=${KEYS:-honoured} CPUS=${CPUS:-10} MEMORY=${MEMORY:-14g}
+RATE=${RATE:-5000} BATCH=${BATCH:-1} REPEATS=${REPEATS:-0.2} FOR=${FOR:-30s} KEYS=${KEYS:-honoured} CPUS=${CPUS:-10} MEMORY=${MEMORY:-14g}
 KEDA=https://github.com/kedacore/keda/releases/download/v2.21.2/keda-2.21.2.yaml
 k() { docker exec -i settled-control-plane kubectl "$@"; }
 
@@ -17,7 +17,7 @@ up() {
   docker build -q -t settled:dev ..
   kind get clusters 2>/dev/null | grep -qx settled || kind create cluster --config kind.yaml --image kindest/node:v1.36.1 --wait 90s
   docker update --cpus "$CPUS" --memory "$MEMORY" --memory-swap "$MEMORY" settled-control-plane >/dev/null
-  for image in settled:dev apache/kafka:4.1.1 postgres:16-alpine; do
+  for image in settled:dev apache/kafka:4.1.1 postgres:16-alpine redis:8.10.0; do
     docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image"
     docker save "$image" | docker exec -i settled-control-plane ctr -n k8s.io images import - >/dev/null
   done
@@ -28,7 +28,7 @@ up() {
     password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n') token=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
     k apply -f - >/dev/null <<EOF
 {"apiVersion":"v1","kind":"Secret","metadata":{"name":"settled","namespace":"settled"},"stringData":{"db-password":"$password","token":"$token",
-"database-url":"postgres://postgres:$password@postgres.settled.svc.cluster.local:5432/settled"}}
+"database-url":"postgres://postgres:$password@postgres-0.postgres.settled.svc.cluster.local:5432/settled postgres://postgres:$password@postgres-1.postgres.settled.svc.cluster.local:5432/settled"}}
 EOF
   fi
   k -n settled rollout status statefulset/postgres statefulset/kafka --timeout=180s
@@ -37,8 +37,10 @@ EOF
   k -n settled wait --for=condition=complete job/migrate --timeout=120s
   k apply -f - < demo-provider.yaml
   k -n keda rollout status deployment --timeout=180s
+  local rebuilt; rebuilt=$(k -n settled get deployment api -o name 2>/dev/null || true)
   until k apply -f - < app.yaml; do sleep 3; done      # KEDA's own checks can take a moment to start
-  k -n settled rollout restart deployment >/dev/null   # pick up a rebuilt image
+  # Pick up a rebuilt image. On a new cluster this would only start everything twice, which a small machine has no room for.
+  [ -z "$rebuilt" ] || k -n settled rollout restart deployment api worker provider >/dev/null
   k -n settled rollout status deployment --timeout=120s
 }
 
@@ -69,7 +71,7 @@ spec:
       containers:
         - name: load
           image: settled:dev
-          args: [load, "-api=http://api:8080", "-provider=http://provider:8080", -rate=$RATE, -for=$FOR, -drain=150s, -tries=8]
+          args: [load, "-api=http://api:8080", "-provider=http://provider:8080", -rate=$RATE, -batch=$BATCH, -repeats=$REPEATS, -for=$FOR, -drain=150s, -tries=8]
           env: [{name: SETTLED_TOKEN, valueFrom: {secretKeyRef: {name: settled, key: token}}}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 EOF
@@ -88,10 +90,10 @@ one_of() { k -n settled get pods -l app="$1" --field-selector=status.phase=Runni
 struck=""
 strike() { # a worker every round for the first 40 seconds, and each of the others once
   [ "$1" -lt 40 ] && kill_pod "$(one_of worker)"
-  for hit in 8:kafka-1 16:api 24:postgres-0; do
+  for hit in 8:kafka-1 12:redis 16:api 24:postgres-0 32:postgres-1; do
     [ "$1" -ge "${hit%%:*}" ] && [[ $struck != *$hit* ]] || continue
     struck+=" $hit"
-    case $hit in *api) kill_pod "$(one_of api)" ;; *) kill_pod "${hit#*:}" ;; esac
+    case $hit in *api|*redis) kill_pod "$(one_of "${hit#*:}")" ;; *) kill_pod "${hit#*:}" ;; esac
   done
 }
 

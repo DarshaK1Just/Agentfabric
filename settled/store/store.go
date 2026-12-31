@@ -4,8 +4,11 @@ package store
 import (
 	"context"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -27,15 +30,23 @@ const (
 	Cancelled = "cancelled"
 )
 
-var ErrUnknown = errors.New("no such open debt")
+var (
+	ErrUnknown   = errors.New("no such open debt")
+	ErrWrongCell = errors.New("wrong database")
+)
 
-type Store struct{ db *pgxpool.Pool }
+// Store is one database: one cell of the system, holding a fixed share of all debts.
+type Store struct {
+	db            *pgxpool.Pool
+	number, total int
+}
 
 // Job is permission to send one debt once.
 type Job struct {
 	Key, Namespace, Debt string
 	Terms                json.RawMessage
 	Attempt              int
+	Until                time.Time // sending later than this is not allowed
 }
 
 type Row struct {
@@ -47,7 +58,7 @@ type Row struct {
 	Proof     string          `json:"proof,omitempty"`
 	Record    json.RawMessage `json:"record,omitempty"`
 	Attempt   int             `json:"attempts"`
-	Conflicts int             `json:"conflicting_requests"`
+	Conflicts *int            `json:"conflicting_requests,omitempty"` // left out when answered from the cache
 }
 
 // Result is what one attempt learned.
@@ -64,11 +75,16 @@ func Open(ctx context.Context, dsn string, conns int32) (*Store, error) {
 		return nil, errors.New("the database address is not valid") // never echo it: it holds the password
 	}
 	cfg.MaxConns = conns
+	// PostgreSQL keeps the plan it made while the table was nearly empty, which is to read all of it. Every query here finds debts
+	// by an index, so that plan is never right.
+	for _, plan := range []string{"enable_seqscan", "enable_hashjoin", "enable_mergejoin"} {
+		cfg.ConnConfig.RuntimeParams[plan] = "off"
+	}
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db}, nil
+	return &Store{db, 0, 1}, nil
 }
 
 func (s *Store) Close()                         { s.db.Close() }
@@ -80,9 +96,36 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7355608)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema)
-		return err
+		if _, err := tx.Exec(ctx, schema); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO cell(number,of_total) VALUES ($1,$2) ON CONFLICT DO NOTHING", s.number, s.total); err != nil {
+			return err
+		}
+		return s.check(ctx, tx)
 	})
+}
+
+// check refuses a database that was set up as another cell, or for another number of cells.
+func (s *Store) check(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) error {
+	var number, total int
+	if err := q.QueryRow(ctx, "SELECT number,of_total FROM cell").Scan(&number, &total); err != nil {
+		return err
+	}
+	if number != s.number || total != s.total {
+		return fmt.Errorf("%w: it is cell %d of %d, but was opened as cell %d of %d", ErrWrongCell, number, total, s.number, s.total)
+	}
+	return nil
+}
+
+func raw(keys []string) [][]byte {
+	out := make([][]byte, len(keys))
+	for i, k := range keys {
+		out[i], _ = hex.DecodeString(k) // keys only ever come from debt.Key
+	}
+	return out
 }
 
 // Claim records the debts and returns a Job for each one nobody has claimed before. The unique key makes that decision, so
@@ -103,12 +146,13 @@ func (s *Store) Claim(ctx context.Context, reqs []debt.Request, lease time.Durat
 		ns[i], names[i], terms[i] = first[k].Namespace, first[k].Debt, string(first[k].Terms)
 	}
 	var jobs []Job
+	until := time.Now().Round(0).Add(lease) // read before the database reads its clock, so ours ends first
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		jobs = jobs[:0]
 		rows, err := tx.Query(ctx, `INSERT INTO debts(key,namespace,debt,terms,state,attempt,first_sent_at,lease_until)
 			SELECT k,n,d,t,'sending',1,now(),now()+$5::interval
-			FROM unnest($1::text[],$2::text[],$3::text[],$4::text[]) WITH ORDINALITY u(k,n,d,t,i) ORDER BY i
-			ON CONFLICT (key) DO NOTHING RETURNING key`, keys, ns, names, terms, lease)
+			FROM unnest($1::bytea[],$2::text[],$3::text[],$4::text[]) WITH ORDINALITY u(k,n,d,t,i) ORDER BY i
+			ON CONFLICT (key) DO NOTHING RETURNING encode(key,'hex')`, raw(keys), ns, names, terms, lease)
 		if err != nil {
 			return err
 		}
@@ -118,7 +162,7 @@ func (s *Store) Claim(ctx context.Context, reqs []debt.Request, lease time.Durat
 		}
 		for _, k := range mine {
 			r := first[k]
-			jobs = append(jobs, Job{k, r.Namespace, r.Debt, r.Terms, 1})
+			jobs = append(jobs, Job{k, r.Namespace, r.Debt, r.Terms, 1, until})
 		}
 		if len(mine) == len(reqs) {
 			return nil
@@ -127,17 +171,18 @@ func (s *Store) Claim(ctx context.Context, reqs []debt.Request, lease time.Durat
 		for i, r := range reqs {
 			rk[i], rt[i] = r.Key(), string(r.Terms)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO conflicts(key,terms) SELECT DISTINCT u.k,u.t FROM unnest($1::text[],$2::text[]) u(k,t)
-			JOIN debts d ON d.key=u.k WHERE d.terms<>u.t ORDER BY 1,2 ON CONFLICT DO NOTHING`, rk, rt)
+		_, err = tx.Exec(ctx, `INSERT INTO conflicts(key,terms) SELECT DISTINCT u.k,u.t FROM unnest($1::bytea[],$2::text[]) u(k,t)
+			JOIN debts d ON d.key=u.k WHERE d.terms<>u.t ORDER BY 1,2 ON CONFLICT DO NOTHING`, raw(rk), rt)
 		return err
 	})
 	return jobs, err
 }
 
 // Finish records results. Proof that a debt was settled always wins; anything weaker only counts if no later attempt began.
-func (s *Store) Finish(ctx context.Context, results []Result) error {
+// It returns the results that counted.
+func (s *Store) Finish(ctx context.Context, results []Result) ([]Result, error) {
 	if len(results) == 0 {
-		return nil
+		return nil, nil
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].Job.Key < results[j].Job.Key })
 	n := len(results)
@@ -150,37 +195,46 @@ func (s *Store) Finish(ctx context.Context, results []Result) error {
 			records[i] = &text
 		}
 	}
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT 1 FROM debts WHERE key=ANY($1) ORDER BY key FOR UPDATE", keys); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE debts d SET state=u.s, record=u.r, updated_at=now(),
-				proof=CASE WHEN u.s='settled' THEN 'reply' END,
-				lease_until=CASE WHEN u.s='sending' THEN now()+make_interval(secs=>u.w) END
-			FROM unnest($1::text[],$2::text[],$3::int[],$4::text[],$5::float8[]) u(k,s,a,r,w)
-			WHERE d.key=u.k AND ((u.s='settled' AND d.state IN ('sending','unsure')) OR (d.state='sending' AND d.attempt=u.a))`,
-			keys, states, attempts, records, retry)
-		return err
-	})
+	// Two writers can hold some of the same debts and block each other. That is rare and PostgreSQL then stops one of them, which
+	// simply tries again; locking every row first would double the writing for everyone.
+	rows, err := s.db.Query(ctx, `UPDATE debts d SET state=u.s, record=u.r, updated_at=now(),
+			proof=CASE WHEN u.s='settled' THEN 'reply' END,
+			lease_until=CASE WHEN u.s='sending' THEN now()+make_interval(secs=>u.w) END
+		FROM unnest($1::bytea[],$2::text[],$3::int[],$4::text[],$5::float8[]) u(k,s,a,r,w)
+		WHERE d.key=u.k AND ((u.s='settled' AND d.state IN ('sending','unsure')) OR (d.state='sending' AND d.attempt=u.a))
+		RETURNING encode(d.key,'hex')`, raw(keys), states, attempts, records, retry)
+	if err != nil {
+		return nil, err
+	}
+	done, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	counted := make(map[string]bool, len(done))
+	for _, k := range done {
+		counted[k] = true
+	}
+	return slices.DeleteFunc(results, func(r Result) bool { return !counted[r.Job.Key] }), nil
 }
 
 // Overdue takes over debts whose sender went quiet. If the provider honours the key and still remembers it, the same key may be
 // sent again. Otherwise nobody can tell whether it happened, and the honest answer is "unsure".
 func (s *Store) Overdue(ctx context.Context, limit int, lease time.Duration, dedupes bool, keepsKeys time.Duration, maxAttempts int) ([]Job, error) {
+	until := time.Now().Round(0).Add(lease)
 	rows, err := s.db.Query(ctx, `WITH late AS (
 			SELECT key, ($3 AND attempt<$5 AND now()+$2::interval < first_sent_at+$4::interval) AS again FROM debts
 			WHERE state='sending' AND lease_until<now() ORDER BY lease_until LIMIT $1 FOR UPDATE SKIP LOCKED),
 		moved AS (UPDATE debts d SET updated_at=now(), state=CASE WHEN again THEN 'sending' ELSE 'unsure' END,
 			attempt=attempt+CASE WHEN again THEN 1 ELSE 0 END, lease_until=CASE WHEN again THEN now()+$2::interval END
 			FROM late WHERE d.key=late.key RETURNING d.key,namespace,debt,terms,attempt,state)
-		SELECT key,namespace,debt,terms,attempt FROM moved WHERE state='sending'`, limit, lease, dedupes, keepsKeys, maxAttempts)
+		SELECT encode(key,'hex'),namespace,debt,terms,attempt FROM moved WHERE state='sending'`, limit, lease, dedupes, keepsKeys, maxAttempts)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (j Job, err error) {
 		var terms string
 		err = r.Scan(&j.Key, &j.Namespace, &j.Debt, &terms, &j.Attempt)
-		j.Terms = json.RawMessage(terms)
+		j.Terms, j.Until = json.RawMessage(terms), until
 		return
 	})
 }
@@ -191,8 +245,8 @@ func (s *Store) Lookup(ctx context.Context, namespace string, names []string) ([
 	for i, n := range names {
 		keys[i] = debt.Key(namespace, n)
 	}
-	rows, err := s.db.Query(ctx, `SELECT namespace,debt,key,state,terms,coalesce(proof,''),record,attempt,
-		(SELECT count(*) FROM conflicts c WHERE c.key=d.key) FROM debts d WHERE key=ANY($1)`, keys)
+	rows, err := s.db.Query(ctx, `SELECT namespace,debt,encode(key,'hex'),state,terms,coalesce(proof,''),record,attempt,
+		(SELECT count(*) FROM conflicts c WHERE c.key=d.key) FROM debts d WHERE key=ANY($1)`, raw(keys))
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +269,7 @@ func (s *Store) Resolve(ctx context.Context, namespace, name string, happened bo
 		state = Settled
 	}
 	tag, err := s.db.Exec(ctx, `UPDATE debts SET state=$2, proof='person', resolved_by=$3, lease_until=NULL, updated_at=now()
-		WHERE key=$1 AND state='unsure'`, debt.Key(namespace, name), state, by)
+		WHERE key=$1 AND state='unsure'`, raw([]string{debt.Key(namespace, name)})[0], state, by)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrUnknown
 	}

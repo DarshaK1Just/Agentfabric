@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/DarshaK1Just/Agentfabric/settled/api"
+	"github.com/DarshaK1Just/Agentfabric/settled/cache"
 	"github.com/DarshaK1Just/Agentfabric/settled/debt"
 	"github.com/DarshaK1Just/Agentfabric/settled/load"
 	"github.com/DarshaK1Just/Agentfabric/settled/provider"
@@ -28,7 +30,8 @@ import (
 
 const usage = `settled migrate | api | worker | fake-provider | load   (each takes -h)
 
-Secrets come from the environment: SETTLED_DATABASE_URL, SETTLED_TOKEN.`
+Secrets come from the environment: SETTLED_TOKEN, and SETTLED_DATABASE_URL with one address per cell, separated by spaces.
+Never change the number or order of the cells.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -48,6 +51,7 @@ func main() {
 type common struct {
 	fs                              *flag.FlagSet
 	brokers, provider, listen, ops  *string
+	redis                           *string
 	dedupes                         *bool
 	parallel, conns, room           *int
 	lease, sendTimeout, drainNotice *time.Duration
@@ -60,9 +64,10 @@ func options(name string) common {
 		fs.String("provider", "http://localhost:8090", "payment provider"),
 		fs.String("listen", ":8080", "address for callers"),
 		fs.String("ops", ":9090", "address for health checks and metrics"),
+		fs.String("redis", "", "Redis address for remembering final answers; optional"),
 		fs.Bool("provider-honours-keys", false, "set only if the provider really does, for at least a day; use the same value for every process on one database"),
-		fs.Int("parallel", 256, "payments in flight in this process"),
-		fs.Int("db-connections", 16, "database connections in this process"),
+		fs.Int("parallel", 1024, "payments in flight in this process, for each cell"),
+		fs.Int("db-connections", 16, "connections to each database"),
 		fs.Int("room", 2000, "requests served at once before callers are told to come back"),
 		fs.Duration("lease", 30*time.Second, "how long a sender may stay quiet"),
 		fs.Duration("send-timeout", 3*time.Second, "how long to wait for the provider"),
@@ -70,12 +75,34 @@ func options(name string) common {
 	}
 }
 
-func open(ctx context.Context, conns int) (*store.Store, error) {
-	dsn := os.Getenv("SETTLED_DATABASE_URL")
-	if dsn == "" {
+func open(ctx context.Context, conns int) (store.Cells, error) {
+	dsns := strings.Fields(os.Getenv("SETTLED_DATABASE_URL"))
+	if len(dsns) == 0 {
 		return nil, errors.New("set SETTLED_DATABASE_URL")
 	}
-	return store.Open(ctx, dsn, int32(conns))
+	return store.OpenCells(ctx, dsns, int32(conns))
+}
+
+// verify waits for a database to answer and stops if it is the wrong one.
+func verify(ctx context.Context, s *store.Store) error {
+	for wait := 100 * time.Millisecond; ; wait = min(2*wait, 3*time.Second) {
+		err := s.Verify(ctx)
+		if err == nil || errors.Is(err, store.ErrWrongCell) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (c common) cache() (*cache.Cache, error) {
+	if *c.redis == "" {
+		return nil, nil
+	}
+	return cache.Open(*c.redis)
 }
 
 func (c common) settler(s *store.Store) *settler.Settler {
@@ -86,7 +113,7 @@ func (c common) settler(s *store.Store) *settler.Settler {
 
 func migrate(ctx context.Context, args []string) error {
 	c := options("migrate")
-	partitions := c.fs.Int("partitions", 24, "Kafka partitions: the most workers that can share the queue")
+	partitions := c.fs.Int("partitions", 24, "Kafka partitions: the most workers that can share a cell")
 	replicas := c.fs.Int("replicas", 1, "copies Kafka keeps of each message")
 	c.fs.Parse(args)
 	s, err := open(ctx, 2)
@@ -95,13 +122,15 @@ func migrate(ctx context.Context, args []string) error {
 	}
 	defer s.Close()
 	return retry(ctx, 2*time.Minute, func() error {
-		if err := s.Migrate(ctx); err != nil {
-			return err
+		for _, cell := range s {
+			if err := cell.Migrate(ctx); err != nil {
+				return err
+			}
 		}
 		if *c.brokers == "" {
 			return nil
 		}
-		return queue.Create(ctx, strings.Split(*c.brokers, ","), int32(*partitions), int16(*replicas))
+		return queue.Create(ctx, strings.Split(*c.brokers, ","), len(s), int32(*partitions), int16(*replicas))
 	})
 }
 
@@ -117,27 +146,41 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	defer s.Close()
-	srv := &api.Server{Store: s, Token: token, Room: make(chan struct{}, *c.room)}
-	ready := s.Ping
-	background := func(context.Context) {}
+	remembered, err := c.cache()
+	if err != nil {
+		return err
+	}
+	defer remembered.Close()
+	srv := &api.Server{Store: s, Cache: remembered, Token: token, Room: make(chan struct{}, *c.room)}
+	ready := s.Ready
 	if *c.brokers != "" {
-		p, err := queue.NewProducer(strings.Split(*c.brokers, ","))
+		p, err := queue.NewProducer(strings.Split(*c.brokers, ","), len(s))
 		if err != nil {
 			return err
 		}
 		defer p.Close()
-		srv.Publish, ready = p.Publish, p.Ping // it can accept work while the database is away
+		go p.Warm(ctx)
+		srv.Publish, ready = p.Publish, p.Ready // it can accept work while the databases are away
 	} else {
-		st := c.settler(s)
-		srv.Settle, background = st.Settle, st.Sweep
+		cells := make([]*settler.Settler, len(s))
+		for i, cell := range s {
+			if err := verify(ctx, cell); err != nil {
+				return err
+			}
+			cells[i] = c.settler(cell)
+			cells[i].Learned = remembered.Learned
+			go cells[i].Sweep(ctx)
+		}
+		srv.Settle = func(ctx context.Context, r debt.Request) error {
+			return cells[store.Number(r.Key(), len(s))].Settle(ctx, []debt.Request{r})
+		}
 	}
-	go background(ctx)
 	return c.listenUntilDone(ctx, srv.Handler(), ready)
 }
 
 func worker(ctx context.Context, args []string) error {
 	c := options("worker")
-	batch := c.fs.Int("batch", 500, "requests handled together")
+	batch := c.fs.Int("batch", 4000, "requests claimed together")
 	c.fs.Parse(args)
 	if *c.brokers == "" {
 		return errors.New("a worker needs -kafka")
@@ -147,14 +190,44 @@ func worker(ctx context.Context, args []string) error {
 		return err
 	}
 	defer s.Close()
-	st := c.settler(s)
-	go c.listenUntilDone(ctx, nil, s.Ping)
+	remembered, err := c.cache()
+	if err != nil {
+		return err
+	}
+	defer remembered.Close()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go c.listenUntilDone(ctx, nil, func(context.Context) error { return nil }) // one cell being away is no reason to stop the others
+	ended := make(chan error, len(s))
+	for i, cell := range s {
+		go func() { ended <- c.work(ctx, i, len(s), *batch, cell, remembered) }()
+	}
+	for range s {
+		if e := <-ended; e != nil && err == nil {
+			err = e
+			stop() // let the others finish, then restart
+		}
+	}
+	return err
+}
+
+// work serves one cell until ctx ends, then finishes what it has begun.
+func (c common) work(ctx context.Context, number, cells, batch int, cell *store.Store, remembered *cache.Cache) error {
+	if err := verify(ctx, cell); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	st := c.settler(cell)
+	st.Learned = remembered.Learned
+	ctx, stop := context.WithCancel(ctx)
 	swept := make(chan struct{})
 	go func() { defer close(swept); st.Sweep(ctx) }()
-	err = queue.Consume(ctx, strings.Split(*c.brokers, ","), *batch, func(ctx context.Context, reqs []debt.Request) error { return st.Settle(ctx, reqs) })
-	if err == nil {
-		<-swept
-	}
+	err := queue.Consume(ctx, strings.Split(*c.brokers, ","), number, cells, batch, st.Take)
+	stop()
+	<-swept
+	st.Close()
 	return err
 }
 
@@ -172,7 +245,7 @@ func fake(ctx context.Context, args []string) error {
 func runLoad(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("load", flag.ExitOnError)
 	p := load.Plan{Token: os.Getenv("SETTLED_TOKEN")}
-	fs.StringVar(&p.API, "api", "http://localhost:8080", "")
+	fs.StringVar(&p.API, "api", "http://localhost:8080", "one or more addresses, comma separated")
 	fs.StringVar(&p.Provider, "provider", "http://localhost:8090", "")
 	fs.StringVar(&p.Run, "run", fmt.Sprintf("load-%d", time.Now().Unix()), "name of this run")
 	fs.IntVar(&p.Rate, "rate", 500, "requests a second")
@@ -180,6 +253,8 @@ func runLoad(ctx context.Context, args []string) error {
 	fs.IntVar(&p.Copies, "copies", 3, "agents asking for each debt")
 	fs.Float64Var(&p.Conflicts, "conflicts", 0.01, "share of debts also asked for on other terms")
 	fs.DurationVar(&p.Drain, "drain", time.Minute, "how long to wait for final answers")
+	fs.IntVar(&p.Batch, "batch", 1, "debts asked for in one call")
+	fs.Float64Var(&p.Repeats, "repeats", 0, "share of requests that ask again for a debt from at least 3 seconds ago")
 	fs.IntVar(&p.Tries, "tries", 1, "how often an agent asks before giving up")
 	fs.Parse(args)
 	r, err := load.Run(ctx, p)
@@ -198,6 +273,8 @@ func runLoad(ctx context.Context, args []string) error {
 func (c common) listenUntilDone(ctx context.Context, h http.Handler, ready func(context.Context) error) error {
 	ops := http.NewServeMux()
 	ops.Handle("GET /metrics", promhttp.Handler())
+	ops.HandleFunc("GET /debug/pprof/", pprof.Index)
+	ops.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
 	ops.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	ops.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		check, cancel := context.WithTimeout(r.Context(), 2*time.Second)

@@ -12,7 +12,7 @@ spec:
       containers:
         - name: migrate
           image: settled:dev
-          args: [migrate, -kafka=kafka:9092, -replicas=3, -partitions=24]
+          args: [migrate, -kafka=kafka:9092, -replicas=3, -partitions=12]
           env:
             - name: SETTLED_DATABASE_URL
               valueFrom: {secretKeyRef: {name: settled, key: database-url}}

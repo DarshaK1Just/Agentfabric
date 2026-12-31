@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
+	"github.com/DarshaK1Just/Agentfabric/settled/cache"
 	"github.com/DarshaK1Just/Agentfabric/settled/debt"
 	"github.com/DarshaK1Just/Agentfabric/settled/store"
 )
@@ -21,16 +22,18 @@ var took = promauto.NewHistogramVec(prometheus.HistogramOpts{Name: "settled_requ
 	Buckets: prometheus.ExponentialBuckets(0.002, 2, 13)}, []string{"status"})
 
 type Server struct {
-	Store   *store.Store
+	Store   store.Cells
+	Cache   *cache.Cache // may be nil
 	Token   string
-	Publish func(context.Context, debt.Request) error   // set when Kafka is used
-	Settle  func(context.Context, []debt.Request) error // used when it is not
-	Room    chan struct{}                               // requests being served; when full, callers are told to come back
+	Publish func(context.Context, []debt.Request) []error // set when Kafka is used
+	Settle  func(context.Context, debt.Request) error     // used when it is not
+	Room    chan struct{}                                 // requests being served; when full, callers are told to come back
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/debts", s.ask)
+	mux.HandleFunc("POST /v1/debts/batch", s.askMany)
 	mux.HandleFunc("GET /v1/debts", s.one)
 	mux.HandleFunc("POST /v1/lookup", s.lookup)
 	mux.HandleFunc("POST /v1/resolve", s.resolve)
@@ -66,8 +69,13 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if row, known := s.Cache.Get(r.Context(), []string{req.Key()})[req.Key()]; known && string(row.Terms) == string(req.Terms) {
+		status = "remembered"
+		reply(w, http.StatusOK, row)
+		return
+	}
 	if s.Publish != nil {
-		if err := s.Publish(r.Context(), req); err != nil {
+		if err := s.Publish(r.Context(), []debt.Request{req})[0]; err != nil {
 			status = "failed"
 			fail(w, http.StatusServiceUnavailable, "not known to be accepted; asking again is safe")
 			return
@@ -75,7 +83,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusAccepted, map[string]string{"key": req.Key(), "state": "accepted"})
 		return
 	}
-	err := s.Settle(r.Context(), []debt.Request{req})
+	err := s.Settle(r.Context(), req)
 	var rows []store.Row
 	if err == nil {
 		rows, err = s.Store.Lookup(r.Context(), req.Namespace, []string{req.Debt})
@@ -93,8 +101,77 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, rows[0])
 }
 
+// Answer is what happened to one request of a batch.
+type Answer struct {
+	Key   string `json:"key,omitempty"`
+	State string `json:"state"` // accepted, invalid, unknown (ask again), or a final state
+	Error string `json:"error,omitempty"`
+}
+
+// askMany takes up to 1000 requests. Each gets its own answer, in the same order; one bad request does not spoil the others.
+func (s *Server) askMany(w http.ResponseWriter, r *http.Request) {
+	if s.Publish == nil {
+		fail(w, http.StatusNotImplemented, "batches need the queue")
+		return
+	}
+	select {
+	case s.Room <- struct{}{}:
+		defer func() { <-s.Room }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		fail(w, http.StatusServiceUnavailable, "too busy; nothing was accepted, ask again")
+		return
+	}
+	var in struct {
+		Requests []debt.Request `json:"requests"`
+	}
+	if !read(w, r, &in, 4<<20) {
+		return
+	}
+	if len(in.Requests) == 0 || len(in.Requests) > 1000 {
+		fail(w, http.StatusBadRequest, "send 1 to 1000 requests")
+		return
+	}
+	out := make([]Answer, len(in.Requests))
+	var keys []string
+	for i := range in.Requests {
+		if err := in.Requests[i].Check(); err != nil {
+			out[i] = Answer{State: "invalid", Error: err.Error()}
+			continue
+		}
+		out[i].Key = in.Requests[i].Key()
+		keys = append(keys, out[i].Key)
+	}
+	known := s.Cache.Get(r.Context(), keys)
+	var send []debt.Request
+	var at []int
+	for i, req := range in.Requests {
+		if out[i].Key == "" {
+			continue
+		}
+		if row, ok := known[out[i].Key]; ok && string(row.Terms) == string(req.Terms) {
+			out[i].State = row.State
+			continue
+		}
+		send, at = append(send, req), append(at, i)
+	}
+	for n, err := range s.Publish(r.Context(), send) {
+		out[at[n]].State = "accepted"
+		if err != nil {
+			out[at[n]].State, out[at[n]].Error = "unknown", "not known to be accepted; asking again is safe"
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{"answers": out})
+}
+
 func (s *Server) one(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Store.Lookup(r.Context(), r.URL.Query().Get("namespace"), []string{r.URL.Query().Get("debt")})
+	namespace, name := r.URL.Query().Get("namespace"), r.URL.Query().Get("debt")
+	key := debt.Key(namespace, name)
+	if row, known := s.Cache.Get(r.Context(), []string{key})[key]; known {
+		reply(w, http.StatusOK, row)
+		return
+	}
+	rows, err := s.Store.Lookup(r.Context(), namespace, []string{name})
 	switch {
 	case err != nil:
 		fail(w, http.StatusServiceUnavailable, "cannot look it up now")
@@ -142,7 +219,7 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "say whether it happened, and who looked")
 		return
 	}
-	switch err := s.Store.Resolve(r.Context(), q.Namespace, q.Debt, *q.Happened, q.By); {
+	switch err := s.Store.Of(debt.Key(q.Namespace, q.Debt)).Resolve(r.Context(), q.Namespace, q.Debt, *q.Happened, q.By); {
 	case errors.Is(err, store.ErrUnknown):
 		fail(w, http.StatusConflict, "only a debt marked unsure can be resolved")
 	case err != nil:

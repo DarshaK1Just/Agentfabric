@@ -68,16 +68,21 @@ The library above protects agents on one machine. [`settled/`](settled/) is the 
 | Step | What the load test showed |
 |---|---|
 | Go and PostgreSQL | Keeps up at 1,500 requests a second. At 3,000 it turns away 20%. |
-| add Kafka | Accepts 10,000 a second, 99% within 6 ms, but one worker needs 43 s to pay for 10 s of requests. |
-| add Kubernetes | Adds workers when the queue grows: 15 s of 10,000 a second is finished 9 s after the last request. |
+| add Kafka | Accepts 10,000 a second, but one worker pays only 660 debts a second. |
+| pay without waiting for the slowest | 11,750 debts a second from the same worker. |
+| split debts over two databases, fix the query plan | **10 million requests at 75,000 a second**, 99% answered within 15 ms, 3.35 million debts, none paid twice. |
+| add Redis | With 60% repeats, half the database work. |
+| add Kubernetes | Adds workers when the queue grows and survives losing any part. |
 
-Then the test kills workers, a Kafka broker, an API copy and PostgreSQL under load, and compares every answer with the payment provider's own ledger. **24 kills, 90,000 debts, none paid twice**, half of them with a provider that ignores idempotency keys. A deliberately wrong setup is paid twice 150 times, so the check can fail.
+Then the test kills workers, a Kafka broker, Redis, an API copy and both databases under load, and compares every answer with the payment provider's own ledger: **26 kills, 120,000 debts, none paid twice**, half of them with a provider that ignores idempotency keys. A deliberately wrong setup is paid twice 291 times, so the check can fail.
 
 ```bash
 settled/deploy/demo.sh up && KEYS=ignored settled/deploy/demo.sh chaos     # needs Docker and kind
 ```
 
-The provider is simulated and everything ran on one computer. [Design, numbers and limits](settled/README.md)
+**With real AI agents:** three agents handled each of 1,000 refund tickets and disagreed on the amount for 862 orders. Paying directly, with idempotency keys made from the request, paid all 862 more than once. Through Settle: none.
+
+The provider is simulated and everything ran on one computer; the 10 million run kept its files in memory. [Design, numbers and limits](settled/README.md)
 
 ## 3. Truthcheck: does the agent tell the truth?
 

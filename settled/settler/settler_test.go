@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -92,7 +93,7 @@ func TestManyWorkersPayOnce(t *testing.T) {
 			sweeps.Wait()
 			count := map[string]int{}
 			for _, r := range reqs {
-				row, paid := got[r.Debt], len(fake.Ledger[r.Namespace+"/"+r.Debt])
+				row, paid := got[r.Debt], fake.Paid(r.Namespace, r.Debt).Times
 				count[row.State]++
 				if paid > 1 {
 					t.Errorf("%s was paid %d times", r.Debt, paid)
@@ -201,8 +202,12 @@ func TestLateProofWinsAndStaleNewsDoesNot(t *testing.T) {
 		if state == store.Settled {
 			r.Record = json.RawMessage(`{"id":1}`)
 		}
-		if err := s.Finish(ctx, []store.Result{r}); err != nil {
+		counted, err := s.Finish(ctx, []store.Result{r})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if after := states(t, s, reqs)["d0"].State; len(counted) == 1 && after != state {
+			t.Errorf("%s was reported as recorded, but the debt is %s", state, after)
 		}
 		return states(t, s, reqs)["d0"].State
 	}
@@ -229,7 +234,7 @@ func TestOtherTermsAreRecordedNotPaid(t *testing.T) {
 		}
 	}
 	row := states(t, s, reqs)["d0"]
-	if p.calls.Load() != 1 || string(row.Terms) != `{"amount":5}` || row.Conflicts != 1 {
+	if p.calls.Load() != 1 || string(row.Terms) != `{"amount":5}` || *row.Conflicts != 1 {
 		t.Errorf("sent %d, %+v", p.calls.Load(), row)
 	}
 }
@@ -257,4 +262,53 @@ func TestHangingUpDoesNotInterruptAPayment(t *testing.T) {
 	if got := states(t, s, reqs)["d0"].State; got != store.Settled {
 		t.Errorf("the debt is %s", got)
 	}
+}
+
+// A worker that was frozen past its lease must not send: someone may have written the debt off meanwhile.
+func TestTooLateToSend(t *testing.T) {
+	s, reqs, p := storetest.Open(t), requests(unique(t), 1), &scripted{do: paid}
+	st := New(s, p, false, 1)
+	st.Lease = -time.Second
+	if err := st.Settle(ctx, reqs); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if p.calls.Load() != 0 {
+		t.Error("it was sent after the lease had ended")
+	}
+}
+
+type slowFirst struct{ calls atomic.Int32 }
+
+func (s *slowFirst) Send(context.Context, store.Job) (json.RawMessage, error) {
+	if s.calls.Add(1) == 1 {
+		time.Sleep(1500 * time.Millisecond)
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+// The flaw that limited the first version to 660 debts a second: one slow payment held up everything behind it.
+func TestSlowPaymentHoldsUpNobody(t *testing.T) {
+	s, reqs := storetest.Open(t), requests(unique(t), 300)
+	st := New(s, &slowFirst{}, true, 8)
+	defer st.Close()
+	begin := time.Now()
+	for part := range slices.Chunk(reqs, 50) {
+		if err := st.Take(ctx, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for time.Since(begin) < 1200*time.Millisecond {
+		n := 0
+		for _, r := range states(t, s, reqs) {
+			if r.State == store.Settled {
+				n++
+			}
+		}
+		if n == 299 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("the others were still waiting for the slow payment")
 }

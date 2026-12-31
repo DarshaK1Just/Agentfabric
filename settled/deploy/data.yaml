@@ -1,4 +1,5 @@
-# PostgreSQL and Kafka for a demo cluster. In production, use managed ones: this PostgreSQL has a single copy.
+# PostgreSQL, Kafka and Redis for a demo cluster. In production, use managed ones: each PostgreSQL here has a single copy.
+# postgres-0 and postgres-1 are two cells: separate databases that each hold half of all debts and share nothing.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -19,6 +20,8 @@ kind: StatefulSet
 metadata: {name: postgres, namespace: settled}
 spec:
   serviceName: postgres
+  replicas: 2
+  podManagementPolicy: Parallel
   selector: {matchLabels: {app: postgres}}
   template:
     metadata: {labels: {app: postgres}}
@@ -28,7 +31,7 @@ spec:
       containers:
         - name: postgres
           image: postgres:16-alpine
-          args: ["-c", "max_connections=300", "-c", "shared_buffers=512MB", "-c", "max_wal_size=2GB"]
+          args: ["-c", "max_connections=300", "-c", "shared_buffers=512MB", "-c", "max_wal_size=2GB", "-c", "wal_compression=lz4"]
           env:
             - {name: PGDATA, value: /data/pg}
             - {name: POSTGRES_DB, value: settled}
@@ -38,7 +41,7 @@ spec:
           readinessProbe:
             exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}
             periodSeconds: 2
-          resources: {requests: {cpu: 500m, memory: 768Mi}, limits: {memory: 2Gi}}
+          resources: {requests: {cpu: 200m, memory: 512Mi}, limits: {memory: 2Gi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts: [{name: data, mountPath: /data}, {name: shm, mountPath: /dev/shm}]
       volumes: [{name: shm, emptyDir: {medium: Memory, sizeLimit: 256Mi}}]
@@ -107,3 +110,30 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata: {name: kafka, namespace: settled}
 spec: {maxUnavailable: 1, selector: {matchLabels: {app: kafka}}}
+---
+# Remembers final answers. It holds nothing that cannot be lost, so it writes nothing to disk and has no copies.
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: settled}
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis, namespace: settled}
+spec:
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 999, runAsGroup: 999, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: redis
+          image: redis:8.10.0
+          command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 256mb, --maxmemory-policy, allkeys-lru]
+          ports: [{containerPort: 6379}]
+          readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 2}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

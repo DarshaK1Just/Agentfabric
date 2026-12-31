@@ -24,10 +24,14 @@ jobs:
       kafka:
         image: apache/kafka@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40 # apache/kafka:4.1.1
         ports: ["9092:9092"]
+      redis:
+        image: redis@sha256:344e3945a0b431c8ff1eecd58c5573538126bd756f02fc7e218ddf1fc2546366 # redis:8.10.0
+        ports: ["6379:6379"]
     env:
       SETTLED_REQUIRE_FULL: "1"
       SETTLED_TEST_DATABASE_URL: postgres://postgres:ci-only-password@127.0.0.1:5432/postgres
       SETTLED_TEST_KAFKA: 127.0.0.1:9092
+      SETTLED_TEST_REDIS: 127.0.0.1:6379
     defaults:
       run:
         working-directory: settled
@@ -60,7 +64,7 @@ jobs:
       - name: Install kind
         run: go install sigs.k8s.io/kind@v0.33.0 && echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - run: settled/deploy/demo.sh up
-      - name: Kill workers, a broker, the API and PostgreSQL while the provider ignores keys
+      - name: Kill workers, a broker, the API, Redis and both databases while the provider ignores keys
         run: KEYS=ignored FOR=45s settled/deploy/demo.sh chaos
       - name: A wrong setup must be caught
         run: |

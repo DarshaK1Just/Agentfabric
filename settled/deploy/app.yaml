@@ -24,7 +24,7 @@ spec:
         - name: api
           image: settled:dev
           # After being told to stop, it answers for 5 more seconds while Kubernetes stops sending it callers.
-          args: [api, -kafka=kafka:9092, -db-connections=8, -drain-notice=5s]
+          args: [api, -kafka=kafka:9092, -redis=redis:6379, -db-connections=8, -drain-notice=5s]
           env:
             - name: SETTLED_DATABASE_URL
               valueFrom: {secretKeyRef: {name: settled, key: database-url}}
@@ -33,7 +33,7 @@ spec:
           ports: [{containerPort: 8080}, {name: ops, containerPort: 9090}]
           readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 3, timeoutSeconds: 3}
           livenessProbe: {httpGet: {path: /livez, port: ops}, periodSeconds: 10, failureThreshold: 6}
-          resources: {requests: {cpu: 300m, memory: 128Mi}, limits: {memory: 512Mi}}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 ---
 apiVersion: policy/v1
@@ -56,14 +56,14 @@ spec:
       containers:
         - name: worker
           image: settled:dev
-          args: [worker, -kafka=kafka:9092, -db-connections=8, "-provider=http://provider:8080", -provider-honours-keys]
+          args: [worker, -kafka=kafka:9092, -redis=redis:6379, -db-connections=8, "-provider=http://provider:8080", -provider-honours-keys]
           env:
             - name: SETTLED_DATABASE_URL
               valueFrom: {secretKeyRef: {name: settled, key: database-url}}
           ports: [{name: ops, containerPort: 9090}]
           readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 3, timeoutSeconds: 3}
           livenessProbe: {httpGet: {path: /livez, port: ops}, periodSeconds: 10, failureThreshold: 6}
-          resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 512Mi}}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 ---
 # Workers wait on the provider and the disk, not the processor, so CPU would be the wrong signal. The queue length is the right one.
@@ -73,16 +73,18 @@ metadata: {name: worker, namespace: settled}
 spec:
   scaleTargetRef: {name: worker}
   minReplicaCount: 1
-  maxReplicaCount: 8      # never above the 24 partitions
+  maxReplicaCount: 8      # never above the 12 partitions of a cell
   pollingInterval: 5
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
         scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Pods, value: 4, periodSeconds: 10}]}
         scaleDown: {stabilizationWindowSeconds: 60, policies: [{type: Pods, value: 2, periodSeconds: 15}]}
-  triggers:
+  triggers:      # one for each cell; the longest queue decides
     - type: kafka
-      metadata: {bootstrapServers: "kafka.settled.svc.cluster.local:9092", consumerGroup: settle-workers, topic: settle.requests, lagThreshold: "3000", offsetResetPolicy: earliest}
+      metadata: {bootstrapServers: "kafka.settled.svc.cluster.local:9092", consumerGroup: settle-workers-0, topic: settle.requests.0, lagThreshold: "3000", offsetResetPolicy: earliest}
+    - type: kafka
+      metadata: {bootstrapServers: "kafka.settled.svc.cluster.local:9092", consumerGroup: settle-workers-1, topic: settle.requests.1, lagThreshold: "3000", offsetResetPolicy: earliest}
 ---
 # Nothing may be reached unless a rule below allows it.
 apiVersion: networking.k8s.io/v1
@@ -113,3 +115,10 @@ spec:
     - from: [{podSelector: {matchLabels: {uses-data: "yes"}}}, {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}}}]
       ports: [{port: 9092}]
     - from: [{podSelector: {matchLabels: {app: kafka}}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: redis, namespace: settled}
+spec:
+  podSelector: {matchLabels: {app: redis}}
+  ingress: [{from: [{podSelector: {matchLabels: {uses-data: "yes"}}}], ports: [{port: 6379}]}]
