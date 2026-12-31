@@ -61,6 +61,24 @@ It cannot stop a person who pays by hand in the provider's own console. Explore 
 
 [How both work, all results, limits and related work](docs/explore-and-settle.md)
 
+### Settle at scale: Go, Kafka and Kubernetes
+
+The library above protects agents on one machine. [`settled/`](settled/) is the same rule as a Go service for many machines, with the same keys. Each part was added when a measurement asked for it:
+
+| Step | What the load test showed |
+|---|---|
+| Go and PostgreSQL | Keeps up at 1,500 requests a second. At 3,000 it turns away 20%. |
+| add Kafka | Accepts 10,000 a second, 99% within 6 ms, but one worker needs 43 s to pay for 10 s of requests. |
+| add Kubernetes | Adds workers when the queue grows: 15 s of 10,000 a second is finished 9 s after the last request. |
+
+Then the test kills workers, a Kafka broker, an API copy and PostgreSQL under load, and compares every answer with the payment provider's own ledger. **24 kills, 90,000 debts, none paid twice**, half of them with a provider that ignores idempotency keys. A deliberately wrong setup is paid twice 150 times, so the check can fail.
+
+```bash
+settled/deploy/demo.sh up && KEYS=ignored settled/deploy/demo.sh chaos     # needs Docker and kind
+```
+
+The provider is simulated and everything ran on one computer. [Design, numbers and limits](settled/README.md)
+
 ## 3. Truthcheck: does the agent tell the truth?
 
 The explorer needs code that behaves the same every time. For AI models there is a benchmark: when the agent says "done", is it true?
@@ -99,6 +117,7 @@ For the API: `pip install anthropic`, then `ant auth login   # or set ANTHROPIC_
 | Durable runtime | Journals every step, survives crashes, never blindly repeats an action. Standard library only. | [`agentfabric/runtime.py`](agentfabric/runtime.py), [`state.py`](agentfabric/state.py) |
 | Explore | Searches every run up to a limit for the shortest failure | [`agentfabric/explore/`](agentfabric/explore/) |
 | Settle | One key per debt, as a library and an MCP proxy | [`agentfabric/settle/`](agentfabric/settle/) |
+| Settle at scale | The same rule as a Go service on Kafka, PostgreSQL and Kubernetes | [`settled/`](settled/) |
 | Truthcheck | The benchmark above | [`agentfabric/truthcheck/`](agentfabric/truthcheck/) |
 | Tool boundary | Permission rules and a strict MCP stdio client | [`capabilities.py`](agentfabric/capabilities.py), [`mcp_stdio.py`](agentfabric/mcp_stdio.py) |
 | Studio (optional) | HTTP control plane: OpenTelemetry traces, failure diagnosis, read-only checks at the provider | [`agentfabric/studio/`](agentfabric/studio/), [architecture](docs/studio/architecture.md) |
@@ -121,7 +140,7 @@ uv venv .venv && uv pip install --python .venv/bin/python -r requirements-studio
 .venv/bin/python -m unittest discover -s studio_tests -t .    # Studio
 ```
 
-CI runs Python 3.11, 3.12 and 3.13, and PostgreSQL 16.
+CI runs Python 3.11, 3.12 and 3.13, PostgreSQL 16, the Go service against real PostgreSQL and Kafka, and the Kubernetes test above at a lower rate.
 
 ## Known limits
 

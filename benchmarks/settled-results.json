@@ -1,0 +1,379 @@
+{
+ "measured": "2026-12-31",
+ "machine": "one 16-thread desktop that also ran the load tester and other containers; PostgreSQL limited to 4 CPUs, the Kubernetes node to 10 CPUs and 14 GB",
+ "provider": "simulated: about 20 ms, 1 in 100 ten times slower, 2% of replies lost after paying, 2% fail before paying",
+ "single_machine": [
+  {
+   "run": "load-1798696176",
+   "offered_per_second": 500,
+   "requests": 4998,
+   "accepted": 4998,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 500,
+   "answer_ms_from_planned_start": {
+    "max": 287.881,
+    "p50": 1.672,
+    "p99": 36.084
+   },
+   "debts_accepted": 1666,
+   "final_states": {
+    "settled": 1666
+   },
+   "seconds_until_all_final": 10.308770764,
+   "debts_final_per_second": 161.60995701038948,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "direct"
+  },
+  {
+   "run": "load-1798696189",
+   "offered_per_second": 1500,
+   "requests": 15000,
+   "accepted": 15000,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 1495.9,
+   "answer_ms_from_planned_start": {
+    "max": 842.134,
+    "p50": 25.098,
+    "p99": 637.936
+   },
+   "debts_accepted": 5000,
+   "final_states": {
+    "settled": 5000
+   },
+   "seconds_until_all_final": 10.985882178,
+   "debts_final_per_second": 455.12958531567455,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "direct"
+  },
+  {
+   "run": "load-1798696202",
+   "offered_per_second": 3000,
+   "requests": 30000,
+   "accepted": 24037,
+   "gave_up": 5963,
+   "asked_again": 0,
+   "accepted_per_second": 2297.7,
+   "answer_ms_from_planned_start": {
+    "max": 1488.645,
+    "p50": 680.541,
+    "p99": 1338.698
+   },
+   "debts_accepted": 9386,
+   "final_states": {
+    "settled": 9386
+   },
+   "seconds_until_all_final": 11.180737302,
+   "debts_final_per_second": 839.4795214731537,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "direct"
+  },
+  {
+   "run": "load-1798696216",
+   "offered_per_second": 5000,
+   "requests": 49998,
+   "accepted": 40849,
+   "gave_up": 9149,
+   "asked_again": 0,
+   "accepted_per_second": 3996.6,
+   "answer_ms_from_planned_start": {
+    "max": 1343.954,
+    "p50": 254.811,
+    "p99": 965.323
+   },
+   "debts_accepted": 14840,
+   "final_states": {
+    "settled": 14840
+   },
+   "seconds_until_all_final": 10.707422434,
+   "debts_final_per_second": 1385.9544714400683,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "direct"
+  },
+  {
+   "run": "load-1798696237",
+   "offered_per_second": 1500,
+   "requests": 15000,
+   "accepted": 15000,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 1500,
+   "answer_ms_from_planned_start": {
+    "max": 43.334,
+    "p50": 1.314,
+    "p99": 12.53
+   },
+   "debts_accepted": 5000,
+   "final_states": {
+    "settled": 5000
+   },
+   "seconds_until_all_final": 11.261286319,
+   "debts_final_per_second": 443.99901204572154,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "kafka"
+  },
+  {
+   "run": "load-1798696250",
+   "offered_per_second": 3000,
+   "requests": 30000,
+   "accepted": 30000,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 2999.8,
+   "answer_ms_from_planned_start": {
+    "max": 19.884,
+    "p50": 0.94,
+    "p99": 5.99
+   },
+   "debts_accepted": 10000,
+   "final_states": {
+    "settled": 10000
+   },
+   "seconds_until_all_final": 13.771385479,
+   "debts_final_per_second": 726.1433510265914,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "kafka"
+  },
+  {
+   "run": "load-1798696266",
+   "offered_per_second": 5000,
+   "requests": 49998,
+   "accepted": 49998,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 4999.7,
+   "answer_ms_from_planned_start": {
+    "max": 21.583,
+    "p50": 0.786,
+    "p99": 6.222
+   },
+   "debts_accepted": 16666,
+   "final_states": {
+    "settled": 16666
+   },
+   "seconds_until_all_final": 21.550825198,
+   "debts_final_per_second": 773.3346564170856,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "kafka"
+  },
+  {
+   "run": "load-1798696290",
+   "offered_per_second": 10000,
+   "requests": 99999,
+   "accepted": 99999,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 9999.1,
+   "answer_ms_from_planned_start": {
+    "max": 15.77,
+    "p50": 0.414,
+    "p99": 5.932
+   },
+   "debts_accepted": 33333,
+   "final_states": {
+    "settled": 33333
+   },
+   "seconds_until_all_final": 43.167966276,
+   "debts_final_per_second": 772.1698026467388,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "mode": "kafka"
+  }
+ ],
+ "kubernetes": {
+  "steady_10000": {
+   "run": "load-1798697006",
+   "offered_per_second": 10000,
+   "requests": 150000,
+   "accepted": 150000,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 9993.2,
+   "answer_ms_from_planned_start": {
+    "max": 494.294,
+    "p50": 8.091,
+    "p99": 304.051
+   },
+   "debts_accepted": 50000,
+   "final_states": {
+    "settled": 50000
+   },
+   "seconds_until_all_final": 24.238157969,
+   "debts_final_per_second": 2062.863030431139,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true
+  },
+  "api_update_during_load": {
+   "run": "load-1798697038",
+   "offered_per_second": 3000,
+   "requests": 60000,
+   "accepted": 60000,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 2999.1,
+   "answer_ms_from_planned_start": {
+    "max": 573.546,
+    "p50": 5.522,
+    "p99": 361.273
+   },
+   "debts_accepted": 20000,
+   "final_states": {
+    "settled": 20000
+   },
+   "seconds_until_all_final": 22.425394644,
+   "debts_final_per_second": 891.8460663679368,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true
+  },
+  "chaos_provider_ignores_keys": {
+   "run": "load-1798697146",
+   "offered_per_second": 3000,
+   "requests": 135000,
+   "accepted": 135000,
+   "gave_up": 0,
+   "asked_again": 478,
+   "asked_again_because": {
+    "connection broke": 309,
+    "no answer in time": 169
+   },
+   "accepted_per_second": 2999.3,
+   "answer_ms_from_planned_start": {
+    "max": 15305.909,
+    "p50": 4.236,
+    "p99": 829.824
+   },
+   "debts_accepted": 45000,
+   "final_states": {
+    "settled": 43133,
+    "unsure": 1867
+   },
+   "seconds_until_all_final": 67.919433837,
+   "debts_final_per_second": 662.5496924487857,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "kills": 12
+  },
+  "chaos_provider_honours_keys": {
+   "run": "load-1798697223",
+   "offered_per_second": 3000,
+   "requests": 135000,
+   "accepted": 135000,
+   "gave_up": 0,
+   "asked_again": 186,
+   "asked_again_because": {
+    "connection broke": 17,
+    "no answer in time": 169
+   },
+   "accepted_per_second": 2835.6,
+   "answer_ms_from_planned_start": {
+    "max": 15308.209,
+    "p50": 3.862,
+    "p99": 612.686
+   },
+   "debts_accepted": 45000,
+   "final_states": {
+    "settled": 45000
+   },
+   "seconds_until_all_final": 69.297326309,
+   "debts_final_per_second": 649.3757031742164,
+   "paid_twice": 0,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": true,
+   "kills": 12
+  },
+  "control_wrong_setting_must_fail": {
+   "run": "load-1798696977",
+   "offered_per_second": 2000,
+   "requests": 19998,
+   "accepted": 19998,
+   "gave_up": 0,
+   "asked_again": 0,
+   "accepted_per_second": 1999.2,
+   "answer_ms_from_planned_start": {
+    "max": 96.646,
+    "p50": 1.886,
+    "p99": 51.475
+   },
+   "debts_accepted": 6666,
+   "final_states": {
+    "settled": 6666
+   },
+   "seconds_until_all_final": 10.440366699,
+   "debts_final_per_second": 638.4833207667393,
+   "paid_twice": 150,
+   "accepted_but_unknown": 0,
+   "accepted_but_not_final": 0,
+   "said_settled_but_not_paid": 0,
+   "paid_on_other_terms_than_recorded": 0,
+   "said_refused_but_paid": 0,
+   "passed": false
+  }
+ }
+}
