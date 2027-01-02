@@ -49,7 +49,7 @@ Three tools, one discipline:
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
   A[Agent fleet] -->|1 to 1000 debts per call| API[Stateless API]
   API <-.->|final answers only| R[(Redis)]
   API -->|acks=all, then accept| K[(Kafka<br/>one topic per cell)]
