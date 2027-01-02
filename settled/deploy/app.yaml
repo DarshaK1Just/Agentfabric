@@ -30,6 +30,9 @@ spec:
               valueFrom: {secretKeyRef: {name: settled, key: database-url}}
             - name: SETTLED_TOKEN
               valueFrom: {secretKeyRef: {name: settled, key: token}}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318"}
+            - {name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio}
+            - {name: OTEL_TRACES_SAMPLER_ARG, value: "0.01"}
           ports: [{containerPort: 8080}, {name: ops, containerPort: 9090}]
           readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 3, timeoutSeconds: 3}
           livenessProbe: {httpGet: {path: /livez, port: ops}, periodSeconds: 10, failureThreshold: 6}
@@ -60,6 +63,9 @@ spec:
           env:
             - name: SETTLED_DATABASE_URL
               valueFrom: {secretKeyRef: {name: settled, key: database-url}}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318"}
+            - {name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio}
+            - {name: OTEL_TRACES_SAMPLER_ARG, value: "0.01"}
           ports: [{name: ops, containerPort: 9090}]
           readinessProbe: {httpGet: {path: /readyz, port: ops}, periodSeconds: 3, timeoutSeconds: 3}
           livenessProbe: {httpGet: {path: /livez, port: ops}, periodSeconds: 10, failureThreshold: 6}
