@@ -1,4 +1,4 @@
-"""One bounded M2 trial on an explicitly disposable local PostgreSQL database.
+"""One bounded ingest trial on an explicitly disposable local PostgreSQL database.
 
 Requires a dedicated database URL in an environment variable. Creates and drops
 only a task-owned schema; never touches other databases or containers.

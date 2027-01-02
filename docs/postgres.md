@@ -1,4 +1,4 @@
-# PostgreSQL control plane (Phase G, first slice)
+# PostgreSQL control plane
 
 The Studio control plane (workspaces, keys, jobs, runs, evidence, incidents, contracts, release checks, action
 requests, audit log) can run on PostgreSQL instead of SQLite.

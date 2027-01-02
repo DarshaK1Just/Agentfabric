@@ -1,4 +1,4 @@
-"""M4: ONE coherent customer workflow, end to end, through the real API with real components:
+"""One coherent customer workflow, end to end, through the real API with real components:
 
 connect an external LangGraph agent -> observe the failure -> independent provider verification -> an incident the agent never
 reported -> isolated reproduction in the Docker sandbox -> register the corrected revision -> regression against the faulty

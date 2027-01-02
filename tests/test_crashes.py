@@ -38,7 +38,7 @@ def crash_definition(*, pure_first=False):
     }
 
 
-@unittest.skipUnless(os.name == "posix", "S01 process ownership targets POSIX")
+@unittest.skipUnless(os.name == "posix", "process ownership targets POSIX")
 class CrashTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

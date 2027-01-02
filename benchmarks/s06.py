@@ -155,7 +155,7 @@ def main(argv=None):
             1 <= args.capacity <= args.burst <= 64 and 1 <= args.timeout <= 300):
         parser.error("invalid bounds or capacity exceeds burst")
     args.output.mkdir(parents=True)
-    # S01 metadata collector also describes its own workload; replace those fields.
+    # The runtime benchmark's metadata collector also describes its own workload; replace those fields.
     meta = _metadata(argparse.Namespace(**vars(args), repetitions=1, warmup=0))
     meta.update(parameters={k:v for k,v in vars(args).items() if k != "output"},
                 execution="local sharded single-owner SQLite, one serial executor per shard",

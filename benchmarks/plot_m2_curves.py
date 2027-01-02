@@ -12,9 +12,9 @@ from pathlib import Path
 
 
 SERIES = {
-    "M1 behavior": {50: "m2_baseline/physical_ingest_1000_r50_raised_t*",
+    "row by row": {50: "m2_baseline/physical_ingest_1000_r50_raised_t*",
                     100: "m2_baseline/physical_ingest_1000_r100_raised_t*"},
-    "M2 set-based": {50: "m2_bulk/physical_ingest_1000_r50_t*",
+    "set-based": {50: "m2_bulk/physical_ingest_1000_r50_t*",
                      100: "m2_bulk/physical_ingest_1000_r100_t*",
                      150: "m2_bulk/physical_ingest_1000_r150_t*",
                      200: "m2_bulk/physical_ingest_1000_r200_t*"},
@@ -67,7 +67,7 @@ def render(raw_root, out_dir):
               f'<text x="{(left+right)/2:.1f}" y="{height-25}" text-anchor="middle" font-family="sans-serif" font-size="13">Offered envelopes / second</text>',
               '<text transform="translate(22 250) rotate(-90)" text-anchor="middle" font-family="sans-serif" font-size="13">HTTP request p95 (ms)</text>',
               f'<line x1="{left}" y1="{y(50):.1f}" x2="{right}" y2="{y(50):.1f}" stroke="#bb3333" stroke-dasharray="5 4"/>']
-    colors = {"M1 behavior": "#b24b42", "M2 set-based": "#136f91"}
+    colors = {"row by row": "#b24b42", "set-based": "#136f91"}
     for name, rates in SERIES.items():
         color = colors[name]
         points = []
@@ -79,8 +79,8 @@ def render(raw_root, out_dir):
                 parts.append(f'<circle cx="{xx:.1f}" cy="{y(value):.1f}" r="3" fill="{color}" opacity=".5"/>')
             parts.append(f'<circle cx="{xx:.1f}" cy="{y(median):.1f}" r="6" fill="{color}" stroke="#fff" stroke-width="1.5"/>')
         parts.append(f'<polyline points="{" ".join(points)}" fill="none" stroke="{color}" stroke-width="2.5"/>')
-    parts += ['<circle cx="575" cy="70" r="5" fill="#b24b42"/><text x="589" y="74" font-family="sans-serif" font-size="12">M1 behavior</text>',
-              '<circle cx="575" cy="90" r="5" fill="#136f91"/><text x="589" y="94" font-family="sans-serif" font-size="12">M2 set-based</text>',
+    parts += ['<circle cx="575" cy="70" r="5" fill="#b24b42"/><text x="589" y="74" font-family="sans-serif" font-size="12">row by row</text>',
+              '<circle cx="575" cy="90" r="5" fill="#136f91"/><text x="589" y="94" font-family="sans-serif" font-size="12">set-based</text>',
               '<text x="590" y="235" font-family="sans-serif" font-size="11" fill="#a22">50 ms target</text>',
               '</svg>']
     (out_dir / "latency_throughput.svg").write_text("\n".join(parts) + "\n")

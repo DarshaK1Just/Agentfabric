@@ -214,7 +214,7 @@ NEW_TABLES_BY_VERSION = {17: {"telemetry_traces", "telemetry_spans", "telemetry_
 
 @postgres_required
 class PopulatedUpgradeTests(unittest.TestCase):
-    """Upgrades on PostgreSQL from older, already populated schemas to the latest, keeping every row (AF-M3/M4 migrations 19-23)."""
+    """Upgrades on PostgreSQL from older, already populated schemas to the latest, keeping every row (migrations 19-23)."""
 
     def fresh_schema(self):
         schema = "t_" + uuid.uuid4().hex[:16]

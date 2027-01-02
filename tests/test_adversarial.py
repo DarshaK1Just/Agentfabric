@@ -1,4 +1,4 @@
-"""Independent behavioral acceptance cases for the S01 public interface."""
+"""Independent behavioral acceptance cases for the runtime's public interface."""
 
 from __future__ import annotations
 

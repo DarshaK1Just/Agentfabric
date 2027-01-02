@@ -896,7 +896,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
                 audit(conn, principal, "harness.register", row["id"], detail={"name": row["name"], "version": row["version"]})
         return JSONResponse(status_code=201 if created else 200, content=repro.harness_view(row))
 
-    # ------------------------------------------------------------ verification contracts (Phase D)
+    # ------------------------------------------------------------ verification contracts
     def contract_error(exc):
         return ApiError(exc.code, 404 if exc.code == "not_found" else 409 if exc.code == "execution_not_finished" else 422, exc.message)
 
@@ -1502,7 +1502,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
         except ctr.ContractError as exc:
             raise contract_error(exc) from None
 
-    # ------------------------------------------------------------ release assurance (Phase E)
+    # ------------------------------------------------------------ release assurance
     def release_error(exc):
         status = {"not_found": 404}.get(exc.code, getattr(exc, "status", 422))
         return ApiError(exc.code, status, exc.message)
@@ -1569,7 +1569,7 @@ def create_app(settings: Optional[Settings] = None, providers=None) -> FastAPI:
             raise ApiError("not_found", 404, "Release check not found")
         return rel.check_view(conn, row)
 
-    # ------------------------------------------------------------ runtime governance (Phase F)
+    # ------------------------------------------------------------ runtime governance
     actor = require("ingest", "operator")
 
     def action_error(exc):

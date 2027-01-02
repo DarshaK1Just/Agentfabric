@@ -1,6 +1,6 @@
 # Evidence gaps and authorized verification planning (implemented slice, migration 23)
 
-Connects M3 (connectors with explicit, evidence-bound capability grants) to M4 (what the evidence cannot establish). Schema:
+Connects connectors, with explicit evidence-bound capability grants, to intelligence (what the evidence cannot establish). Schema:
 `docs/contracts/evidence-gap-verification-plan.schema.json`. Code: `agentfabric/studio/evidence_gaps.py`, `verification.py`.
 
 ## Evidence gap

@@ -1,4 +1,4 @@
-"""M3 §1: the mediated effect-dispatch contract, checked against a PROVIDER-SIDE ledger that applies every call it receives
+"""The mediated effect-dispatch contract, checked against a PROVIDER-SIDE ledger that applies every call it receives
 (no idempotency at all), so any duplicate dispatch shows up as an extra row in the provider's own file."""
 import sqlite3
 import threading

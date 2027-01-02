@@ -1,4 +1,4 @@
-"""Version 2 paired traces for the offline S01 integer-division workflow."""
+"""Version 2 paired traces for the offline integer-division workflow."""
 
 import inspect
 from pathlib import Path
@@ -54,7 +54,7 @@ def _run_case(path, definition, case, seed, registry):
 
 
 def evaluate_runtime(fixture, *, baseline, candidate, seed, directory):
-    """Execute built-in versioned policies and retain both S01 journals for replay."""
+    """Execute built-in versioned policies and retain both journals for replay."""
     if type(seed) is not int:
         raise ValidationError("Seed must be an integer")
     fixture = clone(fixture)

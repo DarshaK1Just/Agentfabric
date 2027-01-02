@@ -1,4 +1,4 @@
-"""Summarize bounded M2 trial directories without suppressing bad trials."""
+"""Summarize bounded ingest trial directories without suppressing bad trials."""
 
 import argparse
 import json

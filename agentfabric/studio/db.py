@@ -404,7 +404,7 @@ MIGRATIONS = [
         UNIQUE(workspace_id, connector_id, record_key, record_hash));
     CREATE INDEX connector_observations_cx ON connector_observations(workspace_id, connector_id, seq);
     """,
-    # --- 21: evidence relationship model (renumbered from 20 when M3 took 20; never applied outside tests), projected incrementally from native observations (off the ingest path).
+    # --- 21: evidence relationship model (renumbered from 20, which connectors took; never applied outside tests), projected incrementally from native observations (off the ingest path).
     """
     CREATE TABLE intel_checkpoint(
         workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, projected_seq INTEGER NOT NULL,

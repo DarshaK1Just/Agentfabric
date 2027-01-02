@@ -1,4 +1,4 @@
-# Runtime governance and recovery (Phase F)
+# Runtime governance and recovery
 
 What is guaranteed, what is only validated, and what is out of scope. Test names refer to this repository.
 

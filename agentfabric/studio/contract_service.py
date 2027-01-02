@@ -1,4 +1,4 @@
-"""Persistence and orchestration for verification contracts (Phase D)."""
+"""Persistence and orchestration for verification contracts."""
 import json
 import re
 

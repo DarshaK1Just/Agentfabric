@@ -1,4 +1,4 @@
-"""Phase D: verification contracts, independent provider verification, honest uncertainty, paired trials.
+"""Verification contracts, independent provider verification, honest uncertainty, paired trials.
 
 The Stripe adapter is exercised against a LOOPBACK TEST DOUBLE that serves Stripe's documented refund shape. That
 proves the adapter's request, parsing and refusal logic. It is not a claim about the real Stripe test environment.

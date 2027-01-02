@@ -1,4 +1,4 @@
-# Unified evidence and intelligence (M4)
+# Unified evidence and intelligence
 
 One relationship model over what is already stored, no new graph database. Deterministic rules only: no model is called, so
 nothing here can invent a cause. Every result carries its supporting spans, the alternatives it did not rule out, uncertainty
@@ -6,7 +6,7 @@ and next steps. "Observed" (telemetry), "intact" (evidence integrity) and "verif
 statements in every response.
 
 ## Relationship model (`intel_*`, migration 21)
-Projected incrementally from native spans, **off the ingest path** (ingestion is unchanged). **Ownership (AF-M4-01):** each trace is
+Projected incrementally from native spans, **off the ingest path** (ingestion is unchanged). **Ownership:** each trace is
 projected under its own lock; inside it the checkpoint is read again, so two runs that selected the same pending work cannot both
 count it, and checkpoints only move forward in the same transaction as the counters. Projection runs only on
 `POST /v1/intelligence/project` (operator, bounded; call again while `complete` is false). **Reads never project**: they return the
@@ -19,8 +19,8 @@ trace's root operation as its stratum. `GET /v1/intelligence/graph`. Tenant-scop
 | Route | What it answers |
 |---|---|
 | `GET /v1/intelligence/traces/{id}/investigation` | ranked hypotheses (category, supporting spans, alternatives, next steps, rule-based strength, never a calibrated probability), error origins, contradictions, missing telemetry, linked incidents/executions. `cause` is always `not_established`. Reads stored spans only. |
-| `GET /v1/intelligence/changes` | per version change, three separate things: **predicted_impact** (graph reachability, not measured); **observed_impact** (an *observational* comparison, never causal: unit is the **trace**, stratified by root operation so a different traffic mix is not mistaken for a regression, restricted to the overlap when both versions served at once (`contemporaneous_versions`) and labelled time-confounded otherwise, status `insufficient_evidence` below 30 traces per version, `workload_not_comparable` when strata do not overlap, `confounded_by_concurrent_changes` when another service changed within the hour, else `regression_signal` / `improvement_signal` / `no_difference_detected`, with adjusted risk difference and interval); **experimental_impact** (always `none_linked`: no controlled evaluation is linked). Targeted regression cases are representatives, none replayed. (AF-M4-03) |
-| `GET /v1/intelligence/traces/{id}/assurance?binding=` | four statements: observed outcome (`success_claimed` only with no error **and** no observed gap; `indeterminate` for incomplete or truncated traces), evidence completeness (`no_gaps_observed` at best, `proven_complete` is always false: telemetry cannot prove nothing is missing), evidence integrity, and the independent outcome. The independent outcome comes **only** from a recorded verification read made through an explicit binding whose connector authority is current; the route reads no provider. Without a binding it says `binding_required`. (AF-M4-02) |
+| `GET /v1/intelligence/changes` | per version change, three separate things: **predicted_impact** (graph reachability, not measured); **observed_impact** (an *observational* comparison, never causal: unit is the **trace**, stratified by root operation so a different traffic mix is not mistaken for a regression, restricted to the overlap when both versions served at once (`contemporaneous_versions`) and labelled time-confounded otherwise, status `insufficient_evidence` below 30 traces per version, `workload_not_comparable` when strata do not overlap, `confounded_by_concurrent_changes` when another service changed within the hour, else `regression_signal` / `improvement_signal` / `no_difference_detected`, with adjusted risk difference and interval); **experimental_impact** (always `none_linked`: no controlled evaluation is linked). Targeted regression cases are representatives, none replayed. |
+| `GET /v1/intelligence/traces/{id}/assurance?binding=` | four statements: observed outcome (`success_claimed` only with no error **and** no observed gap; `indeterminate` for incomplete or truncated traces), evidence completeness (`no_gaps_observed` at best, `proven_complete` is always false: telemetry cannot prove nothing is missing), evidence integrity, and the independent outcome. The independent outcome comes **only** from a recorded verification read made through an explicit binding whose connector authority is current; the route reads no provider. Without a binding it says `binding_required`. |
 | `POST/GET/DELETE /v1/intelligence/bindings` | explicit, audited, operator-created authorization of one connector object as the independent source for traces carrying an identifier attribute. Needs a connector granted L3 with current authority; stops counting when that authority changes (the connector's fingerprint no longer matches). Observation-only connectors cannot back a binding. |
 | `GET /v1/intelligence/traces/{id}/verification-evidence` | immutable verification reads (provider account and environment reported, object, identifier, observed state, trace snapshot, plan step), each with a recomputed integrity flag. |
 | `GET /v1/intelligence/optimization` | latency concentration, model comparison (tokens, not cost), parallelization candidates with assumptions, retry patterns. `auto_apply: false`; evaluate first. |
@@ -28,7 +28,7 @@ trace's root operation as its stratum. `GET /v1/intelligence/graph`. Tenant-scop
 ## Evaluation against withheld labels (`benchmarks/intelligence_eval.py`)
 Data: Ecosystem Lab v2, **100,000 synthetic episodes** (25 conditions). The oracle is read only to score; the product receives
 OTLP traces. Independent outcomes come from a separate stateful HTTP provider (state taken from the oracle's provider state)
-read through the M3 read-only connector. The scenario-to-category map was fixed before the first run. Rules were adjusted using
+read through the read-only connector. The scenario-to-category map was fixed before the first run. Rules were adjusted using
 seed 1 only (a smoke run); the numbers below are three **held-out** seeds (2, 3, 4), 1,000 stratified episodes each (40 per
 condition), raw files in `benchmarks/results/`. A first held-out run was discarded: the product's default read rate limit
 answered 429 to over half the requests and the harness silently scored them as misses; the harness now fails on any
