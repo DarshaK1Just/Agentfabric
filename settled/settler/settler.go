@@ -15,18 +15,40 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/DarshaK1Just/Agentfabric/settled/debt"
 	"github.com/DarshaK1Just/Agentfabric/settled/provider"
 	"github.com/DarshaK1Just/Agentfabric/settled/store"
+	"github.com/DarshaK1Just/Agentfabric/settled/telemetry"
 )
 
 var (
+	claims = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "settled_claims_total", Help: "Permissions to send: new debts, or debts taken over from a sender that went quiet."}, []string{"kind"})
+	outcomes = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "settled_outcomes_total", Help: "Debts by the state recorded for them. retry: to be sent again under the same key."}, []string{"state"})
 	attempts = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "settled_attempts_total", Help: "Attempts to pay, by what was learned."}, []string{"learned"})
 	recorded = promauto.NewHistogram(prometheus.HistogramOpts{
 		Name: "settled_record_batch_size", Help: "Results recorded in one commit.", Buckets: prometheus.ExponentialBuckets(1, 4, 7)})
 )
+
+// Resolved counts a debt a person closed.
+func Resolved(happened bool) {
+	if happened {
+		outcomes.WithLabelValues(store.Settled).Inc()
+	} else {
+		outcomes.WithLabelValues(store.Cancelled).Inc()
+	}
+}
+
+func outcome(state string) string {
+	if state == store.Sending {
+		return "retry"
+	}
+	return state
+}
 
 type Sender interface {
 	Send(context.Context, store.Job) (json.RawMessage, error)
@@ -101,10 +123,13 @@ func (s *Settler) take(ctx context.Context, reqs []debt.Request, done func(), wa
 	if len(reqs) == 0 {
 		return nil
 	}
+	begin := time.Now()
 	jobs, err := s.Store.Claim(ctx, reqs, s.Lease)
 	if err != nil {
 		return err
 	}
+	claims.WithLabelValues("new").Add(float64(len(jobs)))
+	traceClaims(reqs, jobs, begin)
 	for _, wg := range wait {
 		wg.Add(len(jobs))
 	}
@@ -112,6 +137,25 @@ func (s *Settler) take(ctx context.Context, reqs []debt.Request, done func(), wa
 		s.jobs <- work{j, done}
 	}
 	return nil
+}
+
+// traceClaims marks, on each traced request, whether this claim gave permission to send or found the debt already taken.
+func traceClaims(reqs []debt.Request, jobs []store.Job, begin time.Time) {
+	var claimed map[string]bool
+	for _, r := range reqs {
+		if !r.Trace.IsSampled() {
+			continue
+		}
+		if claimed == nil {
+			claimed = make(map[string]bool, len(jobs))
+			for _, j := range jobs {
+				claimed[j.Key] = true
+			}
+		}
+		key := r.Key()
+		telemetry.Child(r.Trace, "claim", begin, attribute.String("settled.key", key),
+			attribute.Bool("settled.claimed", claimed[key]), attribute.Int("settled.batch", len(reqs)))
+	}
 }
 
 func (s *Settler) sendAll() {
@@ -129,6 +173,7 @@ func (s *Settler) sendAll() {
 }
 
 func (s *Settler) attempt(ctx context.Context, job store.Job) store.Result {
+	begin := time.Now()
 	record, err := s.Provider.Send(ctx, job)
 	r := store.Result{Job: job, Record: record, State: store.Settled}
 	switch {
@@ -145,6 +190,8 @@ func (s *Settler) attempt(ctx context.Context, job store.Job) store.Result {
 		r.Record = nil
 	}
 	attempts.WithLabelValues(r.State).Inc()
+	telemetry.Child(job.Trace, "provider pay", begin, attribute.String("settled.key", job.Key),
+		attribute.Int("settled.attempt", job.Attempt), attribute.String("settled.learned", outcome(r.State)))
 	return r
 }
 
@@ -170,7 +217,15 @@ func (s *Settler) recordAll() {
 			results[i] = l.result
 		}
 		recorded.Observe(float64(len(batch)))
+		begin := time.Now()
 		results, err := s.record(results)
+		for _, l := range batch {
+			telemetry.Child(l.result.Job.Trace, "record", begin, attribute.String("settled.key", l.result.Job.Key),
+				attribute.Int("settled.batch", len(batch)), attribute.Bool("settled.saved", err == nil))
+		}
+		for _, r := range results { // only what counted: nothing when the commit failed
+			outcomes.WithLabelValues(outcome(r.State)).Inc()
+		}
 		if err != nil { // the claims stay open, so a sweep will ask again or say "unsure"
 			slog.Error("could not record results", "count", len(batch), "error", err)
 		} else if s.Learned != nil {
@@ -198,10 +253,12 @@ func (s *Settler) record(results []store.Result) (kept []store.Result, err error
 // Sweep takes over debts whose sender went quiet, until ctx ends. Run it in every process; they share the work.
 func (s *Settler) Sweep(ctx context.Context) {
 	for {
-		jobs, err := s.Store.Overdue(ctx, 500, s.Lease, s.Dedupes, s.KeepsKeys, s.MaxAttempts)
+		jobs, unsure, err := s.Store.Overdue(ctx, 500, s.Lease, s.Dedupes, s.KeepsKeys, s.MaxAttempts)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("sweep failed; will try again", "error", err)
 		}
+		outcomes.WithLabelValues(store.Unsure).Add(float64(unsure))
+		claims.WithLabelValues("taken over").Add(float64(len(jobs)))
 		for _, j := range jobs {
 			s.jobs <- work{j, func() {}}
 		}

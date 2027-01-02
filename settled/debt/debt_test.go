@@ -35,8 +35,8 @@ func TestCanonical(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	for _, r := range []Request{{"", "d", json.RawMessage(`{}`)}, {"n", "", json.RawMessage(`{}`)}, {"n", "d", json.RawMessage(`[1]`)},
-		{"n", "d", nil}, {"n", strings.Repeat("x", 257), json.RawMessage(`{}`)}} {
+	for _, r := range []Request{{Debt: "d", Terms: json.RawMessage(`{}`)}, {Namespace: "n", Terms: json.RawMessage(`{}`)}, {Namespace: "n", Debt: "d", Terms: json.RawMessage(`[1]`)},
+		{Namespace: "n", Debt: "d"}, {Namespace: "n", Debt: strings.Repeat("x", 257), Terms: json.RawMessage(`{}`)}} {
 		if r.Check() == nil {
 			t.Errorf("%+v was accepted", r)
 		}

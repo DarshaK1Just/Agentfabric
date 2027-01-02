@@ -12,9 +12,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DarshaK1Just/Agentfabric/settled/cache"
 	"github.com/DarshaK1Just/Agentfabric/settled/debt"
+	"github.com/DarshaK1Just/Agentfabric/settled/settler"
 	"github.com/DarshaK1Just/Agentfabric/settled/store"
 )
 
@@ -43,7 +45,7 @@ func (s *Server) Handler() http.Handler {
 			fail(w, http.StatusUnauthorized, "a valid token is required")
 			return
 		}
-		mux.ServeHTTP(w, r)
+		observe(mux, w, r)
 	})
 }
 
@@ -83,6 +85,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusAccepted, map[string]string{"key": req.Key(), "state": "accepted"})
 		return
 	}
+	req.Trace = trace.SpanContextFromContext(r.Context())
 	err := s.Settle(r.Context(), req)
 	var rows []store.Row
 	if err == nil {
@@ -225,6 +228,7 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		fail(w, http.StatusServiceUnavailable, "not known to be recorded; ask again")
 	default:
+		settler.Resolved(*q.Happened)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
