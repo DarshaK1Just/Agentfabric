@@ -96,7 +96,7 @@ body, mapped by `webhook.mapping` through ordinary ingest).
 | Credential rotation automation | only the lifecycle *state* (ok / rotate_soon / expired) and an expiry-failing health check |
 
 Not advertised because untested: OpenAI-compatible, Anthropic, LangGraph, RAG/vector, ML batch and enterprise application
-*connectors*. Their traffic can arrive as native OTLP, and the Codex capture examples exist, but there is no manifest or
+*connectors*. Their traffic can arrive as native OTLP, and capture examples exist, but there is no manifest or
 live-service connector test for any of them in this branch.
 
 ## Importers

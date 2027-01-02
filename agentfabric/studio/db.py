@@ -330,7 +330,7 @@ MIGRATIONS = [
         FOREIGN KEY(workspace_id, trace_id, span_id) REFERENCES telemetry_spans(workspace_id, trace_id, span_id));
     CREATE INDEX telemetry_spans_trace ON telemetry_spans(workspace_id, trace_id);
     """,
-    # --- 18: ingest watermark, bounded conflict evidence, native observed incidents (17 stays as released to Codex DBs).
+    # --- 18: ingest watermark, bounded conflict evidence, native observed incidents (17 stays as already released to existing databases).
     """
     ALTER TABLE telemetry_traces ADD COLUMN ingest_seq INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE telemetry_spans ADD COLUMN ingest_seq INTEGER NOT NULL DEFAULT 0;

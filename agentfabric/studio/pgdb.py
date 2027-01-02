@@ -209,7 +209,7 @@ class PgConnection:
 
     def __init__(self, url):
         if psycopg is None:
-            raise RuntimeError("PostgreSQL support needs psycopg (pip install -r requirements-postgres.lock)")
+            raise RuntimeError("PostgreSQL support needs psycopg (pip install -r requirements/postgres.lock)")
         self._pool = _pool(url)
         self._conn = self._pool.acquire()
 

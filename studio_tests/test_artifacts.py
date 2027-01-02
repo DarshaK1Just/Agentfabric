@@ -19,9 +19,9 @@ from .helpers import BASELINE, CANDIDATE, ROOT, StudioCase, has_module, requires
 
 BASE_URL = os.environ.get("AGENTFABRIC_TEST_DATABASE_URL", "")
 postgres_required = requires(lambda: bool(BASE_URL) and has_module("psycopg"),
-                             "set AGENTFABRIC_TEST_DATABASE_URL and install requirements-postgres.lock")
+                             "set AGENTFABRIC_TEST_DATABASE_URL and install requirements/postgres.lock")
 s3_required = requires(lambda: has_module("moto") and has_module("boto3"),
-                       "install requirements-s3.lock and requirements-s3-test.lock")
+                       "install requirements/s3.lock and requirements/s3-test.lock")
 
 if has_module("fastapi"):
     from agentfabric.studio import artifacts as art

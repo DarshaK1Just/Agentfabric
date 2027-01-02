@@ -27,7 +27,7 @@ demo:
 benchmark:
 	$(PYTHON) -m benchmarks.local_runtime --output "$(BENCHMARK_OUTPUT)" --repetitions $(BENCHMARK_REPETITIONS) --runs $(BENCHMARK_RUNS) --warmup $(BENCHMARK_WARMUP)
 
-# ---- Studio (optional extra: pip install -e '.[studio]' or uv pip install -r requirements-studio.lock)
+# ---- Studio (optional extra: pip install -e '.[studio]' or uv pip install -r requirements/studio.lock)
 .PHONY: openapi studio-test
 
 openapi:

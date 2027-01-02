@@ -1,4 +1,4 @@
-name: S01 local runtime
+name: CI
 
 on:
   push:

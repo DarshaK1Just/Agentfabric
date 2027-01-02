@@ -4,7 +4,7 @@ The Studio control plane (workspaces, keys, jobs, runs, evidence, incidents, con
 requests, audit log) can run on PostgreSQL instead of SQLite.
 
 ```bash
-pip install -r requirements-postgres.lock
+pip install -r requirements/postgres.lock
 export AGENTFABRIC_DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/agentfabric?sslmode=require'
 python -m agentfabric.studio serve        # and `... worker`, same variable
 ```

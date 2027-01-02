@@ -214,7 +214,7 @@ class LocalStore:
 
 
 class S3Store:
-    """S3-compatible object store (AWS S3, MinIO, ...). Needs ``boto3`` (``requirements-s3.lock``).
+    """S3-compatible object store (AWS S3, MinIO, ...). Needs ``boto3`` (``requirements/s3.lock``).
 
     Credentials come from the standard AWS chain (environment, shared config, role); they are never logged or stored.
     A single PUT carries ``ChecksumSHA256`` so the service rejects bytes that do not match; reads are re-hashed here."""
@@ -228,7 +228,7 @@ class S3Store:
                 import boto3
                 from botocore.config import Config
             except ImportError as exc:
-                raise ArtifactError("S3 storage needs boto3 (pip install -r requirements-s3.lock)") from exc
+                raise ArtifactError("S3 storage needs boto3 (pip install -r requirements/s3.lock)") from exc
             # A session of its own: boto3's process-wide default session caches the first credentials it resolves, which would
             # silently bind every later store in the process to them.
             client = boto3.session.Session().client("s3", endpoint_url=endpoint_url or None, region_name=region or None,

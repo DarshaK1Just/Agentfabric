@@ -6,7 +6,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agentfabric"
 version = "0.1.0.dev0"
-description = "A single-owner local durable workflow reference runtime"
+description = "Make AI agents act exactly once: find the schedule that makes an agent pay twice, then close it"
+license = "Apache-2.0"
+authors = [{ name = "Darshak Kakani" }]
+keywords = ["ai-agents", "idempotency", "exactly-once", "durable-execution", "mcp"]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
@@ -26,6 +29,10 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
 ]
+
+[project.urls]
+Repository = "https://github.com/DarshaK1Just/Agentfabric"
+Issues = "https://github.com/DarshaK1Just/Agentfabric/issues"
 
 [project.scripts]
 agentfabric = "agentfabric.__main__:main"

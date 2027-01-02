@@ -6,7 +6,7 @@ OTLP/HTTP to Studio. The orders service is a local test double of a business sys
 
     python examples/unified_reliability_demo.py [--out DIR]
 
-Requires the studio lock plus requirements-otel-test.lock. The script asserts every claim it prints and exits non-zero if one fails, and it
+Requires the studio lock plus requirements/otel-test.lock. The script asserts every claim it prints and exits non-zero if one fails, and it
 writes its transcript to a new uniquely named file (never overwriting). NOT YET EXECUTED: written during the benchmark window.
 """
 import argparse

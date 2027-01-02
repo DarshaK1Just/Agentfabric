@@ -17,7 +17,7 @@ from .test_artifacts import SharedStoreCase
 
 BASE_URL = os.environ.get("AGENTFABRIC_TEST_DATABASE_URL", "")
 postgres_required = requires(lambda: bool(BASE_URL) and has_module("psycopg"),
-                             "set AGENTFABRIC_TEST_DATABASE_URL and install requirements-postgres.lock")
+                             "set AGENTFABRIC_TEST_DATABASE_URL and install requirements/postgres.lock")
 
 
 class FleetCase(SharedStoreCase):

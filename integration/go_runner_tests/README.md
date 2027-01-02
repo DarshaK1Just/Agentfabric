@@ -4,7 +4,7 @@ These are the same author cross-process assertions previously colocated under
 studio_tests; they are a separate cross-repository gate because the standalone
 Go source/binary is not published in this backend. Moving the suite does not
 close or waive the external gate. Normal backend CI cannot claim Go acceptance.
-No independent Codex 2 probe has been modified.
+No independent acceptance probe has been modified.
 
 Run with AF_GO_BINARY pointing to the immutable corrective runner build and
 AF_SANDBOX_IMAGE set to a real immutable Docker image ID:

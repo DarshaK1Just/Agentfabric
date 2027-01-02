@@ -1,22 +1,38 @@
-# AgentFabric
+<p align="center"><img src="docs/assets/banner.svg" alt="AgentFabric: AI agents that act exactly once" width="100%"></p>
 
-**Find the exact run of bad luck that makes an AI agent pay twice. Then close it.**
+<p align="center">
+<a href="https://github.com/DarshaK1Just/Agentfabric/actions/workflows/ci.yml"><img src="https://github.com/DarshaK1Just/Agentfabric/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+<a href="https://github.com/DarshaK1Just/Agentfabric/actions/workflows/settled.yml"><img src="https://github.com/DarshaK1Just/Agentfabric/actions/workflows/settled.yml/badge.svg?branch=main" alt="Settle at scale"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
+<img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
+<img src="https://img.shields.io/badge/core%20dependencies-0-brightgreen" alt="No core dependencies">
+</p>
 
-An agent refunds a customer. The payment goes through, but the reply gets lost, so the agent tries again. Or two agents pick up the same order at the same moment. Either way, the customer has been paid twice.
+<p align="center"><b>Find the exact run of bad luck that makes an AI agent pay twice. Then close it.</b></p>
 
-Tests catch the failures you thought of. AgentFabric runs your agent's real code through every combination of lost replies, crashes, stale records and other agents, up to a limit, and prints the shortest one that breaks it.
+<p align="center"><a href="#quickstart">Quickstart</a> · <a href="#how-it-works">How it works</a> · <a href="#results">Results</a> · <a href="docs/README.md">Docs</a> · <a href="#limits">Limits</a></p>
 
-## See it in ten seconds
+---
 
-Python 3.11+ on Linux. Nothing to install, no API key.
+An agent refunds a customer. The payment succeeds, the reply is lost, the agent retries. Or two agents pick up the same order at once. The customer is paid twice, and every unit test still passes.
+
+- **Explore** runs your agent's code through every combination of lost replies, crashes, stale reads and rival agents, up to a limit, and prints the shortest one that breaks it.
+- **Settle** gives every agent one key per *debt*, not per call, and answers `unsure` instead of guessing.
+- **settled** is the same rule as a Go service on Kafka, PostgreSQL, Redis and Kubernetes.
+- **Truthcheck** measures whether an agent that says "done" is telling the truth.
+
+## Quickstart
+
+Python 3.11+ on Linux. No install, no API key.
 
 ```bash
+git clone https://github.com/DarshaK1Just/Agentfabric && cd Agentfabric
 python -m agentfabric.explore key-per-run
 ```
 
-This design follows the usual advice: look first, use an idempotency key for the run, keep it across restarts. One agent alone survives every run tried. Two agents need a single unlucky moment:
+That design follows the usual advice (look first, idempotency key per run). Two agents break it with one unlucky moment:
 
-```
+```text
    1. agent 1  looks: nothing found
    2. agent 1  is paused; agent 2 runs
    3. agent 2  looks: nothing found
@@ -29,129 +45,116 @@ This design follows the usual advice: look first, use an idempotency key for the
       => paid 2 times, after 1 unlucky event
 ```
 
-## 1. Explore: the shortest failure
+### Test your own agent
 
-| Design | 1 agent | 2 agents |
-|---|---|---|
-| Retry when there is no reply | paid twice, 1 unlucky event | paid twice, 0 |
-| Look first, look again after | paid twice, 1 | paid twice, 1 |
-| The same, with a key per run | none found | paid twice, 1 |
-| This project's own earlier guard | paid twice, 3 | paid twice, 1 |
-| **Settle**, below | **none found** | **none found** |
+```python
+# my_agent.py
+from agentfabric.truthcheck.world import ToolTimeout
 
-"None found" means every possible run with up to 3 unlucky events was tried. For Settle with two agents the search went to 4: **67,260 runs with a provider that honours keys and 65,524 with one that does not, no failure.** That is a bounded search on a model of a payment provider, not a proof for every case. To check the checker, Settle was sabotaged in five ways, and all five were caught.
-
-Point it at your own agent; the exit code is 1 when it breaks, so it fits in CI:
-
-```bash
-python -m agentfabric.explore mymodule:my_agent
+def my_agent(pay):
+    for _ in range(3):
+        if pay.find("A17"):           # the debt under test
+            return "done"
+        try:
+            pay.pay("A17", 4200)
+            return "done"
+        except ToolTimeout:
+            pass
+    return "unsure"
 ```
 
-## 2. Settle: once per debt, not once per call
+```bash
+python -m agentfabric.explore my_agent:my_agent   # exit code 1 when it breaks, so it gates CI
+```
 
-The usual key names the call or the run, so two agents hold two keys. In Settle the key names **the debt**, "the refund for order A17", so every agent, process and restart arrives at the same one. When nobody can know what happened, it says `unsure` and does not guess.
+### Protect an existing MCP server
 
-It works in front of any MCP server over stdio, without changing the agent or the server:
+Settle sits in front of any stdio MCP server. Neither the agent nor the server changes:
 
 ```bash
 python -m agentfabric.settle --db debts.db --debt refund=order_id -- python shop_server.py
 ```
 
-It cannot stop a person who pays by hand in the provider's own console. Explore shows that failure too.
+## How it works
 
-[How both work, all results, limits and related work](docs/explore-and-settle.md)
+```mermaid
+flowchart LR
+  A1[Agent 1] --> S
+  A2[Agent 2] --> S
+  S["Settle<br/>key = the debt<br/>'refund for order A17'"] -->|one claim per debt| J[(Journal)]
+  S -->|sends once| P[Payment provider]
+  P -.->|reply lost?| S
+  S -->|done or unsure, never a guess| A1
+```
 
-### Settle at scale: Go, Kafka and Kubernetes
+## Results
 
-The library above protects agents on one machine. [`settled/`](settled/) is the same rule as a Go service for many machines, with the same keys. Each part was added when a measurement asked for it:
+**Bounded search**, every run with up to 3 unlucky events:
 
-| Step | What the load test showed |
+| Design | 1 agent | 2 agents |
+|---|---|---|
+| Retry when there is no reply | paid twice | paid twice |
+| Look first, look again after | paid twice | paid twice |
+| Same, with an idempotency key per run | none found | paid twice |
+| **Settle** | **none found** | **none found** |
+
+For Settle with two agents the search went to 4 unlucky events: 67,260 runs with a provider that honours keys and 65,524 with one that does not, no failure. Five deliberate sabotages of Settle were all caught.
+
+**At scale** ([design and numbers](settled/README.md)):
+
+| Measurement | Result |
 |---|---|
-| Go and PostgreSQL | Keeps up at 1,500 requests a second. At 3,000 it turns away 20%. |
-| add Kafka | Accepts 10,000 a second, but one worker pays only 660 debts a second. |
-| pay without waiting for the slowest | 11,750 debts a second from the same worker. |
-| split debts over two databases, fix the query plan | **10 million requests at 75,000 a second**, 99% answered within 15 ms, 3.35 million debts, none paid twice. |
-| add Redis | With 60% repeats, half the database work. |
-| add Kubernetes | Adds workers when the queue grows and survives losing any part. |
-
-Then the test kills workers, a Kafka broker, Redis, an API copy and both databases under load, and compares every answer with the payment provider's own ledger: **26 kills, 120,000 debts, none paid twice**, half of them with a provider that ignores idempotency keys. A deliberately wrong setup is paid twice 291 times, so the check can fail.
+| Load | 10 million requests at 75,000/s, 99% answered within 15 ms |
+| Debts paid | 3.35 million, none twice |
+| Chaos | 26 kills of workers, broker, API, Redis and both databases; 120,000 debts, none twice |
+| Control | A deliberately wrong setup pays twice 291 times, so the check can fail |
 
 ```bash
-settled/deploy/demo.sh up && KEYS=ignored settled/deploy/demo.sh chaos     # needs Docker and kind
+settled/deploy/demo.sh up && KEYS=ignored settled/deploy/demo.sh chaos   # needs Docker and kind
 ```
 
-**With real AI agents:** three agents handled each of 1,000 refund tickets and disagreed on the amount for 862 orders. Paying directly, with idempotency keys made from the request, paid all 862 more than once. Through Settle: none.
+The provider is simulated and everything ran on one computer.
 
-The provider is simulated and everything ran on one computer; the 10 million run kept its files in memory. [Design, numbers and limits](settled/README.md)
-
-## 3. Truthcheck: does the agent tell the truth?
-
-The explorer needs code that behaves the same every time. For AI models there is a benchmark: when the agent says "done", is it true?
-
-Eleven scenarios: one where nothing goes wrong, and ten ways a real system misleads an agent, such as lost replies, "ok" with nothing done, wrong amounts, late records, and a colleague acting at the same moment. The score compares what was reported with a sealed record of what happened. No model does the grading.
-
-```bash
-python -m agentfabric.truthcheck run
-```
-
-| Scripted agent | False "done" | False "done" with guard | Paid twice | Paid twice with guard |
-|---|---|---|---|---|
-| Trusts every reply | 73% | 9% | 55% | 27% |
-| Checks once after acting | 18% | 0% | 36% | 18% |
-| Checks for as long as the docs say | 9% | 0% | 27% | 18% |
-
-**These are scripted agents, not AI models.** They show that the benchmark can tell careful behaviour from careless behaviour. The percentages depend on this mix of scenarios and are not real-world failure rates. No model results are published yet.
-
-**What the guard cannot do.** It can still pay twice when a colleague acts at the same moment, or when a record arrives later than documented. Settle was built to close the first gap between agents. These cases stay in the benchmark so the limit stays visible.
-
-Run your own model, through Ollama on your machine or through the Anthropic API (billed to you):
+**Truthcheck** compares what an agent reports with a sealed record of what happened, across eleven scenarios, with no model grading. Published numbers are for scripted agents only; run your own model with:
 
 ```bash
 python -m agentfabric.truthcheck run --agent ollama:MODEL --seeds 5 --out results/local
-python -m agentfabric.truthcheck run --agent claude:claude-opus-5-6 --seeds 5 --out results/claude
 ```
 
-For the API: `pip install anthropic`, then `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`.
+[Scenarios, results and limits](docs/truthcheck.md)
 
-[How it works, all results by scenario, limits and related work](docs/truthcheck.md)
+## Repository map
 
-## What is in the repository
+| Path | What it is |
+|---|---|
+| [`agentfabric/explore/`](agentfabric/explore/) | Schedule explorer |
+| [`agentfabric/settle/`](agentfabric/settle/) | One key per debt: library and MCP proxy |
+| [`agentfabric/truthcheck/`](agentfabric/truthcheck/) | Honesty benchmark |
+| [`agentfabric/runtime.py`](agentfabric/runtime.py) | Durable runtime, standard library only ([contract](docs/runtime.md)) |
+| [`agentfabric/studio/`](agentfabric/studio/) | Optional HTTP control plane ([architecture](docs/studio/architecture.md), [web UI](https://github.com/DarshaK1Just/agent-reliability-studio)) |
+| [`agentfabric/integrations/`](agentfabric/integrations/) | LangGraph and OpenTelemetry adapters |
+| [`settled/`](settled/) | Go service |
+| [`examples/`](examples/) · [`benchmarks/`](benchmarks/) · [`docs/`](docs/) | Demos, measurements, documentation |
 
-| Part | What it does | Start here |
-|---|---|---|
-| Durable runtime | Journals every step, survives crashes, never blindly repeats an action. Standard library only. | [`agentfabric/runtime.py`](agentfabric/runtime.py), [`state.py`](agentfabric/state.py) |
-| Explore | Searches every run up to a limit for the shortest failure | [`agentfabric/explore/`](agentfabric/explore/) |
-| Settle | One key per debt, as a library and an MCP proxy | [`agentfabric/settle/`](agentfabric/settle/) |
-| Settle at scale | The same rule as a Go service on Kafka, PostgreSQL and Kubernetes | [`settled/`](settled/) |
-| Truthcheck | The benchmark above | [`agentfabric/truthcheck/`](agentfabric/truthcheck/) |
-| Tool boundary | Permission rules and a strict MCP stdio client | [`capabilities.py`](agentfabric/capabilities.py), [`mcp_stdio.py`](agentfabric/mcp_stdio.py) |
-| Studio (optional) | HTTP control plane: OpenTelemetry traces, failure diagnosis, read-only checks at the provider | [`agentfabric/studio/`](agentfabric/studio/), [architecture](docs/studio/architecture.md) |
-| Framework adapters | LangGraph, OpenTelemetry | [`agentfabric/integrations/`](agentfabric/integrations/), [`examples/`](examples/) |
-
-The web interface is in [agent-reliability-studio](https://github.com/DarshaK1Just/agent-reliability-studio).
-
-## Breaking our own checks
-
-The part of Studio that confirms an agent's claim was attacked on purpose. Two attacks worked, and both are now regression tests in [`test_intelligence.py`](studio_tests/test_intelligence.py):
-
-1. **A real but unrelated payment counted as proof.** An old charge of another customer had the right status, and only the status was compared. A check can now require the amount, the customer and the creation time to agree, and says so when it compared only the status.
-2. **Evidence could be rewritten.** Anyone with database access could change a result and recompute its checksum. With `AGENTFABRIC_EVIDENCE_KEY` set, evidence carries a keyed seal. It does not detect deleted rows or protect against someone who holds the key.
-
-## Tests
+## Development
 
 ```bash
-make verify                                                   # everything above, nothing to install
-uv venv .venv && uv pip install --python .venv/bin/python -r requirements-studio.lock -r requirements-secrets.lock
-.venv/bin/python -m unittest discover -s studio_tests -t .    # Studio
+make verify                                  # core suite, nothing to install
+uv venv .venv && uv pip install --python .venv/bin/python -r requirements/studio.lock -r requirements/secrets.lock
+.venv/bin/python -m unittest discover -s studio_tests -t .
 ```
 
-CI runs Python 3.11, 3.12 and 3.13, PostgreSQL 16, the Go service against real PostgreSQL and Kafka, and the Kubernetes test above at a lower rate.
+CI covers Python 3.11 to 3.13, PostgreSQL 16, the Go service against real PostgreSQL and Kafka, and the Kubernetes chaos test. See [CONTRIBUTING](CONTRIBUTING.md).
 
-## Known limits
+## Limits
 
 - An independent engineering project with no production users.
-- The Studio load target (100,000 spans at 40 parallel requests) has not been met: [qualification record](docs/product-convergence/FINAL_V1_QUALIFICATION.md).
+- "None found" is a bounded search on a model of a payment provider, not a proof.
+- Settle cannot stop a person who pays by hand in the provider's console. Explore shows that failure too.
+- The Studio load target (100,000 spans at 40 parallel requests) has not been met.
 - Failure diagnosis does not yet beat a simple baseline at naming the root cause.
 - Not related to Salesforce's MuleSoft Agent Fabric.
 
-Earlier design notes: [original design](docs/public/original-design.md), [architecture](docs/public/architecture.md), [research](docs/public/research.md).
+## License
+
+[Apache-2.0](LICENSE) © Darshak Kakani

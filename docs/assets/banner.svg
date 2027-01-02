@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="AgentFabric: AI agents that act exactly once">
+<rect width="1200" height="300" rx="18" fill="#0d1117"/>
+<g font-family="ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+<text x="70" y="120" font-size="64" font-weight="800" fill="#f0f6fc">AgentFabric</text>
+<text x="72" y="170" font-size="27" fill="#9da7b3">AI agents that act exactly once.</text>
+<text x="72" y="230" font-size="19" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" fill="#58a6ff">explore · settle · verify</text>
+</g>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="18">
+<rect x="700" y="55" width="430" height="190" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="730" y="98" fill="#9da7b3">agent 1  looks: nothing found</text>
+<text x="730" y="130" fill="#9da7b3">agent 2  looks: nothing found</text>
+<text x="730" y="162" fill="#f0f6fc">agent 2  pays 4200: ok</text>
+<text x="730" y="194" fill="#f0f6fc">agent 1  pays 4200: ok</text>
+<text x="730" y="226" fill="#ff7b72" font-weight="700">=&gt; paid 2 times</text>
+</g>
+</svg>

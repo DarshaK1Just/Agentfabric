@@ -60,4 +60,4 @@ The external contract campaign also revokes cancellation/lease/deadline authorit
 only after Docker reports the workload running. It verifies cancellation of the
 original execution identity, zero successful artifact publications and retained
 uncertainty rather than redispatch. This healthy-daemon test does not establish
-stalled real-daemon behavior or independent Codex 2 acceptance.
+stalled real-daemon behavior or independent acceptance.

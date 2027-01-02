@@ -66,7 +66,7 @@ and `/{id}` return service identity, up to 50 evidence spans with cross-service 
 `observed_service_error`, `business_outcome: unverified`.
 
 ## Migration and rollback
-Migration 17 (telemetry tables) is exactly as already applied to Codex databases and is never rewritten. Migration 18 adds
+Migration 17 (telemetry tables) is exactly as already applied to existing databases and is never rewritten. Migration 18 adds
 the ingest watermark (backfilled deterministically from `received_at, span_id` for existing data), conflict evidence and
 incidents. Upgrades from 16 and from a populated 17 are tested. A binary older than the database refuses to open it; rollback
 is a quiesced restore of a pre-upgrade backup, not an in-place downgrade. Encrypted backup/restore preserves spans, sources,

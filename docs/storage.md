@@ -12,7 +12,7 @@ Object storage is never used as a database. Registering a bundle is a database t
 
 ```bash
 AGENTFABRIC_ARTIFACT_STORE=file:///srv/agentfabric/artifacts        # default: <data dir>/artifacts
-AGENTFABRIC_ARTIFACT_STORE=s3://bucket/prefix                       # needs requirements-s3.lock
+AGENTFABRIC_ARTIFACT_STORE=s3://bucket/prefix                       # needs requirements/s3.lock
 AGENTFABRIC_S3_ENDPOINT_URL=https://minio.internal:9000             # optional, for S3-compatible servers
 AGENTFABRIC_S3_REGION=us-east-1                                     # optional; credentials: the standard AWS chain
 ```

@@ -1,6 +1,6 @@
 """Encrypted per-workspace secrets (provider credentials) with master-key rotation.
 
-* AES-256-GCM (``cryptography``, optional dependency: requirements-secrets.lock). The associated data binds a ciphertext to
+* AES-256-GCM (``cryptography``, optional dependency: requirements/secrets.lock). The associated data binds a ciphertext to
   ``workspace | name | key id``, so a row copied to another workspace, another name, or re-labelled with another key id
   fails authentication instead of decrypting.
 * Master keys come ONLY from the environment (``AGENTFABRIC_SECRET_KEYS="id1:<base64 32 bytes>,id2:<...>"``). The first is
@@ -56,7 +56,7 @@ def generate_key():
 class Vault:
     def __init__(self, keys):
         if AESGCM is None:
-            raise VaultError("secret storage needs the cryptography package (pip install -r requirements-secrets.lock)")
+            raise VaultError("secret storage needs the cryptography package (pip install -r requirements/secrets.lock)")
         if not keys:
             raise VaultError("no secret keys configured")
         self._keys = dict(keys)

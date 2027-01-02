@@ -7,10 +7,10 @@ public, supported extension point: it does not patch LangGraph, wrap your graph,
 
 ```bash
 pip install langgraph                    # provides langchain-core
-# this repository: uv pip install -r requirements-langgraph-test.lock   (pinned set the tests run against)
+# this repository: uv pip install -r requirements/langgraph-test.lock   (pinned set the tests run against)
 ```
 
-Tested against `langgraph 1.2.24` / `langchain-core 1.8.5` (see `requirements-langgraph-test.lock`). The adapter
+Tested against `langgraph 1.2.24` / `langchain-core 1.8.5` (see `requirements/langgraph-test.lock`). The adapter
 imports `langchain_core` lazily and raises an `ImportError` that names what to install.
 
 ## Use
