@@ -1,4 +1,4 @@
-"""Phase F: restricted permissions, cancellation, approval-gated actions, audited reconciliation of uncertain effects."""
+"""Restricted permissions, cancellation, approval-gated actions, audited reconciliation of uncertain effects."""
 import json
 import os
 import stat

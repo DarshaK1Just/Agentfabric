@@ -112,7 +112,7 @@ class DoctorTests(unittest.TestCase):
 
 class RestartTests(StudioCase):
     def test_state_survives_api_and_worker_restarts(self):
-        """Acceptance (Phase A): V1 workflows keep working after the API and worker are restarted."""
+        """Acceptance: V1 workflows keep working after the API and worker are restarted."""
         worker = self.start_worker()
         self.add_all_cases()
         first = self.run_scenario("refund", CANDIDATE, "candidate")

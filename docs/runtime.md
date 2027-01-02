@@ -132,7 +132,7 @@ records confirmed failure; `not_applied` permits a future attempt with the same
 key. The latter two require `result=None`. A timeout or eventually consistent
 "not found" is insufficient evidence of nonapplication.
 
-S01 does not automatically redispatch an unknown effect under a provider-specific
+The runtime does not automatically redispatch an unknown effect under a provider-specific
 idempotency policy. That requires a future adapter contract covering request
 identity, key retention, parameter conflicts, result equivalence and late requests.
 

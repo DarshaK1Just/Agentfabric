@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DarshaK1Just/Agentfabric/settled/debt"
 )
@@ -46,7 +47,8 @@ type Job struct {
 	Key, Namespace, Debt string
 	Terms                json.RawMessage
 	Attempt              int
-	Until                time.Time // sending later than this is not allowed
+	Until                time.Time         // sending later than this is not allowed
+	Trace                trace.SpanContext // the trace of the request that asked; empty for a debt taken over
 }
 
 type Row struct {
@@ -162,7 +164,7 @@ func (s *Store) Claim(ctx context.Context, reqs []debt.Request, lease time.Durat
 		}
 		for _, k := range mine {
 			r := first[k]
-			jobs = append(jobs, Job{k, r.Namespace, r.Debt, r.Terms, 1, until})
+			jobs = append(jobs, Job{k, r.Namespace, r.Debt, r.Terms, 1, until, r.Trace})
 		}
 		if len(mine) == len(reqs) {
 			return nil
@@ -219,7 +221,7 @@ func (s *Store) Finish(ctx context.Context, results []Result) ([]Result, error) 
 
 // Overdue takes over debts whose sender went quiet. If the provider honours the key and still remembers it, the same key may be
 // sent again. Otherwise nobody can tell whether it happened, and the honest answer is "unsure".
-func (s *Store) Overdue(ctx context.Context, limit int, lease time.Duration, dedupes bool, keepsKeys time.Duration, maxAttempts int) ([]Job, error) {
+func (s *Store) Overdue(ctx context.Context, limit int, lease time.Duration, dedupes bool, keepsKeys time.Duration, maxAttempts int) (jobs []Job, unsure int, err error) {
 	until := time.Now().Round(0).Add(lease)
 	rows, err := s.db.Query(ctx, `WITH late AS (
 			SELECT key, ($3 AND attempt<$5 AND now()+$2::interval < first_sent_at+$4::interval) AS again FROM debts
@@ -227,16 +229,31 @@ func (s *Store) Overdue(ctx context.Context, limit int, lease time.Duration, ded
 		moved AS (UPDATE debts d SET updated_at=now(), state=CASE WHEN again THEN 'sending' ELSE 'unsure' END,
 			attempt=attempt+CASE WHEN again THEN 1 ELSE 0 END, lease_until=CASE WHEN again THEN now()+$2::interval END
 			FROM late WHERE d.key=late.key RETURNING d.key,namespace,debt,terms,attempt,state)
-		SELECT encode(key,'hex'),namespace,debt,terms,attempt FROM moved WHERE state='sending'`, limit, lease, dedupes, keepsKeys, maxAttempts)
+		SELECT encode(key,'hex'),namespace,debt,terms,attempt,state FROM moved`, limit, lease, dedupes, keepsKeys, maxAttempts)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (j Job, err error) {
-		var terms string
-		err = r.Scan(&j.Key, &j.Namespace, &j.Debt, &terms, &j.Attempt)
+	var j Job
+	var terms, state string
+	_, err = pgx.ForEachRow(rows, []any{&j.Key, &j.Namespace, &j.Debt, &terms, &j.Attempt, &state}, func() error {
+		if state == Unsure {
+			unsure++
+			return nil
+		}
 		j.Terms, j.Until = json.RawMessage(terms), until
-		return
+		jobs = append(jobs, j)
+		return nil
 	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return jobs, unsure, nil
+}
+
+// Unsure counts the debts waiting for a person.
+func (s *Store) Unsure(ctx context.Context) (n int64, err error) {
+	err = s.db.QueryRow(ctx, "SELECT count(*) FROM debts WHERE state='unsure'").Scan(&n)
+	return
 }
 
 // Lookup returns what is known about each named debt; unknown names are left out.

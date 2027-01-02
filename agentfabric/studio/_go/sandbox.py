@@ -1,4 +1,4 @@
-"""Phase H sandbox-shaped adapter; authorization and lease renewal remain Python-owned."""
+"""Sandbox-shaped adapter; authorization and lease renewal remain Python-owned."""
 import base64
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -56,7 +56,7 @@ class GoSandbox:
         except (OSError,ValueError):return False,'runner_unavailable'
     def run(self,harness_code,fixtures,limits=Limits()):
         if limits.tmpfs_mb!=16:raise ValueError('unsupported_tmpfs_limit')
-        self.check()  # Phase H's LeaseKeeper must continue on its own DB connection.
+        self.check()  # The LeaseKeeper must continue on its own DB connection.
         inputs=[artifact('harness.py',harness_code.encode()),artifact('fixtures.json',json.dumps(fixtures,sort_keys=True).encode())]
         req={'version':1,'execution_id':self.execution_id,'workspace':self.workspace,'ownership_epoch':self.epoch,
              'authorization_context':self.authorization,'image':self.image,'argv':self.entrypoint,'deadline':self.deadline,

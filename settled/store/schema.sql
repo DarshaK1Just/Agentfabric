@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS debts(
     updated_at timestamptz NOT NULL DEFAULT now(),
     CHECK ((state = 'sending') = (lease_until IS NOT NULL)));
 CREATE INDEX IF NOT EXISTS debts_overdue ON debts(lease_until) WHERE state = 'sending';
+CREATE INDEX IF NOT EXISTS debts_unsure ON debts(key) WHERE state = 'unsure';
 CREATE TABLE IF NOT EXISTS conflicts(
     key bytea NOT NULL REFERENCES debts(key),
     terms text NOT NULL,

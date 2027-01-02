@@ -91,10 +91,61 @@ The last row is a deliberate mistake that shows the check works.
 
 A key made from the request fails as soon as two agents word it differently, and that happens even at temperature 0. Naming the debt after the order is what prevents it; a provider key made only from the order would help here too, as long as the provider keeps it. This service settles **which** decision counts, the first, and records the others as conflicts. It does not make the decision right: this is a very small model, and the shop's own limit rejected 489 of its 3,000 answers at 0.7. Code: [`live_agents.py`](../benchmarks/live_agents.py).
 
+## Seeing inside it
+
+`deploy/demo.sh up` ends with a Grafana dashboard at <http://127.0.0.1:3300>, fed by 50 requests a second for 30 minutes (`load` and `chaos` stop that traffic and send their own). It needs no sign-in, is read-only and listens on this machine only. Jaeger is at <http://127.0.0.1:16686>. A cluster made by an earlier version lacks these two ports: run `down` first.
+
+Every API and worker process serves Prometheus metrics on `:9090/metrics`.
+
+| Question | Metric |
+|---|---|
+| How many calls, how fast, answered how? | `settled_http_seconds{route,code}` |
+| How many debts were given permission to send? | `settled_claims_total{kind}`: `new`, or `taken over` from a quiet sender |
+| How did they end? | `settled_outcomes_total{state}`: `settled`, `refused`, `unsure`, `cancelled`, or `retry` |
+| How many wait for a person? | `settled_unsure_debts{cell}` |
+| Are workers keeping up? | `settled_consumer_lag{cell}` |
+| Is the provider slow or losing replies? | `settled_provider_seconds{result}`: `ok`, `refused` or `lost` |
+
+The API measures the last two gauges from the database and from Kafka every 5 seconds, so they are there when no worker is. Every API copy reports the same value: take `max`, not `sum`. Workers save their reading position once a second, so a healthy lag is about a second of traffic, not zero. Counters restart at zero when a process does, including one that was killed.
+
+**Traces** follow one debt across processes. The API puts the W3C `traceparent` in the Kafka record's headers, and the worker continues from it:
+
+```
+settled-api     POST /v1/debts
+settled-api       kafka publish
+settled-worker      claim          granted, or the debt was already taken
+settled-worker      provider pay   one per attempt
+settled-worker      record         the commit, shared with the rest of its batch
+```
+
+Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set (OTLP over HTTP). `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` choose the share kept; the demo keeps 1 in 100, changed with `TRACE=1 deploy/demo.sh up`. Spans carry the debt's key, never its name or terms. If the collector is slow or away, spans are dropped and payments carry on. A retry that a sweep starts is not traced, because the database does not store the trace.
+
+### What it costs
+
+Isolated, measuring and tracing one API call adds (`go test -run='^$' -bench=Observe -benchmem -count=8 ./api`, fastest of 8):
+
+| | Time | Allocations |
+|---|---|---|
+| Nothing added | 0.06 µs | 0 |
+| Metrics, tracing off | 0.95 µs | 9 (632 B) |
+| Tracing on, call not sampled | 0.88 µs | 8 (536 B) |
+| Call sampled, not counting the export | 1.8 µs | 10 (1.3 kB) |
+
+End to end, no cost could be told apart from noise. One API, one worker and one database ran as plain processes on a Core Ultra 7 255H (16 threads) that was busy with other work (load average 15 to 25), at 2,000 requests a second for 20 seconds, five interleaved rounds each. CPU is that of the API and worker together:
+
+| | CPU per request, median (range) | Half within | 99% within, median |
+|---|---|---|---|
+| Before this change | 262 µs (222 to 309) | 3.2 ms | 15 ms |
+| Metrics, tracing off | 283 µs (211 to 296) | 3.1 ms | 14 ms |
+| 1 in 100 traced | 280 µs (224 to 311) | 2.9 ms | 25 ms |
+| Every call traced | 276 µs (226 to 331) | 2.8 ms | 12 ms |
+
+The medians sit 5 to 8% above the old code, but one build varied by 40% between rounds and tracing everything came out cheaper than tracing nothing, so this run cannot resolve a difference that small. The old code already had three metrics. The highest rates on this page were measured before this change and have not been repeated with it.
+
 ## Run it
 
 ```bash
-deploy/demo.sh up                      # Docker and kind; about 4 minutes the first time
+deploy/demo.sh up                      # Docker and kind; about 4 minutes the first time, then open http://127.0.0.1:3300
 RATE=5000 FOR=30s deploy/demo.sh load
 KEYS=ignored deploy/demo.sh chaos      # KEYS=lied must fail
 deploy/demo.sh down

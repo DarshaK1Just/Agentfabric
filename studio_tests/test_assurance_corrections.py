@@ -1,5 +1,5 @@
-"""AF-A02 / A03 / A04 / A05 as understood from their one-line descriptions. The independent reproducers were NOT available to
-me, so these are my own regression tests; the findings are not claimed fixed until the original reproducers are rerun."""
+"""Regression tests for four assurance defects. They were written from one-line descriptions of the findings, without the
+original reproducers, so they do not show those reproducers pass."""
 import json
 import unittest
 

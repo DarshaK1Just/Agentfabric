@@ -1,3 +1,8 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: settled
+nodes:
+  - role: control-plane
+    extraPortMappings:   # Grafana and Jaeger, for this machine only
+      - {containerPort: 30300, hostPort: 3300, listenAddress: 127.0.0.1}
+      - {containerPort: 30686, hostPort: 16686, listenAddress: 127.0.0.1}

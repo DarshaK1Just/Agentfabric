@@ -1,4 +1,4 @@
-"""Integrated M2 bulk persistence through connector-backed verification and M4 projection."""
+"""Integrated bulk persistence through connector-backed verification and intelligence projection."""
 
 from unittest import mock
 

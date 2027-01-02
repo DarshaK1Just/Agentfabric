@@ -1,4 +1,4 @@
-# Durable storage, portable artifacts and disaster recovery (M2)
+# Durable storage, portable artifacts and disaster recovery
 
 ## Model
 
@@ -8,7 +8,7 @@
 | A completed run's journal, provider ledgers, call log, harness log | **sealed bundle** in an artifact store | never: written once, addressed by SHA-256 |
 | `AGENTFABRIC_DATA_DIR/runs/<workspace>/<run>` | working copy / cache on one host | disposable: rebuilt from the bundle on demand |
 
-Object storage is never used as a database. Registering a bundle is a database transaction fenced by the job lease (M1).
+Object storage is never used as a database. Registering a bundle is a database transaction fenced by the job lease.
 
 ```bash
 AGENTFABRIC_ARTIFACT_STORE=file:///srv/agentfabric/artifacts        # default: <data dir>/artifacts
@@ -51,7 +51,7 @@ Every API and worker process must see the same database and the same store. They
 python -m agentfabric.studio backup --to /backups/af-2026-12-02        # consistent snapshot: rows + referenced bundles
 python -m agentfabric.studio verify-backup /backups/af-2026-12-02       # re-derives every hash and row digest
 python -m agentfabric.studio restore /backups/af-2026-12-02             # into an EMPTY control plane + store (either engine)
-python -m agentfabric.studio seal-runs                                  # publish bundles for runs that predate M2
+python -m agentfabric.studio seal-runs                                  # publish bundles for runs that predate sealed bundles
 ```
 
 Rows are read in one snapshot transaction; bundles are immutable, so everything the snapshot references can be copied after it.

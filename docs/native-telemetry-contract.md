@@ -1,4 +1,4 @@
-# Native telemetry observation contract v1 (consolidated for backend M1, schema 18)
+# Native telemetry observation contract v1
 
 This is the single description of current behavior. Earlier drafts described offset pagination and an all-or-nothing
 HTTP 409 on conflicting spans; **both are obsolete** and no longer exist.
@@ -7,7 +7,7 @@ HTTP 409 on conflicting spans; **both are obsolete** and no longer exist.
 `POST /v1/otlp/v1/traces` stores **native trace observations**. It creates no authoritative execution, registered agent
 revision, provider effect or release decision. `GET /v1/telemetry/traces/{id}` always reports
 `trust_class=telemetry_observation`, `business_outcome=unverified`, `completion=unknown`. `POST /v1/ingest/events` and its
-AF-A06 immutable agent/revision guard are unchanged. Single-agent projection into legacy execution events and incidents
+The immutable agent/revision guard are unchanged. Single-agent projection into legacy execution events and incidents
 (service name = agent, execution-bound incidents, reproduction) is available only on the explicit, deprecated
 `POST /v1/otlp/legacy/v1/traces`; it keeps its old identity model, so do not send native distributed traces to it. There is no
 header switching between the two routes. Observed incidents are detected on the native route (below), so exporters that stay

@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
 	"github.com/DarshaK1Just/Agentfabric/settled/store"
 )
 
@@ -40,8 +43,21 @@ func New(url string, timeout time.Duration, conns int) *Client {
 	}}
 }
 
+var took = promauto.NewHistogramVec(prometheus.HistogramOpts{Name: "settled_provider_seconds", Help: "Time one call to the provider took, by what came back.",
+	Buckets: prometheus.ExponentialBuckets(0.005, 2, 12)}, []string{"result"})
+
 // Send makes exactly one attempt and returns the provider's record.
-func (c *Client) Send(ctx context.Context, j store.Job) (json.RawMessage, error) {
+func (c *Client) Send(ctx context.Context, j store.Job) (record json.RawMessage, err error) {
+	defer func(begin time.Time) {
+		result := "ok"
+		switch {
+		case errors.Is(err, ErrRefused):
+			result = "refused"
+		case err != nil:
+			result = "lost"
+		}
+		took.WithLabelValues(result).Observe(time.Since(begin).Seconds())
+	}(time.Now())
 	body, err := json.Marshal(payment{j.Namespace, j.Debt, j.Terms})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRefused, err)

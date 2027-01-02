@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -22,9 +24,10 @@ const (
 
 // Request asks for one debt to be settled on exact terms.
 type Request struct {
-	Namespace string          `json:"namespace"`
-	Debt      string          `json:"debt"`
-	Terms     json.RawMessage `json:"terms"`
+	Namespace string            `json:"namespace"`
+	Debt      string            `json:"debt"`
+	Terms     json.RawMessage   `json:"terms"`
+	Trace     trace.SpanContext `json:"-"` // how this copy of the request is traced; no part of the debt
 }
 
 // Check validates a request and puts its terms in canonical form, so equal terms are equal bytes.

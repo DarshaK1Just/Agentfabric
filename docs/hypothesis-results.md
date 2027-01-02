@@ -1,4 +1,4 @@
-# AF-H01 .. AF-H06 — reproduced first, then corrected
+# Six defects, reproduced first, then corrected
 
 Each hypothesis was reproduced as a defect on candidate `0b5244c` BEFORE any change (observations below are the raw printed
 output of the temporary reproduction tests, kept at the time in `/tmp`). The permanent tests are in
@@ -20,7 +20,7 @@ asserts that bound with six concurrent clients on the database clock; `test_ther
 cannot double the burst. Rate limits are APPROXIMATE throttling. Resource quotas are STRICT. Financial/amount quotas
 are NOT implemented (they need provider-specific amount semantics) and nothing here claims otherwise.
 
-## AF-A03 as reported by the independent acceptance (cross-tenant ledger)
+## Cross-tenant ledger, as reported by the independent acceptance (cross-tenant ledger)
 Cause: ledgers were deployment-global. Now a ledger is readable only by workspaces named in `AGENTFABRIC_LEDGERS=name=path@workspace[+workspace]`;
 a workspace without a grant sees the provider as not configured (same answer as an unconfigured provider). **Configuration
 compatibility:** the independent kit must add the `@<workspace>` grant to its ledger configuration; its assertions are unchanged.

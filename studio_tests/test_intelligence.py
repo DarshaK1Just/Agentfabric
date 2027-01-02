@@ -176,7 +176,7 @@ class DiagnosisTests(IntelligenceCase):
 
 @secrets_required
 class AssuranceTests(IntelligenceCase):
-    """AF-M4-02: an independent outcome needs an explicit binding to current authority and a recorded read; completeness is separate."""
+    """An independent outcome needs an explicit binding to current authority and a recorded read; completeness is separate."""
     connector_allow_private = True
     secret_keys = "k1:" + (generate_key() if has_module("cryptography") else "")
 
@@ -438,7 +438,7 @@ class OptimizationTests(IntelligenceCase):
 
 
 class ProjectionOwnershipTests(IntelligenceCase):
-    """AF-M4-01: two projection runs that selected the same pending traces must not both count them."""
+    """Two projection runs that selected the same pending traces must not both count them."""
 
     def counts(self):
         graph = self.get("/v1/intelligence/graph").json()
@@ -551,7 +551,7 @@ class ProjectionOwnershipTests(IntelligenceCase):
 
 
 class ChangeImpactCorrectnessTests(IntelligenceCase):
-    """AF-M4-03: observational signals are not causal findings, and the unit of analysis is the trace, not the span."""
+    """Observational signals are not causal findings, and the unit of analysis is the trace, not the span."""
 
     def root(self, n, *, version, route, fail, start_ms, extra_services=None):
         """frontend -> payments(version). A failing trace has FIVE correlated error spans (propagation), a passing one none."""

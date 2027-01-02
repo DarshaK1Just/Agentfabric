@@ -48,7 +48,7 @@ and evidence APIs, never from a host path. Evidence integrity is recomputed on r
 ## Versioning
 The OpenAPI document (`docs/openapi.json`) is the wire contract; changes to the dispatch endpoints are additive or bump `/v1`.
 
-## Contract revision for external runners (M3.2)
+## Contract revision for external runners
 
 These are the interfaces a runner (the separately developed Go Runner included) must honour. Python stays the only authoritative
 state machine. Nothing here implements a runner.

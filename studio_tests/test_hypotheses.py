@@ -1,4 +1,4 @@
-"""AF-H01 .. AF-H06 and the provider-authority part of AF-A03: each was first REPRODUCED as a defect against revision 0b5244c
+"""Six defects and a provider-authority gap: each was first REPRODUCED as a defect against revision 0b5244c
 (raw before/after observations are in docs/hypothesis-results.md), then corrected. These tests assert the corrected behaviour."""
 import hashlib
 import json
@@ -401,7 +401,7 @@ class StrictQuotaTests(StudioCase):
 
 # ----------------------------------------------------------------------------------------------------- A03 (providers)
 class ProviderAuthorityTests(StudioCase):
-    """AF-A03 as reported: tenant B, knowing tenant A's effect key, obtained a passing provider-backed evaluation from the
+    """As reported: tenant B, knowing tenant A's effect key, obtained a passing provider-backed evaluation from the
     deployment-global ledger."""
 
     def build_providers(self):
@@ -487,7 +487,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# ----------------------------------------------------------------------------------------------------- AF-A03 controls
+# ----------------------------------------------------------------------------------------------------- cross-tenant ledger controls
 from .helpers import secrets_required  # noqa: E402
 
 

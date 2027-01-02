@@ -14,9 +14,13 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/DarshaK1Just/Agentfabric/settled/debt"
 	"github.com/DarshaK1Just/Agentfabric/settled/store"
+	"github.com/DarshaK1Just/Agentfabric/settled/telemetry"
 )
 
 const Rejected = "settle.rejected" // messages nobody can read, kept for a person
@@ -99,6 +103,18 @@ func (p *Producer) Warm(ctx context.Context) {
 // Publish returns, for each request, nil only once it is safely stored. After an error it may or may not be; asking again is safe.
 func (p *Producer) Publish(ctx context.Context, reqs []debt.Request) []error {
 	errs := make([]error, len(reqs))
+	var headers []kgo.RecordHeader // the same for every record of one call
+	if trace.SpanFromContext(ctx).SpanContext().IsSampled() {
+		var span trace.Span
+		ctx, span = telemetry.Tracer.Start(ctx, "kafka publish", trace.WithSpanKind(trace.SpanKindProducer),
+			trace.WithAttributes(attribute.Int("messaging.batch.message_count", len(reqs))))
+		defer span.End()
+		carrier := propagation.MapCarrier{}
+		telemetry.Propagator.Inject(ctx, carrier)
+		for k, v := range carrier {
+			headers = append(headers, kgo.RecordHeader{Key: k, Value: []byte(v)})
+		}
+	}
 	var wg sync.WaitGroup
 	for i, r := range reqs {
 		value, err := json.Marshal(r)
@@ -108,7 +124,7 @@ func (p *Producer) Publish(ctx context.Context, reqs []debt.Request) []error {
 		}
 		wg.Add(1)
 		key := r.Key()
-		p.cl.Produce(ctx, &kgo.Record{Topic: Topic(store.Number(key, p.cells)), Key: []byte(key), Value: value}, func(_ *kgo.Record, err error) {
+		p.cl.Produce(ctx, &kgo.Record{Topic: Topic(store.Number(key, p.cells)), Key: []byte(key), Value: value, Headers: headers}, func(_ *kgo.Record, err error) {
 			errs[i] = err
 			wg.Done()
 		})
@@ -160,6 +176,7 @@ func Consume(ctx context.Context, brokers []string, cell, cells, batch int, hand
 				elsewhere = append(elsewhere, &kgo.Record{Topic: Topic(right), Key: rec.Key, Value: rec.Value})
 				continue
 			}
+			r.Trace = traceOf(rec)
 			reqs = append(reqs, r)
 		}
 		if len(records) > 0 {
@@ -183,4 +200,63 @@ func Consume(ctx context.Context, brokers []string, cell, cells, batch int, hand
 		}
 		cl.AllowRebalance()
 	}
+}
+
+// traceOf reads the trace the producer put on a record; empty when it put none.
+func traceOf(rec *kgo.Record) trace.SpanContext {
+	if len(rec.Headers) == 0 {
+		return trace.SpanContext{}
+	}
+	carrier := propagation.MapCarrier{}
+	for _, h := range rec.Headers {
+		carrier[h.Key] = string(h.Value)
+	}
+	return trace.SpanContextFromContext(telemetry.Propagator.Extract(context.Background(), carrier))
+}
+
+// Lag counts, for each cell, the messages its workers have not yet marked as read. A partition never read counts in full.
+func (p *Producer) Lag(ctx context.Context) ([]int64, error) {
+	adm := kadm.NewClient(p.cl) // not closed: that would close the producer
+	topics := make([]string, p.cells)
+	for cell := range topics {
+		topics[cell] = Topic(cell)
+	}
+	starts, err := adm.ListStartOffsets(ctx, topics...)
+	if err == nil {
+		err = starts.Error()
+	}
+	if err != nil {
+		return nil, err
+	}
+	ends, err := adm.ListEndOffsets(ctx, topics...)
+	if err == nil {
+		err = ends.Error()
+	}
+	if err != nil {
+		return nil, err
+	}
+	lag := make([]int64, p.cells)
+	for cell := range lag {
+		read, err := adm.FetchOffsets(ctx, Group(cell))
+		if err == nil {
+			err = read.Error()
+		}
+		if err != nil && !errors.Is(err, kerr.GroupIDNotFound) {
+			return nil, err
+		}
+		ends.Each(func(end kadm.ListedOffset) {
+			if end.Topic != Topic(cell) {
+				return
+			}
+			from := int64(0)
+			if start, ok := starts.Lookup(end.Topic, end.Partition); ok {
+				from = start.Offset
+			}
+			if o, ok := read.Lookup(end.Topic, end.Partition); ok && o.At > from {
+				from = o.At
+			}
+			lag[cell] += max(0, end.Offset-from)
+		})
+	}
+	return lag, nil
 }

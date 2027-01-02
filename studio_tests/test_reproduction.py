@@ -1,4 +1,4 @@
-"""Phase C acceptance: an external agent's failure is captured, reproduced in isolation, and judged honestly."""
+"""Acceptance: an external agent's failure is captured, reproduced in isolation, and judged honestly."""
 
 import json
 import unittest

@@ -1,6 +1,6 @@
 # Intelligence evaluation contract v2 (next campaign; nothing here has been run)
 
-Purpose: replace the synthetic Lab as the evidence for diagnosis quality with genuine external failure datasets, after the M4 result
+Purpose: replace the synthetic Lab as the evidence for diagnosis quality with genuine external failure datasets, after the synthetic result
 that service localization on the Lab equals a trivial baseline (so shows no advantage) and that telemetry-invisible conditions are 0%.
 
 ## Datasets

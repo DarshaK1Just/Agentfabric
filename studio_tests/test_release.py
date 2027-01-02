@@ -1,4 +1,4 @@
-"""Phase E: agent versions, regression suites, revision-bound release checks, and the CI gate.
+"""Agent versions, regression suites, revision-bound release checks, and the CI gate.
 
 Acceptance: an introduced regression fails the gate, the fix passes with new revision-bound evidence.
 Provider verification uses the loopback Stripe test double from test_contracts (see its docstring for what that does

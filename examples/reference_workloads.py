@@ -1,4 +1,4 @@
-"""Run three synthetic S01 workflows and verify their durable outcomes."""
+"""Run three synthetic workflows and verify their durable outcomes."""
 
 import argparse
 import json

@@ -1,4 +1,4 @@
-"""AF-A01 / AF-A06 (as understood; the original independent reproducers were not available to me): stored telemetry
+"""Stored telemetry
 commitments are RECOMPUTED from the stored canonical payload and immutable metadata, never trusted from a stored hash column,
 and event retries are idempotent only when they are exact."""
 import unittest

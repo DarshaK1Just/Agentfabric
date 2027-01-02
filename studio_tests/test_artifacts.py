@@ -1,4 +1,4 @@
-"""M2: sealed run bundles, portable artifact storage, multi-environment access, corruption, crash recovery, backup/restore."""
+"""Sealed run bundles, portable artifact storage, multi-environment access, corruption, crash recovery, backup/restore."""
 import hashlib
 import io
 import json

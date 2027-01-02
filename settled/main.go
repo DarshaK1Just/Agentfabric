@@ -26,6 +26,7 @@ import (
 	"github.com/DarshaK1Just/Agentfabric/settled/queue"
 	"github.com/DarshaK1Just/Agentfabric/settled/settler"
 	"github.com/DarshaK1Just/Agentfabric/settled/store"
+	"github.com/DarshaK1Just/Agentfabric/settled/telemetry"
 )
 
 const usage = `settled migrate | api | worker | fake-provider | load   (each takes -h)
@@ -137,6 +138,11 @@ func migrate(ctx context.Context, args []string) error {
 func serve(ctx context.Context, args []string) error {
 	c := options("api")
 	c.fs.Parse(args)
+	flush, err := telemetry.Start(ctx, "settled-api")
+	if err != nil {
+		return err
+	}
+	defer flush()
 	token := os.Getenv("SETTLED_TOKEN")
 	if len(token) < 16 {
 		return errors.New("set SETTLED_TOKEN to at least 16 characters")
@@ -161,6 +167,7 @@ func serve(ctx context.Context, args []string) error {
 		defer p.Close()
 		go p.Warm(ctx)
 		srv.Publish, ready = p.Publish, p.Ready // it can accept work while the databases are away
+		go watch(ctx, s, p.Lag)
 	} else {
 		cells := make([]*settler.Settler, len(s))
 		for i, cell := range s {
@@ -171,6 +178,7 @@ func serve(ctx context.Context, args []string) error {
 			cells[i].Learned = remembered.Learned
 			go cells[i].Sweep(ctx)
 		}
+		go watch(ctx, s, nil)
 		srv.Settle = func(ctx context.Context, r debt.Request) error {
 			return cells[store.Number(r.Key(), len(s))].Settle(ctx, []debt.Request{r})
 		}
@@ -185,6 +193,11 @@ func worker(ctx context.Context, args []string) error {
 	if *c.brokers == "" {
 		return errors.New("a worker needs -kafka")
 	}
+	flush, err := telemetry.Start(ctx, "settled-worker")
+	if err != nil {
+		return err
+	}
+	defer flush()
 	s, err := open(ctx, *c.conns)
 	if err != nil {
 		return err
